@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Собирает релиз VieNLink: self-contained один exe, ZIP и, если ядро уже скачано,

@@ -1,4 +1,4 @@
-# Генерация иконки VieNLink: монограмма «VL» одной лентой на тёмно-изумрудной
+﻿# Генерация иконки VieNLink: монограмма «VL» одной лентой на тёмно-изумрудной
 # плашке. Выход: Assets/VieNLink.ico (16–256), Assets/VieNLink.png (512),
 # branding/vienlink-icon-src.png (1024) и branding/vienlink-wordmark.png.
 # Запуск: powershell -File build\make-icon.ps1

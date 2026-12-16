@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Собирает подписанный Release APK Android-версии и кладёт его в release\.

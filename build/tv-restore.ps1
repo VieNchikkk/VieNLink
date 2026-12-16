@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Возвращает телевизор Xiaomi к состоянию до чистки (см. docs/tv-cleanup.md).

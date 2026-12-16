@@ -1,4 +1,4 @@
-# Общие версии Windows/Android: единственный источник — build\Version.props.
+﻿# Общие версии Windows/Android: единственный источник — build\Version.props.
 function Get-VieNLinkVersion {
     param([Parameter(Mandatory = $true)][string]$Root)
     $propsPath = Join-Path $Root 'build\Version.props'

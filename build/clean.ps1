@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Убирает мусор от сборок: старые артефакты в release\, промежуточные bin/obj и временные файлы.

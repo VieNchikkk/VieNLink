@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Собирает отдельную поставку браузера: портативный ZIP и установщик setup.exe.

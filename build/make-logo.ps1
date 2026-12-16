@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 # Собирает логотип VieNLink: горизонтальный вордмарк для README и обложку 1280x640
 # для GitHub Social Preview. Использует готовую иконку VieNLink.png.
 $ErrorActionPreference = 'Stop'
