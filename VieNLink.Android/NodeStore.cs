@@ -38,6 +38,43 @@ internal static class NodeStore
     private static volatile bool _poolDirty;
     private static volatile bool _sourceTotalsDirty;
 
+    /// <summary>
+    /// Страховочное окно стартового показа ранее рабочих серверов, пока идёт их
+    /// перепроверка в :probe. Обычно снимается сразу по её завершении
+    /// (<see cref="EndStartupGrace"/>). Нужно, чтобы после долгого простоя на входе
+    /// в приложение не было нулей, а серверы, которые уже были рабочими, оставались
+    /// видны до подтверждения или провала проверки.
+    /// </summary>
+    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromSeconds(120);
+    private static long _startupGraceUntilTicks;
+    private static int _startupGraceActive;
+
+    private static bool InStartupGrace =>
+        Volatile.Read(ref _startupGraceActive) == 1 &&
+        DateTime.UtcNow.Ticks < Volatile.Read(ref _startupGraceUntilTicks);
+
+    /// <summary>Снимает стартовое окно: дальше действует обычное правило свежести.</summary>
+    public static void EndStartupGrace() => Volatile.Write(ref _startupGraceActive, 0);
+
+    private static void ArmStartupGrace()
+    {
+        Volatile.Write(ref _startupGraceUntilTicks, DateTime.UtcNow.Add(StartupGraceLimit).Ticks);
+        Volatile.Write(ref _startupGraceActive, 1);
+    }
+
+    /// <summary>
+    /// Рабочий ли сервер для счётчиков: в стартовом окне возраст последней проверки
+    /// не учитывается (серверы из рабочего кэша показываются сразу, пока :probe их
+    /// перепроверяет), подтверждённый провал и «только мои» действуют как обычно.
+    /// </summary>
+    private static bool IsCountableNow(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
+        NodeAvailability.IsCountable(node, onlyMine, nowUtc) ||
+        (InStartupGrace &&
+         node.Status == NodeStatus.Working &&
+         NodeAvailability.HasSuccess(node) &&
+         (!onlyMine || node.IsMine) &&
+         node.FailCount <= 0);
+
     public static List<SourceDefinition> Sources { get; } = new();
     public static List<ProxyNode> Nodes { get; } = new();
 
@@ -85,10 +122,18 @@ internal static class NodeStore
             Sources.AddRange(sources);
 
             var freshAfter = DateTime.UtcNow.AddDays(-Math.Max(1, settings.KeepUnseenNodeDays));
-            var cached = NodeSourceService.LoadCache(out var dropped, out var duplicates, freshAfter);
             // Рабочие лежат отдельно: их файл маленький и переписывается после каждой
-            // проверки, а кэш непроверенных не трогается.
+            // проверки, а кэш непроверенных не трогается. Читаем их первыми и сразу
+            // публикуем в снимок: разбор общего кэша на тысячи записей занимает время,
+            // а ранее рабочие серверы должны быть видны на входе в приложение.
             var working = NodeSourceService.LoadCache(out _, out _, freshAfter, AppPaths.WorkingNodesPath);
+            if (working.Count > 0)
+            {
+                _snapshot = working.ToArray();
+                ArmStartupGrace();
+            }
+
+            var cached = NodeSourceService.LoadCache(out var dropped, out var duplicates, freshAfter);
             Nodes.Clear();
             if (working.Count > 0)
             {
@@ -318,10 +363,9 @@ internal static class NodeStore
         bool requireFresh = false)
     {
         var snapshot = _snapshot;
-        if (!_loaded)
-        {
-            return (0, 0, 0, 0, 0, 0);
-        }
+
+        // Пока читается весь кэш, снимок уже может содержать ранее рабочие серверы
+        // из nodes-working.json — шапка показывает их, не дожидаясь разбора тысяч записей.
 
         // По умолчанию считаем мягко (как шапка): строгое окно 5/10 минут при партии
         // проверки в 2–3 минуты давало «рабочих 0» и запускало лишние партии поиска,
@@ -336,7 +380,7 @@ internal static class NodeStore
         {
             if (requireFresh
                     ? NodeAvailability.IsUsable(node, recheckMinutes, onlyMine, now)
-                    : NodeAvailability.IsCountable(node, onlyMine, now))
+                    : IsCountableNow(node, onlyMine, now))
             {
                 eligible.Add(node);
             }
@@ -398,7 +442,7 @@ internal static class NodeStore
 
         // Те же серверы, что и в счётчиках шапки, но без медленных: задержка выше
         // NodeSpeedPolicy.SlowDelayMs не попадает в значки, пока быстрых хватает.
-        var shown = NodeAvailability.CountableForDisplay(snapshot, onlyMine, now);
+        var shown = CountableForDisplay(snapshot, onlyMine, now);
         var available = shown.Count;
         var bestDomains = 0;
         foreach (var node in shown)
@@ -413,6 +457,22 @@ internal static class NodeStore
 
         return new NodeSummary(snapshot.Length, working, available, universal, youtube, telegram, discord,
             mine, bestDomains, lastChecked);
+    }
+
+    /// <summary>Серверы для счётчиков «Серверов»: то же правило, что у шапки, включая стартовое окно.</summary>
+    private static List<ProxyNode> CountableForDisplay(ProxyNode[] snapshot, bool onlyMine, DateTime nowUtc)
+    {
+        var countable = new List<ProxyNode>();
+        foreach (var node in snapshot)
+        {
+            if (IsCountableNow(node, onlyMine, nowUtc))
+            {
+                countable.Add(node);
+            }
+        }
+
+        var fast = countable.Where(NodeSpeedPolicy.IsFast).ToList();
+        return fast.Count >= NodeLimits.MinWorkingNodes ? fast : countable;
     }
 
     public static List<SourceDefinition> SnapshotSources()
@@ -1062,7 +1122,7 @@ internal static class NodeStore
             node => node.DelayMs is not null && node.DelayMs <= settings.MaxDelayMs);
         return quick ?? usable.FirstOrDefault()
             // Свежих нет, но счётчики показывают рабочих: не отвечаем «серверов нет».
-            ?? ranked.FirstOrDefault(node => NodeAvailability.IsCountable(node, settings.ConnectOnlyMine, now))
+            ?? ranked.FirstOrDefault(node => IsCountableNow(node, settings.ConnectOnlyMine, now))
             ?? fallback;
     }
 
@@ -1154,7 +1214,7 @@ internal static class NodeStore
         return Best(candidates.Where(node =>
                    NodeAvailability.IsUsable(node, recheckMinutes, onlyMine, now)))
                ?? Best(candidates.Where(node =>
-                   NodeAvailability.IsCountable(node, onlyMine, now)));
+                   IsCountableNow(node, onlyMine, now)));
 
         // Сначала — самая низкая задержка (самый быстрый для выбранного сервиса),
         // затем больше открытых заблокированных доменов и личные подписки.

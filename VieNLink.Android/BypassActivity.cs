@@ -40,6 +40,7 @@ public sealed class BypassActivity : BaseActivity
     private TextView? _statsChecks;
     private CheckBox? _quicCheck;
     private string? _lastPageResult;
+    private string? _lastPreviewResult;
     private string? _lastVideoResult;
     private string? _lastQuicResult;
     private Button? _start;
@@ -50,6 +51,8 @@ public sealed class BypassActivity : BaseActivity
     private TextView? _autotunePhase;
     private ProgressBar? _autotuneProgress;
     private CancellationTokenSource? _autotuneCts;
+    private Spinner? _previewSpinner;
+    private bool _previewSpinnerReady;
     private Spinner? _videoSpinner;
     private bool _videoSpinnerReady;
     private int _selected;
@@ -141,7 +144,8 @@ public sealed class BypassActivity : BaseActivity
         if (_statsChecks is not null)
         {
             _statsChecks.Text =
-                "Страница: www.youtube.com · превью i.ytimg.com · API youtubei\n" +
+                "Страница: www.youtube.com · API youtubei\n" +
+                "Превью: i.ytimg.com · yt3.ggpht.com\n" +
                 "Видео: поток rr*.googlevideo.com (≥64 КБ) или ответ медиасервера\n" +
                 "QUIC: настоящий Initial на www.google.com";
         }
@@ -185,11 +189,13 @@ public sealed class BypassActivity : BaseActivity
         autotune.AddView(_autotuneProgress, progressLayout);
 
         _autotuneStatus = Ui.Hint(this,
-            "«Первая рабочая» — быстрый перебор: останавливается на первой стратегии, где открылись " +
-            "страница и превью. «Подобрать лучшую» — проверяет все и выбирает по числу доменов и " +
-            "скорости (КБ/с), затем так же ищет лучшую для видео по реальному потоку. Результат " +
-            "сохраняется для текущей сети и обход включается сразу. Подбор можно остановить кнопкой. " +
-            "Если видео идёт, а проба пишет «0 байт» — видео тянется по QUIC, TCP-стратегия ему не нужна.", P);
+            "Подбор идёт отдельно для страницы, превью и видео и сохраняет три стратегии для " +
+            "текущей сети. «Первая рабочая» — быстрый перебор: останавливается на первой рабочей " +
+            "стратегии на каждом этапе. «Подобрать лучшую» — проверяет все стратегии и выбирает по " +
+            "числу доменов и скорости (КБ/с), для видео — по реальному потоку. Потом обход включается " +
+            "сразу: страница, превью и видео работают одновременно, каждое со своей стратегией. " +
+            "Подбор можно остановить кнопкой. Если видео идёт, а проба пишет «0 байт» — видео " +
+            "тянется по QUIC, TCP-стратегия ему не нужна.", P);
         _autotuneStatus.SetPadding(0, Ui.Dp(this, 4), 0, Ui.Dp(this, 8));
         autotune.AddView(_autotuneStatus);
 
@@ -210,12 +216,51 @@ public sealed class BypassActivity : BaseActivity
         autotune.AddView(sharePresets, shareLayout);
         Ui.Add(page, autotune, 12);
 
+        var previewCard = Ui.Card(P, this);
+        previewCard.AddView(Ui.Text(this, "Стратегия для превью (i.ytimg.com / yt3.ggpht.com)", 14.5f, P.TextStrong, bold: true));
+        previewCard.AddView(Ui.Hint(this,
+            "Превью и аватарки YouTube — отдельный слот: стратегия для них не обязана совпадать " +
+            "со страницей или видеопотоком. «Как для страниц» — использовать стратегию страницы.", P));
+        _previewSpinner = new Spinner(this);
+        var previewItems = new List<string> { "Как для страниц" };
+        previewItems.AddRange(_strategies.Select(strategy => strategy.Name));
+        var previewAdapter = new ArrayAdapter<string>(
+            this, Android.Resource.Layout.SimpleSpinnerItem, previewItems);
+        previewAdapter.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
+        _previewSpinner.Adapter = previewAdapter;
+        var savedPreview = NetworkPresets.GetPreview(this);
+        var savedPreviewIndex = _strategies.FindIndex(
+            strategy => strategy.Mode.ToString().Equals(savedPreview, StringComparison.OrdinalIgnoreCase));
+        _previewSpinner.SetSelection(savedPreviewIndex >= 0 ? savedPreviewIndex + 1 : 0, false);
+        _previewSpinner.ItemSelected += (_, args) =>
+        {
+            if (!_previewSpinnerReady)
+            {
+                return;
+            }
+
+            var position = (int)args.Position;
+            var mode = position <= 0 ? string.Empty : _strategies[position - 1].Mode.ToString();
+            NetworkPresets.SetPreview(this, mode);
+            NetworkPresets.RememberChoice(
+                this,
+                NetworkPresets.GetPage(this),
+                mode,
+                NetworkPresets.GetVideo(this),
+                NetworkPresets.GetBlockQuic(this));
+            AppLog.Write("tun-bypass",
+                $"Стратегия превью для «{NetworkPresets.Label(this)}»: " +
+                (string.IsNullOrEmpty(mode) ? "как для страниц" : mode));
+        };
+        _previewSpinnerReady = true;
+        previewCard.AddView(_previewSpinner);
+        Ui.Add(page, previewCard, 10);
+
         var videoCard = Ui.Card(P, this);
         videoCard.AddView(Ui.Text(this, "Стратегия для видео (googlevideo)", 14.5f, P.TextStrong, bold: true));
         videoCard.AddView(Ui.Hint(this,
-            "Для приложения YouTube обычно работает та же OOB, что и для страниц. " +
-            "Если видео тормозит — подберите отдельную стратегию для googlevideo/ytimg; " +
-            "если видео идёт по QUIC, эта стратегия на него не влияет.", P));
+            "Для видеопотока rr*.googlevideo.com. Если видео идёт по QUIC, эта стратегия " +
+            "на него не влияет; для превью и страницы теперь свои отдельные слоты.", P));
         _videoSpinner = new Spinner(this);
         var videoItems = new List<string> { "Как для страниц" };
         videoItems.AddRange(_strategies.Select(strategy => strategy.Name));
@@ -237,6 +282,12 @@ public sealed class BypassActivity : BaseActivity
             var position = (int)args.Position;
             var mode = position <= 0 ? string.Empty : _strategies[position - 1].Mode.ToString();
             NetworkPresets.SetVideo(this, mode);
+            NetworkPresets.RememberChoice(
+                this,
+                NetworkPresets.GetPage(this),
+                NetworkPresets.GetPreview(this),
+                mode,
+                NetworkPresets.GetBlockQuic(this));
             AppLog.Write("tun-bypass",
                 $"Видео-стратегия для «{NetworkPresets.Label(this)}»: " +
                 (string.IsNullOrEmpty(mode) ? "как для страниц" : mode));
@@ -354,6 +405,7 @@ public sealed class BypassActivity : BaseActivity
                 NetworkPresets.RememberChoice(
                     this,
                     strategy.Mode.ToString(),
+                    NetworkPresets.GetPreview(this),
                     NetworkPresets.GetVideo(this),
                     NetworkPresets.GetBlockQuic(this));
                 RenderStrategies();
@@ -532,9 +584,12 @@ public sealed class BypassActivity : BaseActivity
             AppLog.Write("tun-bypass", "автоподбор: " + step.Text);
             if (_autotunePhase is not null)
             {
-                _autotunePhase.Text = step.Scope == AutotuneScope.Video
-                    ? "Шаг 2 из 2 · видео (googlevideo)"
-                    : "Шаг 1 из 2 · страница YouTube";
+                _autotunePhase.Text = step.Scope switch
+                {
+                    AutotuneScope.Preview => "Шаг 2 из 3 · превью (i.ytimg.com)",
+                    AutotuneScope.Video => "Шаг 3 из 3 · видео (googlevideo)",
+                    _ => "Шаг 1 из 3 · страница YouTube",
+                };
             }
 
             if (_autotuneProgress is not null)
@@ -585,6 +640,7 @@ public sealed class BypassActivity : BaseActivity
         if (cancelled)
         {
             _lastPageResult = modeLabel + ": остановлен";
+            _lastPreviewResult = null;
             _lastVideoResult = null;
             PersistAutotuneResult();
             if (_autotunePhase is not null)
@@ -608,6 +664,7 @@ public sealed class BypassActivity : BaseActivity
         if (outcome.Aborted)
         {
             _lastPageResult = modeLabel + ": прерван — сеть пропала";
+            _lastPreviewResult = null;
             _lastVideoResult = null;
             PersistAutotuneResult();
             if (_autotunePhase is not null)
@@ -648,6 +705,12 @@ public sealed class BypassActivity : BaseActivity
             }
         }
 
+        if (outcome.Preview?.Strategy is not null && _previewSpinner is not null)
+        {
+            var index = _strategies.FindIndex(item => item.Mode == outcome.Preview.Strategy.Mode);
+            _previewSpinner.SetSelection(index >= 0 ? index + 1 : 0, false);
+        }
+
         if (outcome.Video?.Strategy is not null && _videoSpinner is not null)
         {
             var index = _strategies.FindIndex(item => item.Mode == outcome.Video.Strategy.Mode);
@@ -656,6 +719,7 @@ public sealed class BypassActivity : BaseActivity
 
         var summary = outcome.Summary(NetworkPresets.Label(this));
         _lastPageResult = outcome.PageDetail;
+        _lastPreviewResult = outcome.PreviewDetail;
         _lastVideoResult = outcome.VideoDetail;
         if (_autotunePhase is not null)
         {
@@ -724,7 +788,18 @@ public sealed class BypassActivity : BaseActivity
     /// <summary>Итог подбора сохраняем в настройки: экран TUN покажет его и после перезапуска.</summary>
     private void PersistAutotuneResult()
     {
-        AndroidSettingsStore.RecordAutotune(_lastPageResult ?? string.Empty, _lastQuicResult);
+        var summary = _lastPageResult ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(_lastPreviewResult))
+        {
+            summary += "\nПревью: " + _lastPreviewResult;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_lastVideoResult))
+        {
+            summary += "\nВидео: " + _lastVideoResult;
+        }
+
+        AndroidSettingsStore.RecordAutotune(summary, _lastQuicResult);
     }
 
     private void SetAutotuneRunning(bool running, AutotuneMode mode = AutotuneMode.Quick)    {
@@ -794,13 +869,28 @@ public sealed class BypassActivity : BaseActivity
                 RenderStrategies();
             }
 
+            if (_previewSpinner is not null)
+            {
+                var previewIndex = _strategies.FindIndex(strategy => strategy.Mode.ToString()
+                    .Equals(snapshot.Preview, StringComparison.OrdinalIgnoreCase));
+                _previewSpinner.SetSelection(previewIndex >= 0 ? previewIndex + 1 : 0, false);
+            }
+
+            if (_videoSpinner is not null)
+            {
+                var videoIndex = _strategies.FindIndex(strategy => strategy.Mode.ToString()
+                    .Equals(snapshot.Video, StringComparison.OrdinalIgnoreCase));
+                _videoSpinner.SetSelection(videoIndex >= 0 ? videoIndex + 1 : 0, false);
+            }
+
             AppLog.Write("tun-bypass", "Сеть: " + snapshot.Describe);
         }
 
         if (_forwarder is not null)
         {
             _forwarder.Text = ForwarderHost.IsRunning
-                ? $"Форвардер 127.0.0.1:{ForwarderHost.Port} · {ForwarderHost.Mode} · " +
+                ? $"Форвардер 127.0.0.1:{ForwarderHost.Port} · стр. {ForwarderHost.Mode}" +
+                  $" · превью {ForwarderHost.PreviewMode} · видео {ForwarderHost.VideoMode} · " +
                   $"соединений {ForwarderHost.AcceptedConnections}, разрезано {ForwarderHost.FragmentedConnections}" +
                   (ForwarderHost.UdpAssociations > 0
                       ? $", QUIC-сессий {ForwarderHost.UdpAssociations}, " +
@@ -840,6 +930,8 @@ public sealed class BypassActivity : BaseActivity
         {
             _statsApplied.Text =
                 $"Страница YouTube: {Value(snapshot.Page)} · {Humanize(snapshot.PageSource)}\n" +
+                $"Превью: {(string.IsNullOrWhiteSpace(snapshot.Preview) ? "как для страниц" : snapshot.Preview)} · " +
+                $"{Humanize(snapshot.PreviewSource)}\n" +
                 $"Видео: {(string.IsNullOrWhiteSpace(snapshot.Video) ? "как для страниц" : snapshot.Video)} · " +
                 $"{Humanize(snapshot.VideoSource)}\n" +
                 $"QUIC: {(snapshot.BlockQuic ? "заблокирован (видео по TCP)" : "через релей с фейком")} · " +
@@ -862,7 +954,9 @@ public sealed class BypassActivity : BaseActivity
 
             _statsSaved.Text = preset is null
                 ? "Записи для этой сети нет"
-                : $"{Value(preset.Page)} · " +
+                : $"страница {Value(preset.Page)} · превью " +
+                  $"{(string.IsNullOrWhiteSpace(preset.Preview) ? "как для страниц" : preset.Preview)} · " +
+                  $"видео {(string.IsNullOrWhiteSpace(preset.Video) ? "как для страниц" : preset.Video)} · " +
                   (string.Equals(preset.Source, "manual", StringComparison.Ordinal)
                       ? "выбрано вручную"
                       : "подтверждено подбором") +
@@ -892,7 +986,8 @@ public sealed class BypassActivity : BaseActivity
                   (ForwarderHost.QuicDownlinkPackets == 0 ? " (ответов нет)" : string.Empty)
                 : "QUIC: сессий нет";
             _statsForwarder.Text = ForwarderHost.IsRunning
-                ? $"Порт {ForwarderHost.Port} · {ForwarderHost.Mode} · " +
+                ? $"Порт {ForwarderHost.Port} · стр. {ForwarderHost.Mode} · превью {ForwarderHost.PreviewMode} · " +
+                  $"видео {ForwarderHost.VideoMode} · " +
                   $"{ForwarderHost.AcceptedConnections} соединений, разрезано {ForwarderHost.FragmentedConnections}\n" +
                   quicLine + "\n" +
                   $"Видео: {videoLine}"
@@ -914,6 +1009,7 @@ public sealed class BypassActivity : BaseActivity
                     : $"{android.LastQuicProbe} · {android.LastQuicProbeUtc.ToLocalTime():dd.MM HH:mm}");
             _statsAutotune.Text =
                 pageLine +
+                (_lastPreviewResult is null ? string.Empty : "\nПревью: " + _lastPreviewResult) +
                 (_lastVideoResult is null ? string.Empty : "\nВидео: " + _lastVideoResult) +
                 "\nQUIC-проба: " + quicLine;
         }

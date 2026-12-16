@@ -12,6 +12,8 @@ internal sealed record NetworkSnapshot(
     string Details,
     string Page,
     string PageSource,
+    string Preview,
+    string PreviewSource,
     string Video,
     string VideoSource,
     bool BlockQuic,
@@ -20,6 +22,7 @@ internal sealed record NetworkSnapshot(
     public string Describe =>
         $"{Label} · ключ «{(Key.Length > 0 ? Key : "—")}» · сети: {Details} · " +
         $"страница {(string.IsNullOrWhiteSpace(Page) ? "—" : Page)} ({PageSource}) · " +
+        $"превью {(string.IsNullOrWhiteSpace(Preview) ? "как для страниц" : Preview)} ({PreviewSource}) · " +
         $"видео {(string.IsNullOrWhiteSpace(Video) ? "как для страниц" : Video)} ({VideoSource}) · " +
         $"QUIC {(BlockQuic ? "блокируется" : "через релей")} ({BlockQuicSource})";
 }
@@ -95,20 +98,20 @@ internal static class NetworkPresets
     }
 
     /// <summary>Ручной выбор пользователя: в базе помечается как manual.</summary>
-    public static void RememberChoice(Context context, string page, string video, bool blockQuic) =>
-        ProviderPresetStore.RecordChoice(RecordKey(context), page, video, blockQuic,
+    public static void RememberChoice(Context context, string page, string preview, string video, bool blockQuic) =>
+        ProviderPresetStore.RecordChoice(RecordKey(context), page, preview, video, blockQuic,
             ProviderName(context));
 
-    /// <summary>Подбор подтвердил стратегию: страница и превью, либо реальный поток видео.</summary>
-    public static void RememberSuccess(Context context, string page, string video, bool blockQuic,
+    /// <summary>Подбор подтвердил стратегию: страница, превью, либо реальный поток видео.</summary>
+    public static void RememberSuccess(Context context, string page, string preview, string video, bool blockQuic,
         string transport = "", int videoKbps = 0) =>
-        ProviderPresetStore.RecordSuccess(RecordKey(context), page, video, blockQuic,
+        ProviderPresetStore.RecordSuccess(RecordKey(context), page, preview, video, blockQuic,
             transport, videoKbps, ProviderName(context));
 
     /// <summary>Видео реально шло через обход: отмечаем транспорт, подтверждения не растут.</summary>
-    public static void RememberVideo(Context context, string page, string video, bool blockQuic,
+    public static void RememberVideo(Context context, string page, string preview, string video, bool blockQuic,
         string transport) =>
-        ProviderPresetStore.RecordVideo(RecordKey(context), page, video, blockQuic,
+        ProviderPresetStore.RecordVideo(RecordKey(context), page, preview, video, blockQuic,
             transport, ProviderName(context));
 
     public static bool IsWifi(Context context) => Detect(context).Wifi ?? true;
@@ -141,11 +144,12 @@ internal static class NetworkPresets
         var label = Label(context);
 
         var (page, pageSource) = ResolvePage(settings, key, wifi);
+        var (preview, previewSource) = ResolvePreview(settings, key, wifi);
         var (video, videoSource) = ResolveVideo(settings, key, wifi);
         var (blockQuic, quicSource) = ResolveQuic(settings, key, wifi);
 
-        return new NetworkSnapshot(label, key, details, page, pageSource, video, videoSource,
-            blockQuic, quicSource);
+        return new NetworkSnapshot(label, key, details, page, pageSource, preview, previewSource,
+            video, videoSource, blockQuic, quicSource);
     }
 
     /// <summary>Строка для журнала: сеть, ключ, найденные физические сети и источники значений.</summary>
@@ -184,6 +188,30 @@ internal static class NetworkPresets
 
         // Общая — последняя использованная: по ней стартует сеть, для которой пресета ещё нет.
         settings.TunBypassStrategy = mode;
+        AndroidSettingsStore.Save();
+    }
+
+    public static string GetPreview(Context context) => Snapshot(context).Preview;
+
+    public static void SetPreview(Context context, string mode)
+    {
+        var settings = AndroidSettingsStore.Current;
+        var key = Key(context);
+        if (key.Length > 0)
+        {
+            Preset(settings, key).Preview = mode;
+        }
+
+        var (wifi, _) = Detect(context);
+        if (wifi is true)
+        {
+            settings.TunBypassPreviewStrategyWifi = mode;
+        }
+        else if (wifi is false)
+        {
+            settings.TunBypassPreviewStrategyMobile = mode;
+        }
+
         AndroidSettingsStore.Save();
     }
 
@@ -258,6 +286,28 @@ internal static class NetworkPresets
         return !string.IsNullOrWhiteSpace(settings.TunBypassStrategy)
             ? (settings.TunBypassStrategy, "общая стратегия")
             : (string.Empty, "по умолчанию (Oob)");
+    }
+
+    private static (string Value, string Source) ResolvePreview(
+        AndroidSettings settings, string key, bool? wifi)
+    {
+        // Пустое значение — осознанное «как для страниц», без отката к другим слотам.
+        var localPreview = FindPreset(settings, key);
+        if (localPreview is not null)
+        {
+            return (localPreview.Preview, "локальный пресет сети");
+        }
+
+        var provider = ProviderPresetStore.Find(key, out var origin);
+        if (provider is not null)
+        {
+            return (provider.Preview, Base(origin));
+        }
+
+        var typeValue = (wifi ?? true)
+            ? settings.TunBypassPreviewStrategyWifi
+            : settings.TunBypassPreviewStrategyMobile;
+        return (typeValue, "пресет типа сети");
     }
 
     private static (string Value, string Source) ResolveVideo(

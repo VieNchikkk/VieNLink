@@ -46,6 +46,14 @@ public sealed class VieNLinkApp : Application
             "Mono: GC_PARAMS=" + (Environment.GetEnvironmentVariable("MONO_GC_PARAMS") ?? "—") +
             ", THREADS_SUSPEND=" + (Environment.GetEnvironmentVariable("MONO_THREADS_SUSPEND") ?? "—"));
 
+        if (!ProbeScheduler.IsProbeProcess())
+        {
+            // Читаем кэш заранее, ещё до первого кадра: сначала в фоне поднимется
+            // маленький список рабочих, потом остальные серверы. Так на входе
+            // в приложение уже есть серверы, которые были рабочими.
+            _ = Task.Run(NodeStore.EnsureLoaded);
+        }
+
         ProbeScheduler.Start(this);
         MtProtoScheduler.Start(this);
         if (!ProbeScheduler.IsProbeProcess())

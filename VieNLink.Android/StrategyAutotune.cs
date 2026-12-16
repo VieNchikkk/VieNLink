@@ -7,10 +7,11 @@ using System.Text.RegularExpressions;
 
 namespace VieNLink.Mobile;
 
-/// <summary>Что подбираем: страницу YouTube или поток видео-CDN.</summary>
+/// <summary>Что подбираем: страницу YouTube, превью или поток видео-CDN.</summary>
 internal enum AutotuneScope
 {
     Page,
+    Preview,
     Video,
 }
 
@@ -69,6 +70,9 @@ internal readonly record struct PageProbe(int Score, bool Html, bool Image, bool
         $"страница {(Html ? "✓" : "✗")}, превью {(Image ? "✓" : "✗")}, API {(Api ? "✓" : "✗")}";
 }
 
+/// <summary>Результат пробы одного слота: страницы (HTML+API) или превью (картинка).</summary>
+internal readonly record struct ScopeProbe(int Score, int Total, bool Strong, int SpeedKbps, string Details);
+
 /// <summary>
 /// Подбор стратегии десинка на самом устройстве по доменам приложения YouTube.
 /// Приложение исключено из VPN, поэтому запросы идут напрямую в сеть провайдера, но через
@@ -81,15 +85,22 @@ internal static class StrategyAutotune
     private static readonly object ActiveGate = new();
     private static CancellationTokenSource? _active;
 
-    // Домены страницы: сам сайт, превью и API приложения. Реальные URL, а не /generate_204:
+    // Домены страницы: сам сайт и API приложения. Реальные URL, а не /generate_204:
     // последний возвращает пустой ответ (0 байт) и даёт ложные провалы.
-    // Проверяется не только код ответа, но и настоящие байты: HTML-страница без превью —
-    // это «картинка загрузилась, а видео нет», такую стратегию рабочей не считаем.
+    // Превью проверяется отдельным этапом: для него подбирается своя стратегия.
+    private const string PageHtmlUrl = "https://www.youtube.com/";
+    private const string PreviewImageUrl = "https://i.ytimg.com/vi/n683WmHzOrs/hqdefault.jpg";
+    private const string PageApiUrl = "https://youtubei.googleapis.com/youtubei/v1/browse";
+
     private static readonly (string Url, ProbeKind Kind)[] PageUrls =
     {
-        ("https://www.youtube.com/", ProbeKind.Html),
-        ("https://i.ytimg.com/vi/n683WmHzOrs/hqdefault.jpg", ProbeKind.Image),
-        ("https://youtubei.googleapis.com/youtubei/v1/browse", ProbeKind.Api),
+        (PageHtmlUrl, ProbeKind.Html),
+        (PageApiUrl, ProbeKind.Api),
+    };
+
+    private static readonly (string Url, ProbeKind Kind)[] PreviewUrls =
+    {
+        (PreviewImageUrl, ProbeKind.Image),
     };
 
     // Ссылки на медиапотоки берём со страницы просмотра: без подписи они протухают
@@ -230,8 +241,18 @@ internal static class StrategyAutotune
         StreamFragmentMode? preferred,
         AutotuneMode mode)
     {
-        var phase = scope == AutotuneScope.Video ? "Видео (googlevideo)" : "Страница YouTube";
-        var totalProbes = scope == AutotuneScope.Video ? 1 : PageUrls.Length;
+        var phase = scope switch
+        {
+            AutotuneScope.Preview => "Превью YouTube",
+            AutotuneScope.Video => "Видео (googlevideo)",
+            _ => "Страница YouTube",
+        };
+        var totalProbes = scope switch
+        {
+            AutotuneScope.Preview => PreviewUrls.Length,
+            AutotuneScope.Video => 1,
+            _ => PageUrls.Length,
+        };
 
         StreamFragmentStrategy? best = null;
         var bestScore = -1;
@@ -275,7 +296,46 @@ internal static class StrategyAutotune
             try
             {
                 var probeWatch = Stopwatch.StartNew();
-                if (scope == AutotuneScope.Video)
+                if (scope != AutotuneScope.Video)
+                {
+                    var probe = scope == AutotuneScope.Preview
+                        ? await ProbePreviewScopeAsync(port, cancellationToken).ConfigureAwait(false)
+                        : await ProbePageScopeAsync(port, cancellationToken).ConfigureAwait(false);
+                    progress.Report(new AutotuneStep(scope, index, total,
+                        $"{phase} · «{strategy.Name}»: {probe.Score}/{probe.Total} — {probe.Details}" +
+                        (probe.SpeedKbps > 0 ? $" · {probe.SpeedKbps} КБ/с" : string.Empty)));
+                    if (probe.Score > 0)
+                    {
+                        passed++;
+                    }
+
+                    // Лучшая — больше доменов, затем сильная проба, затем скорость.
+                    if (StrategyRanking.IsBetterPage(
+                            probe.Score, probe.Strong, probe.SpeedKbps,
+                            bestScore, bestStrong, bestSpeed))
+                    {
+                        bestScore = probe.Score;
+                        best = strategy;
+                        bestStrong = probe.Strong;
+                        bestSpeed = probe.SpeedKbps;
+                        bestDetails = probe.Details;
+                    }
+
+                    if (probe.Strong && mode == AutotuneMode.Quick)
+                    {
+                        break;
+                    }
+
+                    if (probe.Score == 0 && probeWatch.ElapsedMilliseconds < 200)
+                    {
+                        dropped++;
+                    }
+                    else if (probe.Score > 0)
+                    {
+                        dropped = 0;
+                    }
+                }
+                else
                 {
                     // Подписанной ссылки может не быть: тогда проверяем SNI-путь к медиасерверу,
                     // чтобы результат был у каждой из всех 26 стратегий.
@@ -344,45 +404,6 @@ internal static class StrategyAutotune
                         dropped = 0;
                     }
                 }
-                else
-                {
-                    var probe = await ProbePageAsync(port, cancellationToken).ConfigureAwait(false);
-                    progress.Report(new AutotuneStep(scope, index, total,
-                        $"{phase} · «{strategy.Name}»: {probe.Score}/{totalProbes} — {probe.Details}" +
-                        (probe.Score > 0 ? $" · {probe.SpeedKbps} КБ/с" : string.Empty)));
-                    if (probe.Score > 0)
-                    {
-                        passed++;
-                    }
-
-                    // Лучшая — больше доменов, затем «страница + превью», затем скорость.
-                    if (StrategyRanking.IsBetterPage(
-                            probe.Score, probe.Strong, probe.SpeedKbps,
-                            bestScore, bestStrong, bestSpeed))
-                    {
-                        bestScore = probe.Score;
-                        best = strategy;
-                        bestStrong = probe.Strong;
-                        bestSpeed = probe.SpeedKbps;
-                        bestDetails = probe.Details;
-                    }
-
-                    // Быстрый режим — первая стратегия со страницей и превью;
-                    // полный — проверяем все и выбираем быстрее.
-                    if (probe.Strong && mode == AutotuneMode.Quick)
-                    {
-                        break;
-                    }
-
-                    if (probe.Score == 0 && probeWatch.ElapsedMilliseconds < 200)
-                    {
-                        dropped++;
-                    }
-                    else if (probe.Score > 0)
-                    {
-                        dropped = 0;
-                    }
-                }
 
                 // Три мгновенных провала подряд — но окончательно решает проверка сети:
                 // если сеть жива (или в этом прогоне уже что-то открылось), продолжаем.
@@ -433,9 +454,54 @@ internal static class StrategyAutotune
             bestSpeed, bestAudioOnly, aborted, bestSni);
     }
 
+    /// <summary>Слот страницы: сама страница YouTube и API приложения.</summary>
+    private static async Task<ScopeProbe> ProbePageScopeAsync(int port, CancellationToken cancellationToken)
+    {
+        var html = await ProbeAsync(port, PageHtmlUrl, ProbeKind.Html, cancellationToken)
+            .ConfigureAwait(false);
+        if (!html.Ok)
+        {
+            // Без страницы остальное не имеет смысла: не тратим секунды на API.
+            return new ScopeProbe(0, PageUrls.Length, false, 0, "страница ✗, API ✗");
+        }
+
+        var api = await ProbeAsync(port, PageApiUrl, ProbeKind.Api, cancellationToken)
+            .ConfigureAwait(false);
+        var elapsed = Math.Max(html.ElapsedMs + api.ElapsedMs, 1);
+        var speed = (int)Math.Round(html.Bytes * 1000.0 / elapsed / 1024.0);
+        return new ScopeProbe(1 + (api.Ok ? 1 : 0), PageUrls.Length, api.Ok, speed,
+            $"страница ✓, API {(api.Ok ? "✓" : "✗")}");
+    }
+
+    /// <summary>Слот превью: картинки i.ytimg.com (и другие хосты превью).</summary>
+    private static async Task<ScopeProbe> ProbePreviewScopeAsync(int port, CancellationToken cancellationToken)
+    {
+        var passed = 0;
+        var bytes = 0;
+        var elapsed = 0L;
+        var details = new List<string>();
+        foreach (var (url, kind) in PreviewUrls)
+        {
+            var probe = await ProbeAsync(port, url, kind, cancellationToken).ConfigureAwait(false);
+            if (probe.Ok)
+            {
+                passed++;
+                bytes += probe.Bytes;
+                elapsed += probe.ElapsedMs;
+            }
+
+            details.Add(probe.Ok ? "превью ✓" : "превью ✗");
+        }
+
+        var speed = elapsed > 0 ? (int)Math.Round(bytes * 1000.0 / elapsed / 1024.0) : 0;
+        return new ScopeProbe(passed, PreviewUrls.Length, passed == PreviewUrls.Length, speed,
+            string.Join(", ", details));
+    }
+
+    /// <summary>Проверка активного обхода целиком: страница + превью + API (каждый слот со своей стратегией).</summary>
     private static async Task<PageProbe> ProbePageAsync(int port, CancellationToken cancellationToken)
     {
-        var html = await ProbeAsync(port, PageUrls[0].Url, ProbeKind.Html, cancellationToken)
+        var html = await ProbeAsync(port, PageHtmlUrl, ProbeKind.Html, cancellationToken)
             .ConfigureAwait(false);
         if (!html.Ok)
         {
@@ -443,9 +509,9 @@ internal static class StrategyAutotune
             return new PageProbe(0, false, false, false);
         }
 
-        var image = await ProbeAsync(port, PageUrls[1].Url, ProbeKind.Image, cancellationToken)
+        var image = await ProbeAsync(port, PreviewImageUrl, ProbeKind.Image, cancellationToken)
             .ConfigureAwait(false);
-        var api = await ProbeAsync(port, PageUrls[2].Url, ProbeKind.Api, cancellationToken)
+        var api = await ProbeAsync(port, PageApiUrl, ProbeKind.Api, cancellationToken)
             .ConfigureAwait(false);
 
         var bytes = html.Bytes + image.Bytes;

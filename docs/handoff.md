@@ -3,6 +3,99 @@
 Обновлено: 16.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+## Android 1.3.65: стратегии ПК/zapret в TUN-обходе (16.12.2026)
+
+- В `StreamFragmentMode`/`TlsFragmentForwarder.Strategies` добавлены пользовательские
+  TCP-аналоги стратегий ПК: «Только QUIC-фейк» (`None`), `Split2` (`split2 pos=2`),
+  `SplitSniExt` (`split2 sniext`), `DisorderMid` (`disorder 1,midsld`),
+  `MultiSplitExt`/`MultiDisorderExt` (`multisplit`/`multidisorder 1,sniext+1`),
+  `MultiDisorder2/4/8` (TTL 2/4/8). Всего в списке Android теперь 36 стратегий; они
+  участвуют в ручном выборе и трёхэтапном автоподборе.
+- Сырые пакетные режимы ПК (`ipfrag`, `hopbyhop`, `destopt`, `synack`, `syndata`, `rst`,
+  `rstack`, `tamper`, составные `fake+split` через badseq/MD5 в одном пакете) на Android
+  без root невозможны: TUN-форвардер работает через обычные TCP-сокеты.
+- Сборка: `publish-android.ps1 -NoAot` → `release\VieNLink-1.3.65-phone.apk`; установлена
+  поверх 1.3.64, в списке TUN видны новые стратегии.
+
+## Android 1.3.64: TUN-обход — три слота стратегий (16.12.2026)
+
+- **Страница / превью / видео теперь подбираются и применяются отдельно.** В
+  `TlsFragmentForwarder` добавлен третий слот `previewMode` (`TlsHello.PreviewDomains`:
+  `ytimg.com`, `ggpht.com`, `googleusercontent.com`); `PlanFor` сначала проверяет превью-хосты,
+  затем видео-хосты, иначе страница. `previewMode=None` означает «как для страниц».
+- `AndroidSettings`: `TunBypassPreviewStrategyWifi/Mobile`, `BypassPreset.Preview`;
+  `NetworkPresets`: `GetPreview/SetPreview/ResolvePreview`, превью в `NetworkSnapshot.Describe`.
+  `ProviderPreset`/`ProviderPresetStore`: поле `Preview`, перегрузки `RecordChoice/RecordSuccess/
+  RecordVideo` с превью, проверка в `TryParseRemote` и `SameContent`.
+- `StrategyAutotune`/`BypassAutotune`: три этапа — страница (HTML + API), превью (`i.ytimg.com`),
+  видео (`googlevideo.com`), три независимых результата и сохранение трёх стратегий в пресет
+  сети. `BypassAutotuneOutcome.Strong` = страница с API + превью; `Summary` показывает каждый слот.
+  `TunnelService.StartBypass` передаёт в форвардер все три режима; фоновый автоподбор обновляет
+  каждый слот отдельно и перезапускает обход при изменении любого из них.
+- `BypassActivity`: добавлен селектор «Стратегия для превью», три строки в «Что применяется»,
+  отдельная строка «Превью» в итоге подбора; ручной выбор любого слота пишется в базу как manual.
+- Сборка/установка: `build\publish-android.ps1 -NoAot` → `release\VieNLink-1.3.64-phone.apk`
+  (43,2 МБ, versionCode 10364), установлен поверх 1.3.63 с сохранением данных. Debug-сборка и
+  Release — 0 ошибок. Живой прогон «Первая рабочая» на LTE t2 Black: страница OOB 2/2
+  (HTML+API), превью — все 26 стратегий 0/1 (оператор режет i.ytimg.com), видео OOB —
+  медиасервер отвечает; TUN поднялся со всеми слотами одновременно.
+
+## Android: серверы на входе и быстрая перепроверка (16.12.2026)
+
+- На входе в приложение счётчики показывали 0, пока `:probe` не перепроверит рабочих:
+  после долгого простоя `NodeAvailability.IsCountable` отбрасывал рабочих старше часа,
+  а полный кэш читался целиком до публикации снимка.
+- Исправлено: `VieNLinkApp` запускает `NodeStore.EnsureLoaded` в фоне до первого кадра;
+  `NodeStore.EnsureLoaded` читает `nodes-working.json` первым и сразу публикует его в `_snapshot`
+  (шапка в `RefreshHeader` обновляет счётчики даже до `IsLoaded`). На время стартовой
+  перепроверки (не дольше 120 с) `NodeStore.IsCountableNow` показывает ранее рабочих без
+  ограничения «час», затем `ProbeScheduler.EnsureStartupRecheckAsync` снимает окно
+  (`NodeStore.EndStartupGrace`) — остаются подтверждённые и не старше часа. Условия
+  `FailCount == 0`, наличие успеха и «только мои» сохранены; `PickForService`/`BestVerified`/
+  `DetailedSummary` используют то же правило, чтобы значки и кнопки не расходились.
+- Проверка: `dotnet build VieNLink.Android\VieNLink.Android.csproj -c Debug` (локальный SDK) —
+  0 ошибок (89 платформенных предупреждений, как раньше); `SelfTest statuslogic` — всё в порядке.
+- Собрана и установлена на RMX5120 **1.3.62** (`release\VieNLink-1.3.62-phone.apk`, 43,2 МБ,
+  SHA-256 `7521D7B1…`, versionCode 10362). Старая 1.3.61 удалена: release-ключа с этой машины
+  нет, APK подписан новым ключом `%LOCALAPPDATA%\VieNLink\signing\vienlink-android.jks`
+  (SHA-256 сертификата `bde48b2f…`), данные старой установки сброшены. Приложение запущено.
+- **Данные с ПК перенесены на телефон (16.12.2026):** 45 источников (`sources.dat` ПК
+  расшифрован DPAPI → plaintext `sources.json` → на телефоне зашифрован Keystore),
+  91 рабочий VPN-сервер (`nodes-working.json`, в шапке 61 быстрый/доступный, стартовая
+  перепроверка идёт в :probe) и 1318 MTProto из `mtproto.json` (28 рабочих, 500 нерабочих
+  после лимита). Перенос сделан через временную debuggable-сборку с тем же release-ключом
+  (`run-as`), затем поверх установлена обычная Release 1.3.62 (данные сохранились).
+- **MTProto — исправлено (16.12.2026):** раньше `MtProtoProbe` проверял только
+  FakeTLS + obfuscated2 + `req_pq_multi` → `resPQ`, а Telegram после этого делает полный
+  DH-хендшейк и шлёт зашифрованный `ping` к DC2, поэтому слабые/нерабочие прокси у нас
+  считались рабочими. Теперь `MtProtoProbe` выполняет полный хендшейк
+  (`req_pq_multi` → факторизация `pq` → RSA `req_DH_params` → AES-IGE `server_DH_params_ok`
+  → `client_DH_inner_data` → `set_client_DH_params` → `dh_gen_ok` с проверкой
+  `new_nonce_hash1`) и зашифрованный MTProto v2 `ping` → расшифровка `pong` (таймаут 12 с).
+  Проверено: `SelfTest statuslogic` — всё в порядке, `SelfTest mtprotocheck 10` — 7/10
+  живых, 3 отсеяны; Android 1.3.63 установлен на RMX5120, на телефоне проверка 40 прокси
+  дала 19 живых (ложные «рабочие» отсеяны). APK: `release\VieNLink-1.3.63-phone.apk`,
+  SHA-256 `8F874251…`.
+- Дальше: проверить на телефоне холодный старт после простоя (на входе рабочие из кэша,
+  затем «Проверяю серверы…» в :probe и обновление счётчиков по ходу партии).
+
+## Проверка туннелирования ПК (16.12.2026)
+
+- Сборка Release (`VieNLink`, `VieNLink.SelfTest`) — 0 ошибок; `SelfTest checkconfigs` —
+  все 23 варианта конфига (системный прокси, TUN, TUN-обход, протоколы) проходят `sing-box check`.
+- **Исправлено:** `SelfTest hiddenprobe` читал основной `nodes.json` (там все сервера `Unknown`)
+  и говорил «в кэше нет рабочих узлов». Теперь читает `AppPaths.WorkingNodesPath`
+  (`nodes-working.json`, его пишет `NodeCacheWriter`); `hiddenprobe 5` → 5/5 рабочих, 279 мс.
+- Живой тест на ПК (запущена старая сборка `H:\VieNLink\VieNLink.exe` от 30.11):
+  «Подключить» → `sing-box` mixed 20800, `ProxyEnable=1`, `ProxyServer=127.0.0.1:20800`,
+  узел «Бесплатный» (vless). **Но** внешний `curl --proxy 127.0.0.1:20800` (YouTube, t.me,
+  Cloudflare) получает CONNECT 200 и падает за ~0,1 с с HTTP 000; в журнале `sing-box ERROR:
+  connection upload handshake: … forcibly closed by the remote host`. Приложение при этом
+  считает подключение живым (провала проверки в журнале нет). Причина не разобрана —
+  проверить на сборке из текущих исходников и на других узлах.
+- TUN-режим вживую не проверялся (нужны права админа; `wintun.net` доступен, HTTP 200).
+- Мелочь: `dotnet` в PATH — рантайм без SDK; сборка через `%LOCALAPPDATA%\dotnet\dotnet.exe`.
+
 ## 1.3.62: блок поддержки Boosty восстановлен (16.12.2026)
 
 - На телефоне владельца стоит **1.3.61** (versionCode 10361, `com.vienlink.app`, подпись

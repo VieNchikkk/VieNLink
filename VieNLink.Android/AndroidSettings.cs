@@ -40,7 +40,12 @@ internal sealed class AndroidSettings
     public string TunBypassStrategy { get; set; } = "Oob";
 
     /// <summary>
-    /// Отдельная стратегия для видео-CDN (googlevideo/ytimg/ggpht). Пусто — как основная.
+    /// Отдельная стратегия для превью/картинок (ytimg/ggpht/googleusercontent). Пусто — как страница.
+    /// </summary>
+    public string TunBypassPreviewStrategy { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Отдельная стратегия для видео-CDN (googlevideo). Пусто — как основная.
     /// </summary>
     public string TunBypassVideoStrategy { get; set; } = string.Empty;
 
@@ -49,6 +54,12 @@ internal sealed class AndroidSettings
 
     /// <summary>Пресет стратегии для мобильной сети.</summary>
     public string TunBypassStrategyMobile { get; set; } = "Oob";
+
+    /// <summary>Пресет стратегии превью для Wi-Fi.</summary>
+    public string TunBypassPreviewStrategyWifi { get; set; } = "Oob";
+
+    /// <summary>Пресет стратегии превью для мобильной сети.</summary>
+    public string TunBypassPreviewStrategyMobile { get; set; } = "Oob";
 
     /// <summary>Пресет видео-стратегии для Wi-Fi.</summary>
     public string TunBypassVideoStrategyWifi { get; set; } = "Oob";
@@ -98,6 +109,9 @@ internal sealed class BypassPreset
 {
     /// <summary>Стратегия страниц (имя <see cref="StreamFragmentMode"/>).</summary>
     public string Page { get; set; } = string.Empty;
+
+    /// <summary>Стратегия превью/картинок; пусто — как для страниц.</summary>
+    public string Preview { get; set; } = string.Empty;
 
     /// <summary>Стратегия видео-CDN; пусто — как для страниц.</summary>
     public string Video { get; set; } = string.Empty;

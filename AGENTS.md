@@ -133,9 +133,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   на ПК и Android одинаковые. Хранение — **72 часа** (`AppLog.RetentionHours`): старые
   журналы, `.log.1`, `core-stderr.log`, временные `runtime/*.json`, файлы `rawcache` и
   `probe-*.json` удаляются; чистка при старте и раз в час/в обслуживании.
-- MTProto: сбор только реальных `tg://proxy`, проверка как у Telegram — FakeTLS/obfuscated2 +
-  `req_pq_multi` → `resPQ`. Пинг = время TCP-подключения (min из трёх), `HandshakeMs` только
-  для диагностики. Нерабочие живут 24 ч, быстрая перепроверка через 20 мин
+- MTProto: сбор только реальных `tg://proxy`, проверка как у Telegram — FakeTLS/obfuscated2,
+  полный DH-хендшейк (`req_pq_multi` → `req_DH_params` → `set_client_DH_params` → `dh_gen_ok`)
+  и зашифрованный `ping` → `pong` (`MtProtoProbe`). Одного `resPQ` недостаточно. Пинг = время
+  TCP-подключения (min из трёх), `HandshakeMs` только для диагностики. Нерабочие живут 24 ч,
+  быстрая перепроверка через 20 мин
   (`MtProtoSchedule`). Держим `MinWorking` (5) рабочих: чаще сбор и до трёх партий проверки.
 - Обходы DPI (Windows): zapret (`winws.exe` + WinDivert), свой движок на WinDivert
   (`DesyncService`), TUN-обход без узла (`TunBypassService` → SOCKS5 `TlsFragmentForwarder`).

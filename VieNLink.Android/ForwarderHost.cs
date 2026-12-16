@@ -16,6 +16,10 @@ internal static class ForwarderHost
 
     public static StreamFragmentMode Mode { get; private set; }
 
+    public static StreamFragmentMode PreviewMode { get; private set; }
+
+    public static StreamFragmentMode VideoMode { get; private set; }
+
     public static long AcceptedConnections => _forwarder?.AcceptedConnections ?? 0;
 
     public static long FragmentedConnections => _forwarder?.FragmentedConnections ?? 0;
@@ -51,7 +55,8 @@ internal static class ForwarderHost
     public static async Task<int> StartAsync(
         StreamFragmentMode mode,
         bool fragmentAllHosts = false,
-        StreamFragmentMode videoMode = StreamFragmentMode.None)
+        StreamFragmentMode videoMode = StreamFragmentMode.None,
+        StreamFragmentMode previewMode = StreamFragmentMode.None)
     {
         await Gate.WaitAsync().ConfigureAwait(false);
         try
@@ -64,9 +69,11 @@ internal static class ForwarderHost
             TlsFragmentForwarder.VideoObserved = OnVideoObserved;
             TlsFragmentForwarder.QuicTrafficObserved = OnQuicTrafficObserved;
             TlsFragmentForwarder.QuicDownlinkSeen = OnQuicDownlinkSeen;
-            await forwarder.StartAsync(mode, 0, fragmentAllHosts, videoMode).ConfigureAwait(false);
+            await forwarder.StartAsync(mode, 0, fragmentAllHosts, videoMode, previewMode).ConfigureAwait(false);
             _forwarder = forwarder;
             Mode = mode;
+            PreviewMode = previewMode;
+            VideoMode = videoMode;
             return forwarder.Port;
         }
         finally
@@ -93,6 +100,8 @@ internal static class ForwarderHost
         var forwarder = _forwarder;
         _forwarder = null;
         NetworkKey = string.Empty;
+        PreviewMode = StreamFragmentMode.None;
+        VideoMode = StreamFragmentMode.None;
         TlsFragmentForwarder.Trace = null;
         TlsFragmentForwarder.VideoObserved = null;
         TlsFragmentForwarder.QuicTrafficObserved = null;
@@ -139,6 +148,7 @@ internal static class ForwarderHost
             NetworkPresets.RememberSuccess(
                 context,
                 Mode.ToString(),
+                PreviewMode == StreamFragmentMode.None ? string.Empty : PreviewMode.ToString(),
                 NetworkPresets.GetVideo(context),
                 NetworkPresets.GetBlockQuic(context),
                 transport: "tcp");
@@ -167,6 +177,7 @@ internal static class ForwarderHost
             NetworkPresets.RememberVideo(
                 context,
                 Mode.ToString(),
+                PreviewMode == StreamFragmentMode.None ? string.Empty : PreviewMode.ToString(),
                 NetworkPresets.GetVideo(context),
                 NetworkPresets.GetBlockQuic(context),
                 "quic");

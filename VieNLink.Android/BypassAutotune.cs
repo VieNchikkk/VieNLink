@@ -7,6 +7,7 @@ namespace VieNLink.Mobile;
 internal sealed record BypassAutotuneOutcome(
     AutotuneMode Mode,
     AutotuneResult? Page,
+    AutotuneResult? Preview,
     AutotuneResult? Video,
     bool QuicProbed,
     bool QuicOk,
@@ -16,17 +17,26 @@ internal sealed record BypassAutotuneOutcome(
 
     public bool HasPage => Page?.Strategy is not null;
 
-    /// <summary>Страница и превью открылись — только такой результат считается подтверждённым.</summary>
-    public bool Strong => HasPage && Page!.Strong;
+    public bool HasPreview => Preview?.Strategy is not null;
 
     public bool HasVideo => Video?.Strategy is not null;
 
+    /// <summary>Страница (HTML+API) и превью открылись своими стратегиями — можно включать обход.</summary>
+    public bool Strong => HasPage && Page!.Strong && HasPreview && Preview!.Strong;
+
     /// <summary>Страница в одну строку: стратегия, домены, скорость.</summary>
     public string PageDetail => Page?.Strategy is null
-        ? $"{ModeLabel}: ничего не найдено"
-        : $"{ModeLabel}: {Page.Strategy.Name} — {Page.Score} из {Page.Total}" +
-          (Page.Strong ? " (страница и превью)" : " (только страница)") +
+        ? $"{ModeLabel}: страница не найдена"
+        : $"{ModeLabel}: страница {Page.Strategy.Name} — {Page.Score} из {Page.Total}" +
+          (Page.Strong ? " (страница и API)" : " (страница без API)") +
           (Page.SpeedKbps > 0 ? $", {Page.SpeedKbps} КБ/с" : string.Empty);
+
+    /// <summary>Превью в одну строку: отдельная стратегия и результат.</summary>
+    public string PreviewDetail => Preview?.Strategy is null
+        ? "не проверено — ни одна стратегия не открыла превью"
+        : $"{ModeLabel}: превью {Preview.Strategy.Name} — {Preview.Score} из {Preview.Total}" +
+          (Preview.Strong ? " (открылось)" : " (не открылось)") +
+          (Preview.SpeedKbps > 0 ? $", {Preview.SpeedKbps} КБ/с" : string.Empty);
 
     /// <summary>Видео в одну строку, честно: поток / только звук / не проверялось.</summary>
     public string VideoDetail => Video?.Strategy is null
@@ -59,9 +69,14 @@ internal sealed record BypassAutotuneOutcome(
 
         var summary = $"{networkLabel}: " +
                       (Mode == AutotuneMode.Best ? "лучшая" : "первая рабочая") +
-                      $" {Page!.Strategy!.Name} ({Page.Score}/{Page.Total}" +
-                      (Page.Strong ? ")" : ", превью не прошло)") +
+                      $" страница {Page!.Strategy!.Name} ({Page.Score}/{Page.Total}" +
+                      (Page.Strong ? ")" : ", без API)") +
                       (Page.SpeedKbps > 0 ? $", {Page.SpeedKbps} КБ/с" : string.Empty) +
+                      (HasPreview
+                          ? $", превью {Preview!.Strategy!.Name} ({Preview.Score}/{Preview.Total}" +
+                            (Preview.Strong ? ")" : ", не открылось)") +
+                            (Preview.SpeedKbps > 0 ? $", {Preview.SpeedKbps} КБ/с" : string.Empty)
+                          : ", превью не найдено") +
                       (HasVideo
                           ? Video!.AudioOnly
                               ? $", видео не идёт — звук {Video.Strategy!.Name} ({Video.SpeedKbps} КБ/с)"
@@ -75,9 +90,9 @@ internal sealed record BypassAutotuneOutcome(
 }
 
 /// <summary>
-/// Подбор стратегии TUN-обхода без интерфейса: проверка страницы и видео, проба QUIC,
-/// сохранение результата в пресет сети. Вызывается и с экрана TUN, и с главного экрана,
-/// чтобы кнопка подбора работала одинаково в обоих местах.
+/// Подбор стратегии TUN-обхода без интерфейса: отдельно страница, превью и видео,
+/// проба QUIC, сохранение результата в пресет сети. Вызывается и с экрана TUN,
+/// и с главного экрана, чтобы кнопка подбора работала одинаково в обоих местах.
 /// </summary>
 internal static class BypassAutotune
 {
@@ -96,6 +111,10 @@ internal static class BypassAutotune
             NetworkPresets.GetPage(context), out var pageMode)
             ? pageMode
             : (StreamFragmentMode?)null;
+        var preferredPreview = Enum.TryParse<StreamFragmentMode>(
+            NetworkPresets.GetPreview(context), out var previewMode)
+            ? previewMode
+            : preferredPage;
         var preferredVideo = Enum.TryParse<StreamFragmentMode>(
             NetworkPresets.GetVideo(context), out var videoMode)
             ? videoMode
@@ -103,13 +122,16 @@ internal static class BypassAutotune
 
         var page = await StrategyAutotune.RunAsync(
             AutotuneScope.Page, progress, cancellationToken, preferredPage, mode);
+        AutotuneResult? preview = null;
         AutotuneResult? video = null;
         var quicProbed = false;
         var quicOk = false;
 
-        // Если страница не проверилась из-за обрыва сети — видео и QUIC не трогаем.
+        // Если страница не проверилась из-за обрыва сети — превью, видео и QUIC не трогаем.
         if (!page.Aborted)
         {
+            preview = await StrategyAutotune.RunAsync(
+                AutotuneScope.Preview, progress, cancellationToken, preferredPreview, mode);
             video = await StrategyAutotune.RunAsync(
                 AutotuneScope.Video, progress, cancellationToken, preferredVideo, mode);
 
@@ -140,6 +162,11 @@ internal static class BypassAutotune
             NetworkPresets.SetPage(context, page.Strategy.Mode.ToString());
         }
 
+        if (preview?.Strategy is not null)
+        {
+            NetworkPresets.SetPreview(context, preview.Strategy.Mode.ToString());
+        }
+
         // Видео-пресет меняем только если проба реально скачала поток. Иначе оставляем
         // прежний: подменять его страничной стратегией — значит врать «видео работает».
         if (video?.Strategy is not null)
@@ -147,12 +174,13 @@ internal static class BypassAutotune
             NetworkPresets.SetVideo(context, video.Strategy.Mode.ToString());
         }
 
-        // Подтверждение в базе — только когда открылись страница и превью.
-        if (page.Strategy is not null && page.Strong)
+        // Подтверждение в базе — только когда открылись страница с API и превью.
+        if (page.Strategy is not null && page.Strong && preview?.Strategy is not null && preview.Strong)
         {
             NetworkPresets.RememberSuccess(
                 context,
                 page.Strategy.Mode.ToString(),
+                preview.Strategy.Mode.ToString(),
                 video?.Strategy?.Mode.ToString() ?? NetworkPresets.GetVideo(context),
                 NetworkPresets.GetBlockQuic(context),
                 transport: video?.Strategy is not null && !video.SniOnly && !video.AudioOnly
@@ -163,6 +191,6 @@ internal static class BypassAutotune
                     : 0);
         }
 
-        return new BypassAutotuneOutcome(mode, page, video, quicProbed, quicOk, page.Aborted);
+        return new BypassAutotuneOutcome(mode, page, preview, video, quicProbed, quicOk, page.Aborted);
     }
 }

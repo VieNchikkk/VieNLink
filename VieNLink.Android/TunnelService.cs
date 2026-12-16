@@ -306,12 +306,16 @@ public sealed class TunnelService : VpnService
         {
             try
             {
+                var previewMode = Enum.TryParse<StreamFragmentMode>(
+                    NetworkPresets.GetPreview(this), out var parsedPreview)
+                    ? parsedPreview
+                    : StreamFragmentMode.None;
                 var videoMode = Enum.TryParse<StreamFragmentMode>(
                     NetworkPresets.GetVideo(this), out var parsedVideo)
                     ? parsedVideo
                     : StreamFragmentMode.None;
                 var port = await ForwarderHost.StartAsync(
-                    mode, SettingsStore.Current.TunBypassAllHosts, videoMode).ConfigureAwait(false);
+                    mode, SettingsStore.Current.TunBypassAllHosts, videoMode, previewMode).ConfigureAwait(false);
 
                 var settings = SettingsStore.Current;
                 var config = SingBoxConfigBuilder.BuildTunBypass(
@@ -333,7 +337,9 @@ public sealed class TunnelService : VpnService
                     RefreshNotification();
                 }
 
-                AppLog.Write("tun-bypass", $"TUN-обход запущен: {strategy.Name}, форвардер {port}");
+                AppLog.Write("tun-bypass",
+                    $"TUN-обход запущен: страница {strategy.Name}, превью {previewMode}, " +
+                    $"видео {videoMode}, форвардер {port}");
                 ScheduleAutoTune();
             }
             catch (Exception exception)
@@ -1594,16 +1600,22 @@ public sealed class TunnelService : VpnService
                 .ConfigureAwait(false);
             if (probe.Strong)
             {
+                var runningPreview = ForwarderHost.PreviewMode == StreamFragmentMode.None
+                    ? string.Empty
+                    : ForwarderHost.PreviewMode.ToString();
                 AppLog.Write("tun-bypass",
-                    $"Автоподбор: страница и превью открылись ({probe.Score}/3), " +
-                    "стратегия рабочая");
+                    $"Автоподбор: страница и превью открылись ({probe.Score}/3) — " +
+                    $"страница {ForwarderHost.Mode}, превью {ForwarderHost.PreviewMode}, " +
+                    $"видео {ForwarderHost.VideoMode}");
                 AndroidSettingsStore.RecordAutotune(
                     $"Фоновая проверка: страница и превью открылись ({probe.Score}/3), " +
-                    $"стратегия {ForwarderHost.Mode} рабочая", null);
+                    $"страница {ForwarderHost.Mode}, превью {ForwarderHost.PreviewMode}, " +
+                    $"видео {ForwarderHost.VideoMode}", null);
                 // Подтверждаем параметры этой сети: они попадут в базу по операторам.
                 NetworkPresets.RememberSuccess(
                     this,
                     ForwarderHost.Mode.ToString(),
+                    runningPreview,
                     NetworkPresets.GetVideo(this),
                     NetworkPresets.GetBlockQuic(this));
                 return;
@@ -1623,6 +1635,10 @@ public sealed class TunnelService : VpnService
                 NetworkPresets.GetPage(this), out var pageMode)
                 ? pageMode
                 : (StreamFragmentMode?)null;
+            var preferredPreview = Enum.TryParse<StreamFragmentMode>(
+                NetworkPresets.GetPreview(this), out var previewMode)
+                ? previewMode
+                : preferredPage;
             var preferredVideo = Enum.TryParse<StreamFragmentMode>(
                 NetworkPresets.GetVideo(this), out var videoMode)
                 ? videoMode
@@ -1635,6 +1651,8 @@ public sealed class TunnelService : VpnService
                 return;
             }
 
+            var preview = await StrategyAutotune.RunAsync(
+                AutotuneScope.Preview, progress, cancellationToken, preferredPreview).ConfigureAwait(false);
             var video = await StrategyAutotune.RunAsync(
                 AutotuneScope.Video, progress, cancellationToken, preferredVideo).ConfigureAwait(false);
 
@@ -1672,8 +1690,13 @@ public sealed class TunnelService : VpnService
                 return;
             }
 
-            // Видео-пресет меняем только по настоящим байтам потока. Иначе не найденная
-            // видео-стратегия молча подменялась страничной — и «видео работает» было ложью.
+            // Пресеты меняем только по реально подтверждённым слотам. Не найденная
+            // стратегия не должна молча подменяться чужой.
+            if (preview.Strategy is not null)
+            {
+                NetworkPresets.SetPreview(this, preview.Strategy.Mode.ToString());
+            }
+
             if (video.Strategy is not null)
             {
                 NetworkPresets.SetVideo(this, video.Strategy.Mode.ToString());
@@ -1683,8 +1706,11 @@ public sealed class TunnelService : VpnService
 
             // Итог фонового подбора запоминаем: экран TUN покажет его и после перезапуска.
             AndroidSettingsStore.RecordAutotune(
-                $"Фоновый подбор: {pageStrategy} — {page.Score} из {page.Total}" +
-                (page.Strong ? " (страница и превью)" : " (только страница)") +
+                $"Фоновый подбор: страница {pageStrategy} — {page.Score} из {page.Total}" +
+                (page.Strong ? " (страница и API)" : " (страница без API)") +
+                (preview.Strategy is null
+                    ? ", превью не найдено"
+                    : $", превью {preview.Strategy} — {preview.Score} из {preview.Total}") +
                 (video.Strategy is null
                     ? ", видео не проверено"
                     : video.AudioOnly
@@ -1692,11 +1718,13 @@ public sealed class TunnelService : VpnService
                         : $", видео {video.Strategy}"),
                 quicProbeText);
 
-            if (page.Strong)
+            var previewOk = preview.Strategy is not null && preview.Strong;
+            if (page.Strong && previewOk)
             {
                 NetworkPresets.RememberSuccess(
                     this,
                     pageStrategy.Mode.ToString(),
+                    preview.Strategy!.Mode.ToString(),
                     video.Strategy?.Mode.ToString() ?? NetworkPresets.GetVideo(this),
                     NetworkPresets.GetBlockQuic(this),
                     transport: video.Strategy is not null && !video.SniOnly && !video.AudioOnly
@@ -1709,8 +1737,9 @@ public sealed class TunnelService : VpnService
 
             AppLog.Write("tun-bypass",
                 $"Автоподбор: страница {pageStrategy.Name} ({page.Score}/{page.Total}, " +
-                $"{(page.Strong ? "страница и превью" : "только страница")}" +
+                $"{(page.Strong ? "страница и API" : "без API")}" +
                 $"{(page.SpeedKbps > 0 ? $", {page.SpeedKbps} КБ/с" : string.Empty)}), " +
+                $"превью {(preview.Strategy is null ? "не найдено" : $"{preview.Strategy.Name} ({preview.Score}/{preview.Total})")}, " +
                 $"видео {(video.Strategy is null ? "не найдено" : video.AudioOnly
                     ? $"не идёт, звук {video.Strategy.Name} ({video.SpeedKbps} КБ/с)"
                     : video.SniOnly
@@ -1720,17 +1749,22 @@ public sealed class TunnelService : VpnService
             _nodeLabel = "Автоподбор: " + pageStrategy.Name;
             RefreshNotification();
 
-            // Не применяем заведомо слабый результат: если стратегия не лучше текущей и не
-            // подтвердила превью, перезапуск только собьёт туннель и зациклит health-check.
-            if (!page.Strong && page.Score <= probe.Score && !quicChanged)
+            var previewChanged = preview.Strategy is not null && preview.Strategy.Mode != ForwarderHost.PreviewMode;
+            var videoChanged = video.Strategy is not null && video.Strategy.Mode != ForwarderHost.VideoMode;
+            var strategyChanged = pageStrategy.Mode != ForwarderHost.Mode || previewChanged || videoChanged;
+
+            // Не применяем заведомо слабый результат: если что-то не улучшилось и ни один
+            // слот не изменился, перезапуск только собьёт туннель.
+            if (!page.Strong && !previewOk && page.Score <= probe.Score && !quicChanged &&
+                !previewChanged && !videoChanged)
             {
                 AppLog.Write("tun-bypass", "Автоподбор: лучше текущей нет, перезапуск не нужен");
                 return;
             }
 
-            if (pageStrategy.Mode == ForwarderHost.Mode && !quicChanged)
+            if (!strategyChanged && !quicChanged)
             {
-                AppLog.Write("tun-bypass", "Автоподбор: стратегия не изменилась, перезапуск не нужен");
+                AppLog.Write("tun-bypass", "Автоподбор: стратегии не изменились, перезапуск не нужен");
                 return;
             }
 

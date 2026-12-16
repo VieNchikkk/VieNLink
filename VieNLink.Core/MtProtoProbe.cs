@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -198,7 +199,7 @@ internal sealed class MtProtoProbeResult
 /// </summary>
 internal static class MtProtoProbe
 {
-    public const int DefaultTimeoutMs = 7000;
+    public const int DefaultTimeoutMs = 12000;
 
     /// <summary>Проверяет прокси и возвращает пинг подключения (как в Telegram) и итог рукопожатия.</summary>
     public static async Task<MtProtoProbeResult> CheckAsync(
@@ -364,7 +365,33 @@ internal static class MtProtoProbe
         private const int ObfuscatedIvLength = 16;
         private const int ObfuscatedTagOffset = ObfuscatedIvOffset + ObfuscatedIvLength;
 
+        /// <summary>Проверяем как Telegram: полный DH-хендшейк и зашифрованный ping в DC 2.</summary>
+        private const int CheckDatacenterId = 2;
+
         private static readonly byte[] CcsRecord = { 0x14, 0x03, 0x03, 0x00, 0x01, 0x01 };
+
+        // Публичные ключи серверов Telegram (из tgnet Handshake.cpp): production и test.
+        private static readonly (ulong Fingerprint, byte[] Modulus)[] RsaKeys =
+        {
+            (0xd09d1d85de64fd85UL, Convert.FromHexString(
+                "e8bb3305c0b52c6cf2afdf7637313489e63e05268e5badb601af417786472e5f" +
+                "93b85438968e20e6729a301c0afc121bf7151f834436f7fda680847a66bf64ac" +
+                "cec78ee21c0b316f0edafe2f41908da7bd1f4a5107638eeb67040ace472a14f9" +
+                "0d9f7c2b7def99688ba3073adb5750bb02964902a359fe745d8170e36876d4fd" +
+                "8a5d41b2a76cbff9a13267eb9580b2d06d10357448d20d9da2191cb5d8c93982" +
+                "961cdfdeda629e37f1fb09a0722027696032fe61ed663db7a37f6f263d370f69" +
+                "db53a0dc0a1748bdaaff6209d5645485e6e001d1953255757e4b8e42813347b1" +
+                "1da6ab500fd0ace7e6dfa3736199ccaf9397ed0745a427dcfa6cd67bcb1acff3")),
+            (0xb25898df208d2603UL, Convert.FromHexString(
+                "c8c11d635691fac091dd9489aedced2932aa8a0bcefef05fa800892d9b52ed03" +
+                "200865c9e97211cb2ee6c7ae96d3fb0e15aeffd66019b44a08a240cfdd2868a8" +
+                "5e1f54d6fa5deaa041f6941ddf302690d61dc476385c2fa655142353cb4e4b59" +
+                "f6e5b6584db76fe8b1370263246c010c93d011014113ebdf987d093f9d37c2be" +
+                "48352d69a1683f8f6e6c2167983c761e3ab169fde5daaa12123fa1beab621e4d" +
+                "a5935e9c198f82f35eae583a99386d8110ea6bd1abb0f568759f62694419ea5f" +
+                "69847c43462abef858b4cb5edc84e7b9226cd7bd7e183aa974a712c079dde85b" +
+                "9dc063b8a5c08e8f859c0ee5dcd824c7807f20153361a7f63cfd2a433a1be7f5")),
+        };
 
         private readonly Stream _stream;
         private readonly MtProtoSecret _secret;
@@ -374,6 +401,7 @@ internal static class MtProtoProbe
         private AesCtr? _decrypt;
         private bool _firstRecord = true;
         private readonly bool _tls;
+        private readonly List<byte> _readBuffer = new(512);
 
         public MtProtoWire(Stream stream, MtProtoSecret secret, CancellationToken token, Action<string>? trace)
         {
@@ -384,6 +412,11 @@ internal static class MtProtoProbe
             _tls = secret.Kind == MtProtoSecretKind.FakeTls;
         }
 
+        /// <summary>
+        /// Проверка «как в Telegram»: сначала FakeTLS/obfuscated2, затем полный DH-хендшейк
+        /// до постоянного auth key и зашифрованный ping. Одного resPQ недостаточно: прокси,
+        /// который отвечает только на req_pq_multi, в Telegram всё равно не работает.
+        /// </summary>
         public async Task<bool> CheckAsync()
         {
             if (_tls)
@@ -392,8 +425,302 @@ internal static class MtProtoProbe
             }
 
             await SendObfuscatedHeaderAsync().ConfigureAwait(false);
-            await SendFrameAsync(BuildReqPqMulti()).ConfigureAwait(false);
-            return await ReadResPqAsync().ConfigureAwait(false);
+
+            var nonce = new byte[16];
+            RandomNumberGenerator.Fill(nonce);
+            await SendUnencryptedAsync(MtProtoTl.BuildReqPqMulti(nonce)).ConfigureAwait(false);
+            var resPq = await ReadExpectedUnencryptedAsync(MtProtoTl.ResPq).ConfigureAwait(false);
+            if (resPq is null)
+            {
+                _trace?.Invoke("нет ответа resPQ");
+                return false;
+            }
+
+            byte[] serverNonce;
+            byte[] pq;
+            ulong fingerprint = 0;
+            byte[]? rsaModulus = null;
+            try
+            {
+                var reader = new MtProtoTl.Cursor(resPq);
+                reader.U32();
+                if (!CryptographicOperations.FixedTimeEquals(reader.Bytes(16), nonce))
+                {
+                    _trace?.Invoke("resPQ: чужой nonce");
+                    return false;
+                }
+
+                serverNonce = reader.Bytes(16);
+                pq = reader.ByteArray();
+                if (pq.Length != 8 || reader.U32() != 0x1cb5c415)
+                {
+                    _trace?.Invoke("resPQ: некорректный pq");
+                    return false;
+                }
+
+                var count = reader.U32();
+                for (var index = 0; index < count; index++)
+                {
+                    var fp = unchecked((ulong)reader.I64());
+                    foreach (var key in RsaKeys)
+                    {
+                        if (key.Fingerprint == fp)
+                        {
+                            fingerprint = fp;
+                            rsaModulus = key.Modulus;
+                        }
+                    }
+                }
+            }
+            catch (InvalidDataException)
+            {
+                _trace?.Invoke("resPQ не разобрался");
+                return false;
+            }
+
+            if (rsaModulus is null)
+            {
+                _trace?.Invoke("resPQ: нет подходящего ключа Telegram");
+                return false;
+            }
+
+            var factors = MtProtoTl.Factorize(BinaryPrimitives.ReadUInt64BigEndian(pq));
+            if (factors is null)
+            {
+                _trace?.Invoke("resPQ: pq не разложился");
+                return false;
+            }
+
+            var (pValue, qValue) = factors.Value;
+            var pBytes = new[]
+            {
+                (byte)(pValue >> 24), (byte)(pValue >> 16), (byte)(pValue >> 8), (byte)pValue,
+            };
+            var qBytes = new[]
+            {
+                (byte)(qValue >> 24), (byte)(qValue >> 16), (byte)(qValue >> 8), (byte)qValue,
+            };
+            var newNonce = new byte[32];
+            RandomNumberGenerator.Fill(newNonce);
+            var innerData = MtProtoTl.BuildPQInnerData(
+                pq, pBytes, qBytes, nonce, serverNonce, newNonce, CheckDatacenterId);
+            var encryptedData = MtProtoTl.RsaEncrypt(innerData, rsaModulus);
+            await SendUnencryptedAsync(MtProtoTl.BuildReqDhParams(
+                    nonce, serverNonce, pBytes, qBytes, fingerprint, encryptedData))
+                .ConfigureAwait(false);
+
+            var dhOk = await ReadExpectedUnencryptedAsync(MtProtoTl.ServerDhParamsOk).ConfigureAwait(false);
+            if (dhOk is null)
+            {
+                _trace?.Invoke("нет server_DH_params_ok");
+                return false;
+            }
+
+            byte[] encryptedAnswer;
+            byte[] dhNonce;
+            byte[] dhServerNonce;
+            try
+            {
+                var reader = new MtProtoTl.Cursor(dhOk);
+                reader.U32();
+                dhNonce = reader.Bytes(16);
+                dhServerNonce = reader.Bytes(16);
+                encryptedAnswer = reader.ByteArray();
+            }
+            catch (InvalidDataException)
+            {
+                _trace?.Invoke("server_DH_params_ok не разобрался");
+                return false;
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(dhNonce, nonce) ||
+                !CryptographicOperations.FixedTimeEquals(dhServerNonce, serverNonce) ||
+                encryptedAnswer.Length < 20 || encryptedAnswer.Length % 16 != 0)
+            {
+                _trace?.Invoke("server_DH_params_ok: неверные nonce/длина");
+                return false;
+            }
+
+            var aesKeyIv = MtProtoTl.DeriveDhAesKeyIv(newNonce, serverNonce);
+            var decryptedAnswer = (byte[])encryptedAnswer.Clone();
+            MtProtoTl.AesIgeTransform(decryptedAnswer, 0, decryptedAnswer.Length,
+                aesKeyIv.Key, aesKeyIv.Iv, encrypt: false);
+
+            byte[]? dhInner = null;
+            for (var padding = 0; padding < 16 && decryptedAnswer.Length - 20 - padding > 0; padding++)
+            {
+                var plainLen = decryptedAnswer.Length - padding;
+                var hash = SHA1.HashData(decryptedAnswer.AsSpan(20, plainLen - 20));
+                if (CryptographicOperations.FixedTimeEquals(hash, decryptedAnswer.AsSpan(0, 20)))
+                {
+                    dhInner = decryptedAnswer.AsSpan(20, plainLen - 20).ToArray();
+                    break;
+                }
+            }
+
+            if (dhInner is null)
+            {
+                _trace?.Invoke("server_DH_inner_data: SHA1 не сошёлся");
+                return false;
+            }
+
+            uint dhG;
+            byte[] dhPrime;
+            byte[] gA;
+            uint serverTime;
+            try
+            {
+                var reader = new MtProtoTl.Cursor(dhInner);
+                if (reader.U32() != MtProtoTl.ServerDhInnerData)
+                {
+                    _trace?.Invoke("server_DH_inner_data: неизвестный конструктор");
+                    return false;
+                }
+
+                if (!CryptographicOperations.FixedTimeEquals(reader.Bytes(16), nonce) ||
+                    !CryptographicOperations.FixedTimeEquals(reader.Bytes(16), serverNonce))
+                {
+                    _trace?.Invoke("server_DH_inner_data: чужие nonce");
+                    return false;
+                }
+
+                dhG = reader.U32();
+                dhPrime = reader.ByteArray();
+                gA = reader.ByteArray();
+                serverTime = reader.U32();
+            }
+            catch (InvalidDataException)
+            {
+                _trace?.Invoke("server_DH_inner_data не разобрался");
+                return false;
+            }
+
+            _ = serverTime;
+            if (dhG is < 2 or > 7 || dhPrime.Length != 256 || gA.Length is 0 or > 256)
+            {
+                _trace?.Invoke("server_DH_inner_data: плохие параметры DH");
+                return false;
+            }
+
+            var prime = new BigInteger(dhPrime, isUnsigned: true, isBigEndian: true);
+            var gABig = new BigInteger(gA, isUnsigned: true, isBigEndian: true);
+            if (prime.GetBitLength() != 2048 || gABig <= 1 || gABig >= prime - 1)
+            {
+                _trace?.Invoke("DH: плохой простой или g_a");
+                return false;
+            }
+
+            var bBytes = new byte[256];
+            BigInteger exponent;
+            do
+            {
+                RandomNumberGenerator.Fill(bBytes);
+                exponent = new BigInteger(bBytes, isUnsigned: true, isBigEndian: true);
+            }
+            while (exponent <= 1 || exponent >= prime - 1);
+
+            var gBBig = BigInteger.ModPow(dhG, exponent, prime);
+            var authKeyBig = BigInteger.ModPow(gABig, exponent, prime);
+            var gBBytes = MtProtoTl.ToBigEndian(gBBig, 256);
+            var authKey = MtProtoTl.ToBigEndian(authKeyBig, 256);
+            var authKeyHash = SHA1.HashData(authKey);
+            var authKeyId = authKeyHash.AsSpan(12, 8).ToArray();
+
+            var clientInner = MtProtoTl.BuildClientDhInner(nonce, serverNonce, gBBytes);
+            var clientHash = SHA1.HashData(clientInner);
+            var clientPadding = (clientInner.Length + 20) % 16;
+            if (clientPadding != 0)
+            {
+                clientPadding = 16 - clientPadding;
+            }
+
+            var encryptedClient = new byte[20 + clientInner.Length + clientPadding];
+            clientHash.CopyTo(encryptedClient, 0);
+            clientInner.CopyTo(encryptedClient, 20);
+            if (clientPadding > 0)
+            {
+                RandomNumberGenerator.Fill(encryptedClient.AsSpan(20 + clientInner.Length, clientPadding));
+            }
+
+            MtProtoTl.AesIgeTransform(encryptedClient, 0, encryptedClient.Length,
+                aesKeyIv.Key, aesKeyIv.Iv, encrypt: true);
+            await SendUnencryptedAsync(MtProtoTl.BuildSetClientDhParams(
+                    nonce, serverNonce, encryptedClient))
+                .ConfigureAwait(false);
+
+            var dhAnswer = await ReadExpectedUnencryptedAsync(MtProtoTl.DhGenOk).ConfigureAwait(false);
+            if (dhAnswer is null)
+            {
+                _trace?.Invoke("нет dh_gen_ok");
+                return false;
+            }
+
+            try
+            {
+                var reader = new MtProtoTl.Cursor(dhAnswer);
+                reader.U32();
+                if (!CryptographicOperations.FixedTimeEquals(reader.Bytes(16), nonce) ||
+                    !CryptographicOperations.FixedTimeEquals(reader.Bytes(16), serverNonce))
+                {
+                    _trace?.Invoke("dh_gen_ok: чужие nonce");
+                    return false;
+                }
+
+                var hash1 = reader.Bytes(16);
+                var aux = new byte[41];
+                newNonce.CopyTo(aux, 0);
+                aux[32] = 1;
+                authKeyHash.AsSpan(0, 8).CopyTo(aux.AsSpan(33));
+                var expectedDigest = SHA1.HashData(aux);
+                if (!CryptographicOperations.FixedTimeEquals(hash1, expectedDigest.AsSpan(4, 16)))
+                {
+                    _trace?.Invoke("dh_gen_ok: new_nonce_hash1 не сошёлся");
+                    return false;
+                }
+            }
+            catch (InvalidDataException)
+            {
+                _trace?.Invoke("dh_gen_ok не разобрался");
+                return false;
+            }
+
+            // Хендшейк завершён: отправляем зашифрованный ping, как это делает Telegram
+            // при проверке прокси (ConnectionTypeProxy, seqno 0).
+            var serverSalt = new byte[8];
+            for (var index = 0; index < 8; index++)
+            {
+                serverSalt[index] = (byte)(newNonce[index] ^ serverNonce[index]);
+            }
+
+            var sessionId = new byte[8];
+            RandomNumberGenerator.Fill(sessionId);
+            var pingId = (long)RandomNumberGenerator.GetInt32(2_000_000, int.MaxValue);
+            var pingPayload = MtProtoTl.BuildEncryptedPayload(
+                authKey, authKeyId, serverSalt, sessionId, MtProtoTl.BuildPing(pingId));
+            await SendFrameAsync(pingPayload).ConfigureAwait(false);
+            _trace?.Invoke("зашифрованный ping отправлен");
+
+            for (var attempt = 0; attempt < 6; attempt++)
+            {
+                var body = await ReadMessageBodyAsync(authKey, authKeyId).ConfigureAwait(false);
+                if (body is null)
+                {
+                    _trace?.Invoke("ответ на ping не расшифровался");
+                    return false;
+                }
+
+                if (MtProtoTl.ContainsPong(body, pingId))
+                {
+                    _trace?.Invoke("ответ Telegram: pong получен");
+                    return true;
+                }
+
+                var ctor = body.Length >= 4 ? BinaryPrimitives.ReadUInt32LittleEndian(body) : 0;
+                _trace?.Invoke($"ожидание pong: конструктор 0x{ctor:x8}");
+            }
+
+            _trace?.Invoke("pong не получен");
+            return false;
         }
 
         /// <summary>FakeTLS: Chrome-подобный ClientHello с меткой времени и проверка ответа сервера.</summary>
@@ -494,7 +821,7 @@ internal static class MtProtoProbe
                 header[ObfuscatedTagOffset + 3] = 0xdd;
             }
 
-            BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(ObfuscatedTagOffset + 4), 2);
+            BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(ObfuscatedTagOffset + 4), (short)CheckDatacenterId);
 
             var plainHeader = (byte[])header.Clone();
             var reversed = new byte[48];
@@ -526,6 +853,9 @@ internal static class MtProtoProbe
             return SHA256.HashData(buffer);
         }
 
+        private Task SendUnencryptedAsync(byte[] body) =>
+            SendFrameAsync(MtProtoTl.BuildUnencryptedPayload(body));
+
         /// <summary>Рамка транспорта: длина (LE) + сообщение + случайное заполнение, всё зашифровано.</summary>
         private async Task SendFrameAsync(byte[] payload)
         {
@@ -543,17 +873,30 @@ internal static class MtProtoProbe
 
             encrypt.Transform(frame);
             await WriteRecordAsync(frame).ConfigureAwait(false);
-            _trace?.Invoke("req_pq_multi: отправлен");
         }
 
-        /// <summary>Читает ответ Telegram и проверяет, что это действительно resPQ.</summary>
-        private async Task<bool> ReadResPqAsync()
+        /// <summary>Читает следующее транспортное сообщение (без obfuscated2-расшифровки).</summary>
+        private async Task<byte[]?> ReadFrameAsync()
         {
-            var decrypt = _decrypt ?? throw new InvalidOperationException("нет потока расшифровки");
-            var buffer = new List<byte>(256);
             while (true)
             {
                 _token.ThrowIfCancellationRequested();
+                var frame = TryTakeFrame(_readBuffer, out var consumed);
+                if (frame is not null)
+                {
+                    if (consumed > 0)
+                    {
+                        _readBuffer.RemoveRange(0, consumed);
+                    }
+
+                    if (frame.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    return frame;
+                }
+
                 byte[] chunk;
                 if (_tls)
                 {
@@ -561,7 +904,6 @@ internal static class MtProtoProbe
                     await ReadExactAsync(header).ConfigureAwait(false);
                     if (header[0] != 0x17)
                     {
-                        // Служебные записи (CCS, alert) пропускаем, как клиент Telegram.
                         await ReadRecordPayloadAsync(header).ConfigureAwait(false);
                         continue;
                     }
@@ -574,7 +916,7 @@ internal static class MtProtoProbe
                     var read = await _stream.ReadAsync(chunk, _token).ConfigureAwait(false);
                     if (read <= 0)
                     {
-                        return false;
+                        return null;
                     }
 
                     if (read < chunk.Length)
@@ -583,44 +925,138 @@ internal static class MtProtoProbe
                     }
                 }
 
-                decrypt.Transform(chunk.AsSpan());
-                buffer.AddRange(chunk);
-
-                var frame = TryTakeFrame(buffer, out var consumed);
-                if (frame is null)
+                if (_decrypt is null)
                 {
-                    if (buffer.Count > 512 * 1024)
-                    {
-                        return false;
-                    }
-
-                    continue;
+                    return null;
                 }
 
-                buffer.RemoveRange(0, consumed);
-                if (frame.Length < 20)
+                _decrypt.Transform(chunk.AsSpan());
+                _readBuffer.AddRange(chunk);
+                if (_readBuffer.Count > 512 * 1024)
                 {
-                    _trace?.Invoke($"ответ: служебный кадр {frame.Length} байт");
-                    continue;
-                }
-
-                var bodyLength = BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(16));
-                if (bodyLength is >= 4 and <= 4096 && 20 + bodyLength <= frame.Length)
-                {
-                    var constructor = BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(20));
-                    if (constructor == 0x05162463) // resPQ#05162463
-                    {
-                        _trace?.Invoke("ответ Telegram: resPQ получен");
-                        return true;
-                    }
-
-                    _trace?.Invoke($"ответ Telegram: конструктор 0x{constructor:x8}");
-                }
-                else
-                {
-                    _trace?.Invoke($"ответ: некорректная длина тела {bodyLength}");
+                    return null;
                 }
             }
+        }
+
+        /// <summary>Читает нешифрованное сообщение MTProto и возвращает его TL-тело.</summary>
+        private async Task<byte[]?> ReadMessageBodyAsync(byte[]? authKey = null, byte[]? authKeyId = null)
+        {
+            while (true)
+            {
+                var payload = await ReadFrameAsync().ConfigureAwait(false);
+                if (payload is null)
+                {
+                    _trace?.Invoke("кадр не получен/соединение закрыто");
+                    return null;
+                }
+
+                _trace?.Invoke($"кадр {payload.Length} байт: {Convert.ToHexString(payload.AsSpan(0, Math.Min(16, payload.Length)))}");
+                if (payload.Length < 20)
+                {
+                    continue;
+                }
+
+                var unencrypted = true;
+                for (var index = 0; index < 8; index++)
+                {
+                    if (payload[index] != 0)
+                    {
+                        unencrypted = false;
+                        break;
+                    }
+                }
+
+                if (unencrypted)
+                {
+                    var length = BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(16));
+                    if (length > payload.Length - 20)
+                    {
+                        return null;
+                    }
+
+                    return payload.AsSpan(20, (int)length).ToArray();
+                }
+
+                if (authKey is null || authKeyId is null || payload.Length < 24 + 32)
+                {
+                    _trace?.Invoke("зашифрованный кадр без ключа/слишком короткий");
+                    return null;
+                }
+
+                for (var index = 0; index < 8; index++)
+                {
+                    if (payload[index] != authKeyId[index])
+                    {
+                        _trace?.Invoke("auth_key_id не совпал");
+                        return null;
+                    }
+                }
+
+                var messageKey = payload.AsSpan(8, 16).ToArray();
+                // В конце транспортной рамки может быть 0–15 байт случайного
+                // заполнения obfuscated2: отрезаем его, шифртекст кратен 16.
+                var cipherLength = (payload.Length - 24) / 16 * 16;
+                if (cipherLength < 32)
+                {
+                    return null;
+                }
+
+                var cipher = payload.AsSpan(24, cipherLength).ToArray();
+                var keys = MtProtoTl.DeriveMessageKeys(authKey, messageKey, incoming: true);
+                MtProtoTl.AesIgeTransform(cipher, 0, cipher.Length, keys.Key, keys.Iv, encrypt: false);
+
+                var authKeyHash = SHA256.HashData(MtProtoTl.Join(authKey.AsSpan(96, 32).ToArray(), cipher));
+                if (!authKeyHash.AsSpan(8, 16).SequenceEqual(messageKey))
+                {
+                    _trace?.Invoke("зашифрованный ответ: msg_key не сошёлся");
+                    return null;
+                }
+
+                if (cipher.Length < 32)
+                {
+                    return null;
+                }
+
+                var bodyLength = BinaryPrimitives.ReadUInt32LittleEndian(cipher.AsSpan(28));
+                if (bodyLength > cipher.Length - 32)
+                {
+                    _trace?.Invoke($"длина тела {bodyLength} больше расшифрованного {cipher.Length}");
+                    return null;
+                }
+
+                return cipher.AsSpan(32, (int)bodyLength).ToArray();
+            }
+        }
+
+        private async Task<byte[]?> ReadExpectedUnencryptedAsync(uint expectedConstructor)
+        {
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                var body = await ReadMessageBodyAsync().ConfigureAwait(false);
+                if (body is null)
+                {
+                    return null;
+                }
+
+                if (body.Length >= 4 &&
+                    BinaryPrimitives.ReadUInt32LittleEndian(body) == expectedConstructor)
+                {
+                    return body;
+                }
+
+                if (body.Length >= 4)
+                {
+                    var ctor = BinaryPrimitives.ReadUInt32LittleEndian(body);
+                    _trace?.Invoke($"пропуск сообщения 0x{ctor:x8}");
+                    if (ctor == 0x79cb045d || ctor == 0x46dc1fb9 || ctor == 0xa69dae02)
+                    {
+                        return null;
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>Достаёт одну рамку из накопленного буфера и сообщает, сколько байт она заняла.</summary>
@@ -740,6 +1176,7 @@ internal static class MtProtoProbe
         }
     }
 
+
     /// <summary>Стандартный AES-CTR: у .NET нет потокового режима, но он нужен обоим направлениям.</summary>
     private sealed class AesCtr : IDisposable
     {
@@ -800,21 +1237,565 @@ internal static class MtProtoProbe
         }
     }
 
-    private static byte[] BuildReqPqMulti()
+    /// <summary>Минимальный TL/MTProto-хелпер для полной проверки прокси: хендшейк и ping.</summary>
+    private static class MtProtoTl
     {
-        // Нешифрованное сообщение MTProto: auth_key_id=0, msg_id, длина и req_pq_multi.
-        var body = new byte[20];
-        BinaryPrimitives.WriteUInt32LittleEndian(body, 0xbe7e8ef1);
-        RandomNumberGenerator.Fill(body.AsSpan(4));
+        public const uint ResPq = 0x05162463;
+        public const uint ServerDhParamsOk = 0xd0e8075c;
+        public const uint ServerDhInnerData = 0xb5890dba;
+        public const uint DhGenOk = 0x3bcbf734;
 
-        var message = new byte[20 + body.Length];
-        var seconds = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var randomPart = (uint)RandomNumberGenerator.GetInt32(int.MaxValue) & 0xFFFFFFFCu;
-        BinaryPrimitives.WriteUInt64LittleEndian(message.AsSpan(8), (seconds << 32) | randomPart);
-        BinaryPrimitives.WriteUInt32LittleEndian(message.AsSpan(16), (uint)body.Length);
-        body.CopyTo(message.AsSpan(20));
-        return message;
+        private static long _lastMessageId;
+
+        public sealed class Cursor
+        {
+            private readonly byte[] _data;
+            private int _position;
+
+            public Cursor(byte[] data) => _data = data;
+
+            public uint U32()
+            {
+                if (_position + 4 > _data.Length)
+                {
+                    throw new InvalidDataException("TL: конец данных (u32)");
+                }
+
+                var value = BinaryPrimitives.ReadUInt32LittleEndian(_data.AsSpan(_position));
+                _position += 4;
+                return value;
+            }
+
+            public long I64()
+            {
+                if (_position + 8 > _data.Length)
+                {
+                    throw new InvalidDataException("TL: конец данных (i64)");
+                }
+
+                var value = BinaryPrimitives.ReadInt64LittleEndian(_data.AsSpan(_position));
+                _position += 8;
+                return value;
+            }
+
+            public byte Byte()
+            {
+                if (_position >= _data.Length)
+                {
+                    throw new InvalidDataException("TL: конец данных (byte)");
+                }
+
+                return _data[_position++];
+            }
+
+            public byte[] Bytes(int count)
+            {
+                if (count < 0 || _position + count > _data.Length)
+                {
+                    throw new InvalidDataException("TL: конец данных (bytes)");
+                }
+
+                var result = _data.AsSpan(_position, count).ToArray();
+                _position += count;
+                return result;
+            }
+
+            public byte[] ByteArray()
+            {
+                var first = Byte();
+                int length;
+                int prefix;
+                if (first < 254)
+                {
+                    length = first;
+                    prefix = 1;
+                }
+                else if (first == 254)
+                {
+                    length = Byte() | (Byte() << 8) | (Byte() << 16);
+                    prefix = 4;
+                }
+                else
+                {
+                    throw new InvalidDataException("TL: плохая длина byteArray");
+                }
+
+                var result = Bytes(length);
+                var addition = (length + prefix) % 4;
+                if (addition != 0)
+                {
+                    addition = 4 - addition;
+                }
+
+                if (_position + addition > _data.Length)
+                {
+                    throw new InvalidDataException("TL: нет выравнивания byteArray");
+                }
+
+                _position += addition;
+                return result;
+            }
+        }
+
+        public static byte[] Join(params byte[][] parts)
+        {
+            var total = 0;
+            foreach (var part in parts)
+            {
+                total += part.Length;
+            }
+
+            var result = new byte[total];
+            var offset = 0;
+            foreach (var part in parts)
+            {
+                Buffer.BlockCopy(part, 0, result, offset, part.Length);
+                offset += part.Length;
+            }
+
+            return result;
+        }
+
+        private static void AddU32(List<byte> target, uint value)
+        {
+            target.Add((byte)value);
+            target.Add((byte)(value >> 8));
+            target.Add((byte)(value >> 16));
+            target.Add((byte)(value >> 24));
+        }
+
+        private static void AddI64(List<byte> target, long value)
+        {
+            for (var index = 0; index < 8; index++)
+            {
+                target.Add((byte)(value >> (index * 8)));
+            }
+        }
+
+        private static void AddByteArray(List<byte> target, ReadOnlySpan<byte> data)
+        {
+            if (data.Length <= 253)
+            {
+                target.Add((byte)data.Length);
+                target.AddRange(data.ToArray());
+                var addition = (data.Length + 1) % 4;
+                if (addition != 0)
+                {
+                    for (var index = 0; index < 4 - addition; index++)
+                    {
+                        target.Add(0);
+                    }
+                }
+            }
+            else
+            {
+                target.Add(254);
+                target.Add((byte)data.Length);
+                target.Add((byte)(data.Length >> 8));
+                target.Add((byte)(data.Length >> 16));
+                target.AddRange(data.ToArray());
+                var addition = (data.Length + 4) % 4;
+                if (addition != 0)
+                {
+                    for (var index = 0; index < 4 - addition; index++)
+                    {
+                        target.Add(0);
+                    }
+                }
+            }
+        }
+
+        public static byte[] BuildReqPqMulti(byte[] nonce)
+        {
+            var result = new List<byte>(20);
+            AddU32(result, 0xbe7e8ef1);
+            result.AddRange(nonce);
+            return result.ToArray();
+        }
+
+        public static byte[] BuildPQInnerData(
+            byte[] pq, byte[] p, byte[] q, byte[] nonce, byte[] serverNonce, byte[] newNonce, int dc)
+        {
+            var result = new List<byte>(128);
+            AddU32(result, 0xa9f55f95);
+            AddByteArray(result, pq);
+            AddByteArray(result, p);
+            AddByteArray(result, q);
+            result.AddRange(nonce);
+            result.AddRange(serverNonce);
+            result.AddRange(newNonce);
+            AddU32(result, (uint)dc);
+            return result.ToArray();
+        }
+
+        public static byte[] BuildReqDhParams(
+            byte[] nonce, byte[] serverNonce, byte[] p, byte[] q, ulong fingerprint, byte[] encryptedData)
+        {
+            var result = new List<byte>(128 + encryptedData.Length);
+            AddU32(result, 0xd712e4be);
+            result.AddRange(nonce);
+            result.AddRange(serverNonce);
+            AddByteArray(result, p);
+            AddByteArray(result, q);
+            AddI64(result, unchecked((long)fingerprint));
+            AddByteArray(result, encryptedData);
+            return result.ToArray();
+        }
+
+        public static byte[] BuildClientDhInner(byte[] nonce, byte[] serverNonce, byte[] gB)
+        {
+            var result = new List<byte>(320);
+            AddU32(result, 0x6643b654);
+            result.AddRange(nonce);
+            result.AddRange(serverNonce);
+            AddI64(result, 0);
+            AddByteArray(result, gB);
+            return result.ToArray();
+        }
+
+        public static byte[] BuildSetClientDhParams(byte[] nonce, byte[] serverNonce, byte[] encryptedData)
+        {
+            var result = new List<byte>(64 + encryptedData.Length);
+            AddU32(result, 0xf5045f1f);
+            result.AddRange(nonce);
+            result.AddRange(serverNonce);
+            AddByteArray(result, encryptedData);
+            return result.ToArray();
+        }
+
+        public static byte[] BuildPing(long pingId)
+        {
+            var result = new List<byte>(12);
+            AddU32(result, 0x7abe77ec);
+            AddI64(result, pingId);
+            return result.ToArray();
+        }
+
+        private static long NextMessageId()
+        {
+            var seconds = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var low = (ulong)RandomNumberGenerator.GetInt32(int.MaxValue) << 2;
+            var candidate = (long)((seconds << 32) | (low & 0xFFFFFFFCUL));
+            while (true)
+            {
+                var last = Interlocked.Read(ref _lastMessageId);
+                var id = candidate <= last ? last + 4 : candidate;
+                if (Interlocked.CompareExchange(ref _lastMessageId, id, last) == last)
+                {
+                    return id;
+                }
+            }
+        }
+
+        public static byte[] BuildUnencryptedPayload(byte[] body)
+        {
+            var payload = new byte[20 + body.Length];
+            BinaryPrimitives.WriteInt64LittleEndian(payload.AsSpan(8), NextMessageId());
+            BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(16), (uint)body.Length);
+            body.CopyTo(payload, 20);
+            return payload;
+        }
+
+        public static byte[] BuildEncryptedPayload(
+            byte[] authKey, byte[] authKeyId, byte[] serverSalt, byte[] sessionId, byte[] body)
+        {
+            var padding = (32 + body.Length) % 16;
+            if (padding != 0)
+            {
+                padding = 16 - padding;
+            }
+
+            padding += (2 + RandomNumberGenerator.GetInt32(14)) * 16;
+            var plain = new byte[32 + body.Length + padding];
+            serverSalt.CopyTo(plain, 0);
+            sessionId.CopyTo(plain, 8);
+            BinaryPrimitives.WriteInt64LittleEndian(plain.AsSpan(16), NextMessageId());
+            // Через прокси Telegram отправляет служебное сообщение с seqno 0.
+            BinaryPrimitives.WriteUInt32LittleEndian(plain.AsSpan(24), 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(plain.AsSpan(28), (uint)body.Length);
+            body.CopyTo(plain, 32);
+            RandomNumberGenerator.Fill(plain.AsSpan(32 + body.Length));
+
+            var messageKeyFull = SHA256.HashData(
+                Join(authKey.AsSpan(88, 32).ToArray(), plain));
+            var messageKey = messageKeyFull.AsSpan(8, 16).ToArray();
+            var keys = DeriveMessageKeys(authKey, messageKey, incoming: false);
+            var encrypted = (byte[])plain.Clone();
+            AesIgeTransform(encrypted, 0, encrypted.Length, keys.Key, keys.Iv, encrypt: true);
+
+            var payload = new byte[8 + 16 + encrypted.Length];
+            authKeyId.CopyTo(payload, 0);
+            messageKey.CopyTo(payload, 8);
+            encrypted.CopyTo(payload, 24);
+            return payload;
+        }
+
+        public static (byte[] Key, byte[] Iv) DeriveMessageKeys(
+            byte[] authKey, byte[] messageKey, bool incoming)
+        {
+            var x = incoming ? 8 : 0;
+            var first = SHA256.HashData(Join(messageKey, authKey.AsSpan(x, 36).ToArray()));
+            var second = SHA256.HashData(Join(authKey.AsSpan(40 + x, 36).ToArray(), messageKey));
+            var result = new byte[64];
+            Buffer.BlockCopy(first, 0, result, 0, 8);
+            Buffer.BlockCopy(second, 8, result, 8, 16);
+            Buffer.BlockCopy(first, 24, result, 24, 8);
+            Buffer.BlockCopy(second, 0, result, 32, 8);
+            Buffer.BlockCopy(first, 8, result, 40, 16);
+            Buffer.BlockCopy(second, 24, result, 56, 8);
+            return (result.AsSpan(0, 32).ToArray(), result.AsSpan(32, 32).ToArray());
+        }
+
+        public static (byte[] Key, byte[] Iv) DeriveDhAesKeyIv(byte[] newNonce, byte[] serverNonce)
+        {
+            var tmp = new byte[64];
+            SHA1.HashData(Join(newNonce, serverNonce)).CopyTo(tmp, 0);
+            SHA1.HashData(Join(serverNonce, newNonce)).CopyTo(tmp, 20);
+            SHA1.HashData(Join(newNonce, newNonce)).CopyTo(tmp, 40);
+            Buffer.BlockCopy(newNonce, 0, tmp, 60, 4);
+            return (tmp.AsSpan(0, 32).ToArray(), tmp.AsSpan(32, 32).ToArray());
+        }
+
+        public static void AesIgeTransform(
+            byte[] data, int offset, int length, byte[] key, byte[] iv, bool encrypt)
+        {
+            if (length % 16 != 0)
+            {
+                throw new InvalidDataException("IGE: длина не кратна 16");
+            }
+
+            using var aes = Aes.Create();
+            aes.Mode = CipherMode.ECB;
+            aes.Padding = PaddingMode.None;
+            aes.Key = key;
+            using var cipher = encrypt ? aes.CreateEncryptor() : aes.CreateDecryptor();
+
+            var xPrev = iv.AsSpan(0, 16).ToArray();
+            var yPrev = iv.AsSpan(16, 16).ToArray();
+            var inputBlock = new byte[16];
+            var outputBlock = new byte[16];
+            var saved = new byte[16];
+
+            for (var position = 0; position < length; position += 16)
+            {
+                Buffer.BlockCopy(data, offset + position, saved, 0, 16);
+                if (encrypt)
+                {
+                    for (var index = 0; index < 16; index++)
+                    {
+                        inputBlock[index] = (byte)(saved[index] ^ xPrev[index]);
+                    }
+
+                    cipher.TransformBlock(inputBlock, 0, 16, outputBlock, 0);
+                    for (var index = 0; index < 16; index++)
+                    {
+                        outputBlock[index] ^= yPrev[index];
+                    }
+
+                    Buffer.BlockCopy(outputBlock, 0, data, offset + position, 16);
+                    Buffer.BlockCopy(outputBlock, 0, xPrev, 0, 16);
+                    Buffer.BlockCopy(saved, 0, yPrev, 0, 16);
+                }
+                else
+                {
+                    for (var index = 0; index < 16; index++)
+                    {
+                        inputBlock[index] = (byte)(saved[index] ^ yPrev[index]);
+                    }
+
+                    cipher.TransformBlock(inputBlock, 0, 16, outputBlock, 0);
+                    for (var index = 0; index < 16; index++)
+                    {
+                        outputBlock[index] ^= xPrev[index];
+                    }
+
+                    Buffer.BlockCopy(outputBlock, 0, data, offset + position, 16);
+                    Buffer.BlockCopy(saved, 0, xPrev, 0, 16);
+                    Buffer.BlockCopy(outputBlock, 0, yPrev, 0, 16);
+                }
+            }
+        }
+
+        public static byte[] ToBigEndian(BigInteger value, int size)
+        {
+            var bytes = value.ToByteArray(isUnsigned: true, isBigEndian: true);
+            if (bytes.Length == size)
+            {
+                return bytes;
+            }
+
+            if (bytes.Length > size)
+            {
+                throw new InvalidDataException("число не помещается в буфер");
+            }
+
+            var result = new byte[size];
+            Buffer.BlockCopy(bytes, 0, result, size - bytes.Length, bytes.Length);
+            return result;
+        }
+
+        public static byte[] RsaEncrypt(byte[] innerData, byte[] modulus)
+        {
+            const int keySize = 32;
+            const int paddedSize = 192;
+            const int hashSize = 32;
+            const int totalSize = keySize + paddedSize + hashSize;
+            if (innerData.Length > paddedSize)
+            {
+                throw new InvalidDataException("p_q_inner_data слишком большой");
+            }
+
+            var modulusBig = new BigInteger(modulus, isUnsigned: true, isBigEndian: true);
+            var padded = new byte[paddedSize];
+            innerData.CopyTo(padded, 0);
+            var block = new byte[totalSize];
+            var zeroIv = new byte[32];
+            while (true)
+            {
+                RandomNumberGenerator.Fill(padded.AsSpan(innerData.Length));
+                RandomNumberGenerator.Fill(block.AsSpan(0, keySize));
+                for (var index = 0; index < paddedSize; index++)
+                {
+                    block[keySize + index] = padded[paddedSize - 1 - index];
+                }
+
+                var keyAndPadding = Join(block.AsSpan(0, keySize).ToArray(), padded);
+                SHA256.HashData(keyAndPadding).CopyTo(block, keySize + paddedSize);
+                AesIgeTransform(
+                    block, keySize, paddedSize + hashSize,
+                    block.AsSpan(0, keySize).ToArray(), zeroIv, encrypt: true);
+                var check = SHA256.HashData(block.AsSpan(keySize, paddedSize + hashSize));
+                for (var index = 0; index < keySize; index++)
+                {
+                    block[index] ^= check[index];
+                }
+
+                var value = new BigInteger(block, isUnsigned: true, isBigEndian: true);
+                if (value >= modulusBig)
+                {
+                    continue;
+                }
+
+                var encrypted = BigInteger.ModPow(value, 65537, modulusBig);
+                return ToBigEndian(encrypted, 256);
+            }
+        }
+
+        public static (uint P, uint Q)? Factorize(ulong value)
+        {
+            if (value <= 1)
+            {
+                return null;
+            }
+
+            if ((value & 1) == 0)
+            {
+                var p0 = (uint)2;
+                var q0 = (uint)(value / 2);
+                return p0 > q0 ? (q0, p0) : (p0, q0);
+            }
+
+            for (var round = 0; round < 32; round++)
+            {
+                var c = (ulong)Random.Shared.NextInt64(1, long.MaxValue) % (value - 1) + 1;
+                var x = (ulong)Random.Shared.NextInt64(2, long.MaxValue) % (value - 2) + 2;
+                var y = x;
+                var divisor = 1UL;
+                for (var iteration = 0; iteration < 200_000 && divisor == 1; iteration++)
+                {
+                    x = PollardStep(x, c, value);
+                    y = PollardStep(PollardStep(y, c, value), c, value);
+                    var diff = x > y ? x - y : y - x;
+                    divisor = Gcd(diff, value);
+                }
+
+                if (divisor > 1 && divisor < value)
+                {
+                    var other = value / divisor;
+                    if (divisor <= uint.MaxValue && other <= uint.MaxValue)
+                    {
+                        var p = (uint)divisor;
+                        var q = (uint)other;
+                        return p > q ? (q, p) : (p, q);
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static ulong PollardStep(ulong x, ulong c, ulong mod) =>
+            (ulong)(((UInt128)((ulong)(((UInt128)x * x) % mod)) + c) % mod);
+
+        private static ulong Gcd(ulong a, ulong b)
+        {
+            while (b != 0)
+            {
+                var t = a % b;
+                a = b;
+                b = t;
+            }
+
+            return a;
+        }
+
+        public static bool ContainsPong(byte[] body, long pingId)
+        {
+            if (body.Length < 4)
+            {
+                return false;
+            }
+
+            var constructor = BinaryPrimitives.ReadUInt32LittleEndian(body);
+            if (constructor == 0x347773c5) // pong#347773c5 msg_id:long ping_id:long
+            {
+                return body.Length >= 20 &&
+                       BinaryPrimitives.ReadInt64LittleEndian(body.AsSpan(12)) == pingId;
+            }
+
+            if (constructor == 0x73f1f8dc) // msg_container#73f1f8dc
+            {
+                if (body.Length < 8)
+                {
+                    return false;
+                }
+
+                var count = BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(4));
+                var position = 8;
+                for (var index = 0; index < count; index++)
+                {
+                    if (position + 16 > body.Length)
+                    {
+                        return false;
+                    }
+
+                    var size = BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(position + 12));
+                    position += 16;
+                    if (size > body.Length - position)
+                    {
+                        return false;
+                    }
+
+                    if (ContainsPong(body.AsSpan(position, (int)size).ToArray(), pingId))
+                    {
+                        return true;
+                    }
+
+                    position += (int)size;
+                }
+
+                return false;
+            }
+
+            if (constructor == 0xf35c6d01) // rpc_result#f35c6d01 req_msg_id:long result
+            {
+                return body.Length >= 12 && ContainsPong(body.AsSpan(12).ToArray(), pingId);
+            }
+
+            return false;
+        }
     }
+
 
     private static byte[] BuildClientHello(MtProtoSecret secret, out byte[] clientRandom)
     {

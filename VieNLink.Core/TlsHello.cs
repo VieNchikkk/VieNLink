@@ -45,9 +45,22 @@ internal static class TlsHello
         "googlevideo.com", "ytimg.com", "ggpht.com", "youtube-nocookie.com",
     };
 
+    /// <summary>
+    /// Превью и картинки YouTube: для них можно задать свою стратегию, не смешивая
+    /// её со страницей (www.youtube.com / API) и с видеопотоком (googlevideo.com).
+    /// </summary>
+    internal static readonly string[] PreviewDomains =
+    {
+        "ytimg.com", "ggpht.com", "googleusercontent.com",
+    };
+
     internal static bool IsVideoHost(string host) =>
         VideoDomains.Any(domain => host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
                                    host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsPreviewHost(string host) =>
+        PreviewDomains.Any(domain => host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
+                                     host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Поток видео/звука с медиасервера (rr*.googlevideo.com). Превью ytimg/ggpht — тоже

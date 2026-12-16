@@ -1382,6 +1382,15 @@ public sealed partial class MainActivity : BaseActivity
             UpdateAutoButton();
             if (!NodeStore.IsLoaded)
             {
+                // Ранее рабочие серверы уже могут быть в снимке (маленький файл
+                // nodes-working.json читается первым): показываем их счётчики,
+                // не дожидаясь разбора всего кэша и перепроверки.
+                var loadingSummary = NodeStore.Summary(requireFresh: false);
+                if (loadingSummary.Total > 0)
+                {
+                    UpdateServiceCounters(loadingSummary, loadingSummary.Working);
+                }
+
                 _connectionStatus.Text = _headerDetail is not null &&
                                          (_finding || DateTime.UtcNow < _headerDetailUntil)
                     ? _headerDetail

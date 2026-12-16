@@ -4604,7 +4604,9 @@ internal static class Program
 
     private static async Task RunHiddenProbeAsync(int limit)
     {
-        var cached = NodeSourceService.LoadCache();
+        // Рабочие сервера живут в отдельном кэше nodes-working.json (его пишет NodeCacheWriter);
+        // основной nodes.json хранит весь список со статусом Unknown.
+        var cached = NodeSourceService.LoadCache(out _, out _, null, AppPaths.WorkingNodesPath);
         var candidates = cached
             .Where(node => node.Status == NodeStatus.Working && node.DelayMs is not null)
             .OrderByDescending(node => node.OpenDomains)

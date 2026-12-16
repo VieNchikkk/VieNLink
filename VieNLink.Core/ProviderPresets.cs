@@ -20,6 +20,9 @@ internal sealed class ProviderPreset
     /// <summary>Стратегия страниц (имя <c>StreamFragmentMode</c>).</summary>
     public string Page { get; set; } = string.Empty;
 
+    /// <summary>Стратегия превью/картинок (ytimg/ggpht/googleusercontent); пусто — как для страниц.</summary>
+    public string Preview { get; set; } = string.Empty;
+
     /// <summary>Стратегия видео-CDN; пусто — как для страниц.</summary>
     public string Video { get; set; } = string.Empty;
 
@@ -333,6 +336,7 @@ internal static class ProviderPresetStore
             if (preset is null ||
                 !preset.Key.StartsWith("cell:", StringComparison.OrdinalIgnoreCase) ||
                 !IsKnownStrategy(preset.Page) ||
+                (!string.IsNullOrWhiteSpace(preset.Preview) && !IsKnownStrategy(preset.Preview)) ||
                 (!string.IsNullOrWhiteSpace(preset.Video) && !IsKnownStrategy(preset.Video)) ||
                 !keys.Add(preset.Key))
             {
@@ -365,6 +369,8 @@ internal static class ProviderPresetStore
         left.Presets.Zip(right.Presets).All(pair =>
             pair.First.Key.Equals(pair.Second.Key, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(pair.First.Page, pair.Second.Page, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(pair.First.Preview ?? string.Empty, pair.Second.Preview ?? string.Empty,
+                StringComparison.OrdinalIgnoreCase) &&
             string.Equals(pair.First.Video ?? string.Empty, pair.Second.Video ?? string.Empty,
                 StringComparison.OrdinalIgnoreCase) &&
             pair.First.BlockQuic == pair.Second.BlockQuic);
@@ -429,15 +435,25 @@ internal static class ProviderPresetStore
     /// </summary>
     public static void RecordChoice(string key, string page, string video, bool blockQuic,
         string operatorName = "")
+        => RecordChoice(key, page, string.Empty, video, blockQuic, operatorName);
+
+    /// <summary>Ручной выбор с отдельными стратегиями страницы, превью и видео.</summary>
+    public static void RecordChoice(string key, string page, string preview, string video, bool blockQuic,
+        string operatorName = "")
     {
-        Upsert(key, page, video, blockQuic, manual: true, success: false, string.Empty, 0, operatorName);
+        Upsert(key, page, preview, video, blockQuic, manual: true, success: false, string.Empty, 0, operatorName);
     }
 
     /// <summary>Стратегия реально открыла страницу и превью (или поток видео): подтверждаем.</summary>
     public static void RecordSuccess(string key, string page, string video, bool blockQuic,
         string transport = "", int videoKbps = 0, string operatorName = "")
+        => RecordSuccess(key, page, string.Empty, video, blockQuic, transport, videoKbps, operatorName);
+
+    /// <summary>Подтверждение с отдельными стратегиями страницы, превью и видео.</summary>
+    public static void RecordSuccess(string key, string page, string preview, string video, bool blockQuic,
+        string transport = "", int videoKbps = 0, string operatorName = "")
     {
-        Upsert(key, page, video, blockQuic, manual: false, success: true, transport, videoKbps,
+        Upsert(key, page, preview, video, blockQuic, manual: false, success: true, transport, videoKbps,
             operatorName);
     }
 
@@ -447,8 +463,12 @@ internal static class ProviderPresetStore
     /// </summary>
     public static void RecordVideo(string key, string page, string video, bool blockQuic,
         string transport, string operatorName = "")
+        => RecordVideo(key, page, string.Empty, video, blockQuic, transport, operatorName);
+
+    public static void RecordVideo(string key, string page, string preview, string video, bool blockQuic,
+        string transport, string operatorName = "")
     {
-        Upsert(key, page, video, blockQuic, manual: false, success: false, transport, 0, operatorName);
+        Upsert(key, page, preview, video, blockQuic, manual: false, success: false, transport, 0, operatorName);
     }
 
     /// <summary>Сколько записей попадёт в экспорт (только мобильные операторы).</summary>
@@ -526,8 +546,8 @@ internal static class ProviderPresetStore
         }
     }
 
-    private static void Upsert(string key, string page, string video, bool blockQuic, bool manual, bool success,
-        string transport, int videoKbps, string operatorName = "")
+    private static void Upsert(string key, string page, string preview, string video, bool blockQuic, bool manual,
+        bool success, string transport, int videoKbps, string operatorName = "")
     {
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -560,6 +580,7 @@ internal static class ProviderPresetStore
             if (manual || !string.Equals(preset.Source, "manual", StringComparison.Ordinal))
             {
                 preset.Page = page;
+                preset.Preview = preview;
                 preset.Video = video;
                 preset.BlockQuic = blockQuic;
                 preset.Source = manual ? "manual" : "auto";
@@ -588,6 +609,7 @@ internal static class ProviderPresetStore
             _localCache = null; // перечитаем с диска при следующем запросе
             AppLog.Write("presets",
                 $"Параметры обхода {key}: страница {preset.Page}, " +
+                $"превью {(string.IsNullOrWhiteSpace(preset.Preview) ? "как для страниц" : preset.Preview)}, " +
                 $"видео {(string.IsNullOrWhiteSpace(preset.Video) ? "как для страниц" : preset.Video)}, " +
                 $"QUIC {(preset.BlockQuic ? "блокируется" : "через релей")}, " +
                 $"поток {(string.IsNullOrWhiteSpace(preset.VideoTransport) ? "не подтверждён" : preset.VideoTransport)}, " +

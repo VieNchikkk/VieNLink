@@ -96,6 +96,9 @@ internal static class ProbeScheduler
                 await Task.Delay(600, token).ConfigureAwait(false);
             }
 
+            // Стартовое окно показа ранее рабочих закрываем только после перепроверки:
+            // дальше в счётчиках остаются лишь подтверждённые или не старше часа.
+            NodeStore.EndStartupGrace();
             AppLog.Write("probe",
                 $"Старт: рабочие перепроверены — {startup.Tested}, живых {startup.Working}");
             Volatile.Write(ref _startupRecheckDone, 1);

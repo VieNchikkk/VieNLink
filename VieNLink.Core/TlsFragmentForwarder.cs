@@ -77,7 +77,31 @@ internal enum StreamFragmentMode
     /// <summary>Фейк SNI с TTL 7.</summary>
     FakeSni7,
 
-    /// <summary>Без фрагментации — контрольный режим для тестов.</summary>
+    /// <summary>Разрез после двух байт полезной нагрузки (zapret split2, pos=2).</summary>
+    Split2,
+
+    /// <summary>Разрез у SNI-расширения (zapret split2, sniext).</summary>
+    SplitSniExt,
+
+    /// <summary>Перестановка: разрезы после 1-го байта и в середине SNI, первые куски TTL 1.</summary>
+    DisorderMid,
+
+    /// <summary>Мультиразрез: после 1-го байта и у SNI-расширения (zapret multisplit, sniext+1).</summary>
+    MultiSplitExt,
+
+    /// <summary>Мультиперестановка: после 1-го байта и у SNI-расширения (zapret multidisorder, sniext+1).</summary>
+    MultiDisorderExt,
+
+    /// <summary>Мультиперестановка с TTL 2 — дистанция до DPI у провайдера.</summary>
+    MultiDisorder2,
+
+    /// <summary>Мультиперестановка с TTL 4 — DPI на пару хопов дальше.</summary>
+    MultiDisorder4,
+
+    /// <summary>Мультиперестановка с TTL 8 — DPI дальше по маршруту.</summary>
+    MultiDisorder8,
+
+    /// <summary>Без фрагментации — только QUIC-фейк или контрольный режим для тестов.</summary>
     None,
 }
 
@@ -130,6 +154,28 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         new("Перестановка (TTL 1)", StreamFragmentMode.DisorderSni,
             "Начало ClientHello уходит с TTL 1 и не доходит, хвост от SNI — сразу. Сервер собирает " +
             "поток по seq, DPI видит хвост первым. Как --disorder 1+s в byedpi.", 0, 1),
+        new("Перестановка (1 байт + середина SNI)", StreamFragmentMode.DisorderMid,
+            "Аналог zapret --dpi-desync=disorder --dpi-desync-split-pos=1,midsld на уровне TCP-потока: " +
+            "куски до 1-го байта и середины SNI уходят с TTL 1, хвост приходит первым.", 0, 1),
+        new("Перестановка SNI (TTL 2)", StreamFragmentMode.MultiDisorder2,
+            "Мультиперестановка с TTL 2 — как «Фейк + multidisorder, TTL 2» на ПК, но без raw-фейка: " +
+            "первые куски не доходят до сервера при DPI у провайдера.", 0, 2),
+        new("Перестановка SNI (TTL 4)", StreamFragmentMode.MultiDisorder4,
+            "Мультиперестановка с TTL 4 — для DPI на пару хопов дальше провайдера.", 0, 4),
+        new("Перестановка SNI (TTL 8)", StreamFragmentMode.MultiDisorder8,
+            "Мультиперестановка с TTL 8 — для DPI дальше по маршруту.", 0, 8),
+        new("Мультиперестановка (1 байт + SNI-расширение)", StreamFragmentMode.MultiDisorderExt,
+            "Аналог zapret --dpi-desync=multidisorder --dpi-desync-split-pos=1,sniext+1: разрезы после " +
+            "1-го байта и у SNI-расширения, первые куски уходят с TTL 1.", 0, 1),
+        new("Разрез 2 байта (split2, pos=2)", StreamFragmentMode.Split2,
+            "Аналог zapret --dpi-desync=split2 --dpi-desync-split-pos=2: ClientHello режется после " +
+            "двух байт полезной нагрузки."),
+        new("Разрез у SNI-расширения (split2, sniext)", StreamFragmentMode.SplitSniExt,
+            "Аналог zapret --dpi-desync=split2 --dpi-desync-split-pos=sniext: разрез внутри заголовка " +
+            "SNI-расширения, DPI не видит имя целиком в первом сегменте."),
+        new("Мультиразрез (1 байт + SNI-расширение)", StreamFragmentMode.MultiSplitExt,
+            "Аналог zapret --dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1: два разреза — " +
+            "после 1-го байта и у SNI-расширения."),
         new("Разрез полосы SNI", StreamFragmentMode.SplitSniBand,
             "Разрезы перед доменом, в середине и после него: SNI размазан по четырём сегментам."),
         new("Медленный разрез SNI", StreamFragmentMode.SplitSlow,
@@ -162,6 +208,9 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
             "Граница записей в середине TLS-записи — без привязки к SNI."),
         new("OOB (срочный байт)", StreamFragmentMode.Oob,
             "Байт из середины ClientHello уходит как срочные данные (MSG_OOB) — часть DPI ломается на этом."),
+        new("Только QUIC-фейк", StreamFragmentMode.None,
+            "TCP не фрагментируется: подменяется только QUIC Initial через релей (как «Только QUIC-фейк» " +
+            "в обходе на ПК). Полезно, если TLS уже открывается, а видео идёт по QUIC."),
     };
 
     private static readonly byte[] SocksSuccess = { 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
@@ -182,6 +231,10 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
     private int _videoDelayMs;
     private int _videoTtl;
     private bool _videoMd5;
+    private StreamFragmentMode _previewMode = StreamFragmentMode.None;
+    private int _previewDelayMs;
+    private int _previewTtl;
+    private bool _previewMd5;
     private bool _fragmentAllHosts;
     private long _acceptedConnections;
     private long _fragmentedConnections;
@@ -281,7 +334,8 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         StreamFragmentMode mode,
         int port = 0,
         bool fragmentAllHosts = false,
-        StreamFragmentMode videoMode = StreamFragmentMode.None)
+        StreamFragmentMode videoMode = StreamFragmentMode.None,
+        StreamFragmentMode previewMode = StreamFragmentMode.None)
     {
         await StopAsync();
         var strategy = Strategies.FirstOrDefault(item => item.Mode == mode);
@@ -295,6 +349,12 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         _videoDelayMs = video?.DelayMs ?? 0;
         _videoTtl = video?.Ttl ?? 0;
         _videoMd5 = video?.Md5 ?? false;
+
+        var preview = Strategies.FirstOrDefault(item => item.Mode == previewMode);
+        _previewMode = previewMode;
+        _previewDelayMs = preview?.DelayMs ?? 0;
+        _previewTtl = preview?.Ttl ?? 0;
+        _previewMd5 = preview?.Md5 ?? false;
         _fragmentAllHosts = fragmentAllHosts;
         _acceptedConnections = 0;
         _fragmentedConnections = 0;
@@ -305,7 +365,7 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         _acceptLoop = AcceptLoopAsync(_cts.Token);
         AppLog.Write("tun-bypass",
             $"TCP-форвардер слушает 127.0.0.1:{Port}, режим {mode}, пауза {_delayMs} мс, TTL {_ttl}, " +
-            $"видео {_videoMode}, " +
+            $"превью {_previewMode}, видео {_videoMode}, " +
             (_fragmentAllHosts ? "все TLS-хосты" : "только целевые домены"));
     }
 
@@ -624,9 +684,24 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
     private FragmentPlan PlanFor(string? host)
     {
-        if (host is not null && _videoMode != StreamFragmentMode.None && TlsHello.IsVideoHost(host))
+        if (host is not null)
         {
-            return new FragmentPlan(_videoMode, _videoDelayMs, _videoTtl, _videoMd5);
+            // Превью (i.ytimg.com, yt3.ggpht.com, yt3.googleusercontent.com) идут по своей
+            // стратегии. Пусто/None — «как для страниц», а не «как для видео».
+            if (TlsHello.IsPreviewHost(host))
+            {
+                if (_previewMode != StreamFragmentMode.None)
+                {
+                    return new FragmentPlan(_previewMode, _previewDelayMs, _previewTtl, _previewMd5);
+                }
+
+                return new FragmentPlan(_mode, _delayMs, _ttl, _md5);
+            }
+
+            if (_videoMode != StreamFragmentMode.None && TlsHello.IsVideoHost(host))
+            {
+                return new FragmentPlan(_videoMode, _videoDelayMs, _videoTtl, _videoMd5);
+            }
         }
 
         return new FragmentPlan(_mode, _delayMs, _ttl, _md5);
@@ -796,22 +871,41 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
         static int Clamp(int value, int max) => Math.Clamp(value, 1, max);
 
+        var sniExt = Math.Max(1, sniOffset - 9);
         var points = mode switch
         {
             StreamFragmentMode.Split1 => new[] { 1 },
+            StreamFragmentMode.Split2 => new[] { 2 },
+            StreamFragmentMode.SplitSniExt => new[] { Clamp(sniExt, max) },
             StreamFragmentMode.SplitSni or StreamFragmentMode.DisorderSni
                 => new[] { Clamp(sniOffset + 1, max) },
+            StreamFragmentMode.DisorderMid => new[]
+            {
+                Clamp(1, max),
+                Clamp(sniOffset + sniLength / 2, max),
+            }.Distinct().OrderBy(value => value).ToArray(),
             StreamFragmentMode.MultiSplit => new[]
             {
                 Clamp(1, max),
                 Clamp(sniOffset + sniLength / 2, max),
                 Clamp(sniOffset + 1, max),
             }.Distinct().OrderBy(value => value).ToArray(),
-            StreamFragmentMode.MultiDisorder => new[]
+            StreamFragmentMode.MultiSplitExt => new[]
+            {
+                Clamp(1, max),
+                Clamp(sniExt, max),
+            }.Distinct().OrderBy(value => value).ToArray(),
+            StreamFragmentMode.MultiDisorder or StreamFragmentMode.MultiDisorder2
+                or StreamFragmentMode.MultiDisorder4 or StreamFragmentMode.MultiDisorder8 => new[]
             {
                 Clamp(1, max),
                 Clamp(sniOffset + sniLength / 2, max),
                 Clamp(sniOffset + sniLength, max),
+            }.Distinct().OrderBy(value => value).ToArray(),
+            StreamFragmentMode.MultiDisorderExt => new[]
+            {
+                Clamp(1, max),
+                Clamp(sniExt, max),
             }.Distinct().OrderBy(value => value).ToArray(),
             StreamFragmentMode.SplitSniBand => new[]
             {
