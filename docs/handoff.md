@@ -1,7 +1,39 @@
 # Передача контекста (handoff)
 
-Обновлено: 27.11.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
+Обновлено: 16.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
+
+## Магазинные сборки удалены, заморозка снята (16.12.2026)
+
+- По прямой просьбе владельца магазины больше не понадобятся, поэтому удалены все магазинные
+  варианты: `build/publish-store.ps1`, папка `store/` (иконка, фичеграфика, скриншоты,
+  тексты карточки), `VieNLink.Android/StoreBuildInfo.cs`, overlay `Store/SideloadManifest.xml`,
+  `docs/store-listing.md`, `docs/store-publication.md`, `docs/rustore-moderation.md`.
+- В коде: `REQUEST_INSTALL_PACKAGES` перенесён в основной `AndroidManifest.xml`;
+  `TvManifest.xml` — в корень проекта (папки `Store/` больше нет); из
+  `VieNLink.Android.csproj` убраны свойство `StoreBuild` и константа `STORE_BUILD`;
+  из `UpdateCenter` и `SettingsActivity` — ветки `StoreBuildInfo`; из `AndroidUpdate` —
+  фильтр `-store`. Осталась одна сборка Android: сайдлоад-APK (`build\publish-android.ps1`)
+  с самообновлением с GitHub.
+- Заморозка от 25.11.2026 снята — проект развивается обычным порядком.
+
+### Среда разработки (16.12.2026, эта машина)
+
+- **.NET SDK 10.0.405** — `%LOCALAPPDATA%\dotnet` (пользовательская установка, без админа).
+- **JDK 17** (Temurin 17.0.21.1) — `%LOCALAPPDATA%\jdk17`.
+- **Android SDK** — `%LOCALAPPDATA%\android-sdk`: `cmdline-tools`, `platform-tools`,
+  `platforms;android-36`, `build-tools;36.0.0`. Ставили через `sdkmanager`, потому что
+  таргет `-t:InstallAndroidDependencies` падает с `XARAT7001 NullReferenceException`.
+- **NDK 28.2.13676358** — `%LOCALAPPDATA%\android-sdk\ndk\28.2.13676358`.
+- **Go 1.27.5** — `%LOCALAPPDATA%\go-sdk`; `gomobile` — `%USERPROFILE%\go\bin`.
+  В РФ `sum.golang.org` недоступен: ставить с `GOPROXY=https://goproxy.cn` и `GOSUMDB=off`.
+- В пользовательский `PATH` добавлены `dotnet`, `jdk17\bin`, `android-sdk\platform-tools`,
+  `go-sdk\bin`, `%USERPROFILE%\go\bin`; заданы `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`.
+- **`Libs\libbox.aar` пересобран** (35,4 МБ, arm64-v8a) из `SagerNet/sing-box` v1.14.4
+  командой из `docs/android-design.md` §15 — размер совпал с прежним.
+- **Проверено:** `VieNLink.csproj` — 0 ошибок и 0 предупреждений; Android Debug — 0 ошибок
+  (89 предупреждений `CA1416`/`CA1422`/`XA4301` — платформенные, прежние); `SelfTest parsers`
+  и `statuslogic` — «всё в порядке». Debug-APK 76,9 МБ, `REQUEST_INSTALL_PACKAGES` в манифесте.
 
 ## «Сервер рабочий, а сервисы не работают» (27.11.2026)
 

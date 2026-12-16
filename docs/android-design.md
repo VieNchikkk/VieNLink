@@ -321,7 +321,7 @@ interface IAppCatalog       { Task<IReadOnlyList<AppEntry>> ListAsync(); }
 | MAUI даст плохой UX с таблицей на 6 000 строк | средняя | виртуализация + постраничная подгрузка; запасной вариант — Avalonia |
 | Doze/агрессивные прошивки убивают сервис | высокая | foreground service + исключение из оптимизации + инструкция |
 | Политика Play по `QUERY_ALL_PACKAGES` и VPN | средняя | распространение APK сайдлоадом |
-| Play Protect предупреждает, что APK «может быть вредоносным» | высокая (сайдлоад + VPN + `REQUEST_INSTALL_PACKAGES`) | инструкция в README: «Подробнее → Всё равно установить», временно отключить проверку Play Protect; в перспективе — RuStore/Google Play/F-Droid для репутации |
+| Play Protect предупреждает, что APK «может быть вредоносным» | высокая (сайдлоад + VPN + `REQUEST_INSTALL_PACKAGES`) | инструкция в README: «Подробнее → Всё равно установить», временно отключить проверку Play Protect; магазинное распространение (RuStore/Google Play/F-Droid) отклонено 16.12.2026 — предупреждение остаётся штатным |
 | Две UI-кодовые базы навсегда | высокая | принять осознанно; максимум логики — в Core |
 
 ---
@@ -409,23 +409,16 @@ $dotnet = "$env:LOCALAPPDATA\dotnet\dotnet.exe"
 нужен локальный SDK с workload и явные пути `AndroidSdkDirectory`/`JavaSdkDirectory`.
 Windows-проекты при этом собираются и системным SDK.
 
-### Магазинная сборка (RuStore / Google Play)
+### Сборка APK
 
-Play и RuStore запрещают приложению ставить обновления самостоятельно, поэтому сборок две:
-
-- `build\publish-android.ps1` — GitHub-APK с автообновлением и `REQUEST_INSTALL_PACKAGES`
-  (overlay `Store/SideloadManifest.xml`);
-- `build\publish-store.ps1` — `StoreBuild=true`: APK для RuStore и AAB для Play, без
-  `REQUEST_INSTALL_PACKAGES` и без проверки обновлений (`StoreBuildInfo.IsStoreBuild`).
+Магазинных вариантов нет: приложение ставится вручную и обновляет себя с GitHub Releases,
+поэтому `REQUEST_INSTALL_PACKAGES` объявлен в основном `AndroidManifest.xml`.
 
 ```powershell
-powershell -File build\publish-android.ps1   # GitHub: release\VieNLink-<версия>-android.apk
-powershell -File build\publish-store.ps1     # Магазины: *-store.apk и *-store.aab
+powershell -File build\publish-android.ps1   # release\VieNLink-<версия>-android.apk
 ```
 
-Тексты карточки, Data safety и VPN-декларация — `docs/store-listing.md`; требования
-кабинетов и шаги публикации — `docs/store-publication.md`; политика конфиденциальности —
-`docs/privacy.md`; иконка и скриншоты — `store/`.
+Политика конфиденциальности — `docs/privacy.md`.
 
 ### Ядро libbox.aar — собрано 21.11.2026
 
@@ -454,6 +447,7 @@ Push-Location "$env:TEMP\opencode\sing-box-v1.14.4"
 | `this command requires the Android SDK ... Android SDK was not found at ...\Android\sdk` | задать `ANDROID_HOME` (gomobile ищет путь по умолчанию) |
 | `link: invalid reference to os.checkPidfdOnce` | Go 1.23+ запрещает `//go:linkname`: добавить `-ldflags=-checklinkname=0` |
 | `javac: executable file not found in %PATH%` | добавить `%LOCALAPPDATA%\jdk17\bin` в `PATH` (одного `JAVA_HOME` мало) |
+| 109 ошибок javac `method does not override or implement a method from a supertype` в `VieNLinkJavaPlatform.java` | нет `Libs\libbox.aar`: Java-платформа реализует `libbox.PlatformInterface`. Собрать AAR (см. выше); `-p:AndroidJavaPlatform=false` не помогает — SDK подхватывает `**/*.java` глобом |
 | сборка падает на `armeabi-v7a` | собирать только нужные ABI: `-target=android/arm64` |
 | `XA0141: 16 КБ страницы` | предупреждение Android 16 о выравнивании `libgojni.so`; на realme 16 Pro загружается, но при проблемах пересобрать NDK с `-Wl,-z,max-page-size=16384` |
 

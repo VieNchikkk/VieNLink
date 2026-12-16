@@ -6,10 +6,11 @@ Hysteria2) из открытых списков, подписок и Telegram-к
 сервер и включает системный прокси Windows (или VPN на Android). Плюс обходы DPI, MTProto-прокси
 для Telegram и TUN-режимы.
 
-- Статус: бета (флаг `AppInfo.IsBeta` в `VieNLink.Core/AppInfo.cs`). **Проект заморожен
-  25.11.2026** (решение владельца): новые возможности и релизы не планируются, магазинные
-  сборки отменены. Заморозка **не отменяет ТВ-сборку**: она выходит своим ритмом (примерно
-  раз в 5 патчей, если изменения касаются ТВ). Правки — только по прямой просьбе.
+- Статус: бета (флаг `AppInfo.IsBeta` в `VieNLink.Core/AppInfo.cs`). Заморозка от 25.11.2026
+  **снята 16.12.2026** (решение владельца): проект развивается обычным порядком.
+  **Магазинных сборок (RuStore, Google Play) нет** — удалены 16.12.2026, распространяется
+  только сайдлоад-APK. ТВ-сборка выходит своим ритмом (примерно раз в 5 патчей, если
+  изменения касаются ТВ).
 - Лицензия GPL-3.0 на весь репозиторий (Android линкует `libbox`, GPL). Репозиторий публичный.
 - Версия одна на ПК и Android: `build/Version.props` (`VieNLinkVersion`, `VieNLinkVersionCode`,
   `VieNLinkIsBeta`). `versionCode` = major*10000 + minor*100 + patch, только растёт (1.3.3 → 10303).
@@ -41,12 +42,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
 `ForwarderHost`, `TunnelWidget`, `Maintenance`(+`Receiver`), `MtProtoScheduler`, `ProbeService`
 (процесс `:probe`), `ProbeClient`, `ProbeScheduler`, `ProbeModels`, `NodeStore`, `NodeTester`,
 `AndroidSettings`, `SettingsStore`, `Automation`, `UpdateCenter`/`AndroidUpdate`/`ApkInstaller`,
-`StoreBuildInfo`, `CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`.
+`CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`.
 
 **Сборка:** `build/Version.props`, `version.ps1`, `publish-release.ps1`, `publish-installer.ps1`,
-`publish-android.ps1` (GitHub APK), `publish-store.ps1` (APK для RuStore + AAB для Play),
-`installer.iss`, `VieNLink.Android/Store/SideloadManifest.xml`, `tv-restore.ps1` (возврат
-почищенного ТВ Xiaomi).
+`publish-android.ps1` (APK), `installer.iss`, `VieNLink.Android/TvManifest.xml`, `tv-restore.ps1`
+(возврат почищенного ТВ Xiaomi).
 **Браузер (отдельное приложение):** `VieNLink.Browser/` — `BrowserWindow` (вкладки, панель VPN,
 поиск по странице, история, загрузки, стартовая страница с плитками), `BrowserSettings`,
 `BrowserHistory`, `BrowserDownloads`, `VpnClient` (канал к VPN), `VpnInstaller` (проверка и
@@ -54,7 +54,6 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
 
 **Документы:** `docs/plan-2026.md` (журнал работ и решений, архив), `docs/handoff.md` (состояние
 и следующий шаг), `docs/VERSIONING.md`, `docs/android-design.md`, `docs/privacy.md`,
-`docs/store-listing.md`, `docs/store-publication.md`, `docs/rustore-moderation.md`,
 `docs/tv-cleanup.md` (реестр отключённого/удалённого на ТВ Xiaomi, как вернуть), `CHANGELOG.md`.
 
 ## Как работает (ключевое)
@@ -235,17 +234,15 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   Быстрый вариант для релиза: `build\publish-installer.ps1 -NoPortable` — только `setup.exe`,
   без ZIP и без ожидания упаковки.
 - **Не собирать лишнее.** Для локальной проверки/обновления телефона — только phone APK
-  (`publish-android.ps1`; при необходимости `-NoAot`). Windows, ТВ и магазинные сборки —
-  только к общему релизу пачкой, не «на всякий случай»: это минуты сборки и мегабайты
-  мусора в `release\`.
+  (`publish-android.ps1`; при необходимости `-NoAot`). Windows и ТВ — только к общему релизу
+  пачкой, не «на всякий случай»: это минуты сборки и мегабайты мусора в `release\`.
 - Браузер — **отдельное приложение** `VieNLink.Browser` со своей версией
   (`build/BrowserVersion.props`) и своим установщиком: `build\publish-browser.ps1` →
   `release\VieNLink-Browser-<версия>-setup.exe` + ZIP (`build\browser-installer.iss`).
   Связь с VPN — локальный канал `VieNLink.Vpn` (`VpnClient` в браузере, `VpnPipeServer` в VPN).
   Релизы браузера пока **не публикуются** (решение владельца), сборка только локально.
-- Android: `build\publish-android.ps1` (подписанный APK + `.apk.sha256`). Магазинные
-  сборки (`publish-store.ps1`, APK для RuStore и AAB для Play) **больше не собираются**:
-  проект заморожен 25.11.2026, в магазинах не публиковались.
+- Android: `build\publish-android.ps1` (подписанный APK + `.apk.sha256`). Магазинных сборок
+  (RuStore/Google Play) в проекте нет — они удалены 16.12.2026, приложение ставится вручную.
 - Теги: `v<версия>-beta` (Windows) и `v<версия>-android`; релизы — pre-release с assets
   (`setup.exe`, ZIP, `SHA256SUMS.txt`; APK + `.apk.sha256`).
 - GitHub в РФ часто недоступен: зеркала `ghfast.top`, `gh-proxy.com`; API-лимит — резервная
@@ -289,6 +286,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   **загрузчик приложения** (`Application.Context.ClassLoader`), иначе boot loader не находит
   класс; в Release обязателен `keep-java.txt` (`-keep class com.vienlink.platform.**`).
 - Android Activity не экспортированы: `am start` их не откроет, навигация — тапами.
+- Без `VieNLink.Android\Libs\libbox.aar` Android **не собирается**: `Java/VieNLinkJavaPlatform.java`
+  реализует `libbox.PlatformInterface`, и javac даёт ~109 ошибок `method does not override`.
+  `-p:AndroidJavaPlatform=false` не спасает — SDK рекурсивно подхватывает `**/*.java` глобом.
+  Лечится сборкой AAR (см. `Libs/README.md` и `docs/android-design.md` §15), а не отключением
+  флага.
 
 ## Сборка и проверки
 ```
@@ -328,8 +330,8 @@ $dotnet = "$env:LOCALAPPDATA\dotnet\dotnet.exe"
   а не после написания кода. Результат сборки сообщать.
 - **Не копить мусор.** После сборки/релиза в `release\` остаётся только текущая версия; старые
   установщики, ZIP, APK, `.idsig` и распакованные папки удаляются. Для этого есть
-  `build\clean.ps1` (его же вызывают `publish-android.ps1`, `publish-installer.ps1`,
-  `publish-store.ps1` в конце). Промежуточные `bin/obj` и временные файлы сборки тоже не держим.
+  `build\clean.ps1` (его же вызывают `publish-android.ps1` и `publish-installer.ps1` в конце).
+  Промежуточные `bin/obj` и временные файлы сборки тоже не держим.
 - Архитектурные решения фиксировать в `docs/plan-2026.md` («Решения») с датой и причиной.
 - Перед передачей сессии обновлять `docs/handoff.md` (состояние, следующий шаг, грабли).
 - Секреты (ключи подписи, токены подписок) в репозиторий не попадают.

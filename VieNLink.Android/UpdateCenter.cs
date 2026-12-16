@@ -25,12 +25,6 @@ internal static class UpdateCenter
     /// <summary>Проверка при открытии главного экрана. force — из уведомления или adb.</summary>
     public static void StartLaunchCheck(Activity activity, bool force = false)
     {
-        if (StoreBuildInfo.IsStoreBuild)
-        {
-            // Магазинная сборка: обновления ставит Google Play/RuStore.
-            return;
-        }
-
         if (!force && (SettingsStore.Current.AutomationPaused ||
                        !SettingsStore.Current.AutoCheckAppUpdates))
         {
@@ -70,12 +64,6 @@ internal static class UpdateCenter
     /// <summary>Ручная проверка из «Общих» и «О программе»: проверяет, скачивает и предлагает установку.</summary>
     public static async Task CheckInteractiveAsync(Activity activity, Action<string> status)
     {
-        if (StoreBuildInfo.IsStoreBuild)
-        {
-            status($"Версия {CurrentVersion(activity)} · обновления устанавливаются через магазин приложений");
-            return;
-        }
-
         try
         {
             var release = await CheckAsync(activity, force: true, status).ConfigureAwait(false);
@@ -104,7 +92,7 @@ internal static class UpdateCenter
     /// <summary>Фоновая проверка из обслуживания: без загрузки, только уведомление.</summary>
     public static async Task CheckInBackgroundAsync(Context context)
     {
-        if (StoreBuildInfo.IsStoreBuild || SettingsStore.Current.AutomationPaused ||
+        if (SettingsStore.Current.AutomationPaused ||
             !SettingsStore.Current.AutoCheckAppUpdates)
         {
             return;

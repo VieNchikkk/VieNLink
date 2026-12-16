@@ -130,9 +130,6 @@ powershell -File build\publish-android.ps1 -NoAot
 # Android TV (32-бит ARM)     → release\VieNLink-<ver>-tv-arm32.apk
 powershell -File build\publish-android.ps1 -TvBuild -Abi armeabi-v7a -NoAot
 
-# Магазинная (APK + AAB, не публикуем)
-powershell -File build\publish-store.ps1
-
 # ПК (приложение должно быть закрыто)
 powershell -File build\publish-release.ps1
 powershell -File build\publish-installer.ps1

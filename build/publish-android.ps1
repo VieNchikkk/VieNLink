@@ -117,8 +117,8 @@ else {
 }
 
 # ---------- Сборка Release APK ----------
-# Чистая сборка: StoreBuild меняет манифест, иначе можно унаследовать магазинный вариант
-# без REQUEST_INSTALL_PACKAGES (тогда GitHub-APK не сможет обновляться сам).
+# Чистая сборка: манифест с REQUEST_INSTALL_PACKAGES и подпись не должны наследоваться
+# от предыдущей сборки (иначе APK не сможет обновляться сам).
 $objDir = Join-Path $root 'VieNLink.Android\obj\Release\net10.0-android'
 $binDir = Join-Path $root 'VieNLink.Android\bin\Release\net10.0-android'
 foreach ($dir in @($objDir, $binDir)) {

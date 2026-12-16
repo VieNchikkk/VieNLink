@@ -119,11 +119,9 @@ internal static class AndroidUpdate
                             if (name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
                             {
                                 // В релизе лежат APK для телефона и для телевизора. Телефону
-                                // предлагаем только обычный APK, телевизору — только TV-сборку;
-                                // магазинные сборки (-store) не обновляются сами.
+                                // предлагаем только обычный APK, телевизору — только TV-сборку.
                                 var isTvAsset = name.Contains("-tv", StringComparison.OrdinalIgnoreCase);
-                                var isStoreAsset = name.Contains("-store", StringComparison.OrdinalIgnoreCase);
-                                if (isStoreAsset || isTvAsset != BuildInfo.IsTelevisionBuild)
+                                if (isTvAsset != BuildInfo.IsTelevisionBuild)
                                 {
                                     continue;
                                 }

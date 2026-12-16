@@ -70,20 +70,12 @@ public sealed class SettingsActivity : BaseActivity
 
         // -------------------------------------------------------------- обновления
         page.AddView(Ui.Section(this, "Обновления", P));
-        if (StoreBuildInfo.IsStoreBuild)
-        {
-            page.AddView(Ui.Hint(this,
-                "Обновления устанавливаются через магазин приложений (Google Play или RuStore).", P));
-        }
-        else
-        {
-            _updateStatus = Ui.Hint(this,
-                "Проверка идёт автоматически при запуске. Кнопка проверяет вручную, скачивает новую версию и предлагает установку.", P);
-            var update = Ui.Pill(this, P, "Проверить обновление", UiButtonKind.Accent,
-                () => _ = CheckUpdateAsync(), Resource.Drawable.ic_download);
-            page.AddView(update);
-            page.AddView(_updateStatus);
-        }
+        _updateStatus = Ui.Hint(this,
+            "Проверка идёт автоматически при запуске. Кнопка проверяет вручную, скачивает новую версию и предлагает установку.", P);
+        var update = Ui.Pill(this, P, "Проверить обновление", UiButtonKind.Accent,
+            () => _ = CheckUpdateAsync(), Resource.Drawable.ic_download);
+        page.AddView(update);
+        page.AddView(_updateStatus);
 
         // -------------------------------------------------------------- уведомление
         page.AddView(Ui.Section(this, "Плитка, виджет и уведомление", P));

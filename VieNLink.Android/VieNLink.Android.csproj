@@ -26,10 +26,6 @@
     <ApplicationDisplayVersion>$(VieNLinkVersion)</ApplicationDisplayVersion>
     <Version>$(VieNLinkVersion)</Version>
 
-    <!-- StoreBuild — сборка для магазина: без REQUEST_INSTALL_PACKAGES и самообновления.
-         GitHub-APK собирается по умолчанию (StoreBuild=false) и сохраняет автообновление. -->
-    <StoreBuild Condition="'$(StoreBuild)' == ''">false</StoreBuild>
-
     <!-- Ядро (libbox.aar) кладётся в Libs: см. docs/android-design.md §4 и доку Android. -->
     <AndroidAarLibrariesDirectory>Libs</AndroidAarLibrariesDirectory>
 
@@ -41,10 +37,6 @@
          после старта; с JIT (как Debug) работает. Для планшетов и ТВ AOT выключаем. -->
     <RunAOTCompilation>false</RunAOTCompilation>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(StoreBuild)' == 'true'">
-    <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TestBuild)' == 'true'">
@@ -65,15 +57,12 @@
     <Compile Include="..\VieNLink\CountryNames.cs" Link="CountryNames.cs" />
   </ItemGroup>
 
-  <!-- Самообновление APK разрешено только в GitHub-сборке. В магазинной сборке
-       разрешения нет: Play и RuStore запрещают приложению ставить обновления само. -->
-  <ItemGroup Condition="'$(StoreBuild)' != 'true'">
-    <AndroidManifestOverlay Include="Store\SideloadManifest.xml" />
-  </ItemGroup>
+  <!-- Самообновление APK: REQUEST_INSTALL_PACKAGES объявлен в основном манифесте
+       (см. AndroidManifest.xml) — приложение ставится вручную и обновляет себя с GitHub. -->
 
   <!-- Android TV: LEANBACK_LAUNCHER, баннер, альбомная ориентация, без обязательного тача. -->
   <ItemGroup Condition="'$(TvBuild)' == 'true'">
-    <AndroidManifestOverlay Include="Store\TvManifest.xml" />
+    <AndroidManifestOverlay Include="TvManifest.xml" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,5 +1,17 @@
 ﻿# История изменений
 
+## Не выпущено — 16.12.2026
+
+- **Магазинные сборки удалены из проекта.** Для RuStore и Google Play больше не собираем:
+  удалены `build/publish-store.ps1`, папка `store/` (иконка, фичеграфика, скриншоты,
+  тексты карточки), `VieNLink.Android/StoreBuildInfo.cs`, overlay `Store/SideloadManifest.xml`,
+  документы `docs/store-listing.md`, `docs/store-publication.md`, `docs/rustore-moderation.md`.
+- `REQUEST_INSTALL_PACKAGES` объявлен в основном `AndroidManifest.xml`, `TvManifest.xml`
+  перенесён в корень проекта; из `VieNLink.Android.csproj` убраны `StoreBuild` и `STORE_BUILD`.
+- Android: убраны ветки `StoreBuildInfo` в `UpdateCenter` и `SettingsActivity`, фильтр
+  `-store` в `AndroidUpdate`. Осталась одна сборка — сайдлоад-APK с самообновлением с GitHub.
+- Заморозка проекта от 25.11.2026 снята.
+
 ## 1.3.59 — Windows и Android, 27.11.2026
 
 - **Android: «сервер рабочий, а сервисы не работают» из-за частного DNS.** Если VPN-сеть
