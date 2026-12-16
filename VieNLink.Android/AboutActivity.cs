@@ -21,6 +21,7 @@ public sealed class AboutActivity : BaseActivity
     private const string GplUrl = "https://www.gnu.org/licenses/gpl-3.0.html";
     private const string Repository = "https://github.com/VieNchikkk/VieNLink";
     private const string PrivacyUrl = "https://vienchikkk.github.io/VieNLink/privacy.html";
+    private const string BoostyUrl = "https://boosty.to/vienchik";
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -65,6 +66,10 @@ public sealed class AboutActivity : BaseActivity
             Ui.Hint(this,
                 "Клиент для сбора, проверки и подключения прокси-серверов из открытых списков, " +
                 "подписок и каналов Telegram. Ядро — sing-box через libbox (JNI).", P),
+            Ui.Text(this, "Проект", 14.5f, P.TextStrong, bold: true),
+            Ui.Hint(this,
+                "VieNLink — любительский бесплатный проект: делается в свободное время, без компании и " +
+                "без гарантий. Все функции доступны бесплатно, платных версий и подписок нет.", P),
             Ui.Text(this, "Лицензия", 14.5f, P.TextStrong, bold: true),
             Ui.Hint(this,
                 "Проект распространяется по GNU GPL-3.0: libbox (sing-box) тоже под GPL-3.0, " +
@@ -76,6 +81,12 @@ public sealed class AboutActivity : BaseActivity
         page.AddView(body);
         page.AddView(Ui.Hint(this,
             "Проверка и установка обновлений — в «Настройках» → «Обновления».", P));
+
+        page.AddView(Ui.Section(this, "Поддержка", P));
+        page.AddView(Ui.Hint(this,
+            "Донат добровольный: функции не блокируются, приложение работает одинаково с ним и без него.", P));
+        page.AddView(Ui.Pill(this, P, "Поддержать на Boosty", UiButtonKind.Secondary,
+            () => OpenUrl(BoostyUrl), Resource.Drawable.ic_star));
 
         page.AddView(Ui.Section(this, "Документы и исходники", P));
         page.AddView(Ui.Pill(this, P, "Политика конфиденциальности", UiButtonKind.Ghost,

@@ -291,6 +291,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   `-p:AndroidJavaPlatform=false` не спасает — SDK рекурсивно подхватывает `**/*.java` глобом.
   Лечится сборкой AAR (см. `Libs/README.md` и `docs/android-design.md` §15), а не отключением
   флага.
+- Средства управления (`build\*.ps1`) — UTF-8 **с BOM**: без BOM PowerShell 5.1 на русской
+  локали читает их как cp1251, и скрипт падает с ошибкой разбора (проверено на `clean.ps1`).
+  Новые скрипты сохранять так же.
+- Разбор собранного APK (`ilspycmd`): сборки лежат в `lib/<abi>/libassembly-store.so`,
+  каждая сжата LZ4 (`XALZ`: 4 байта магии, uint32 индекс, uint32 размер, поток LZ4 block).
 
 ## Сборка и проверки
 ```

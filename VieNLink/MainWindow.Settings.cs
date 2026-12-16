@@ -181,4 +181,20 @@ public partial class MainWindow
 
     private void OnOpenDataClick(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.DataDirectory);
 
+    private const string BoostyUrl = "https://boosty.to/vienchik";
+
+    /// <summary>Кнопка «Поддержать на Boosty» в «Общих»: открывает страницу поддержки в браузере.</summary>
+    private void OnBoostyClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(BoostyUrl) { UseShellExecute = true });
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(this, "Не удалось открыть ссылку: " + exception.Message, "VieNLink",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
 }

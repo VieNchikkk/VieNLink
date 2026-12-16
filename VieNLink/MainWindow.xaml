@@ -1339,6 +1339,13 @@
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap"
                                                Text="Серверы берутся из открытых источников: приложение проверяет, что они работают, но не проверяет их владельцев. Владелец сервера видит ваш трафик так же, как провайдер, поэтому не входите через случайные серверы в банки и почту — для этого нужен свой сервер или подписка, которой вы доверяете." />
 
+                                    <TextBlock Style="{StaticResource SectionTitle}" Text="О проекте" Margin="0,24,0,8" />
+                                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap"
+                                               Text="VieNLink — любительский бесплатный проект: делается в свободное время, без компании и без гарантий. Все функции доступны бесплатно, платных версий и подписок нет. Донат добровольный: приложение работает одинаково с ним и без него." />
+                                    <Button Content="Поддержать на Boosty" Style="{StaticResource AccentSmallButton}" Margin="0,8,0,0"
+                                            Click="OnBoostyClick"
+                                            ToolTip="Открыть страницу поддержки в браузере (донат добровольный)" />
+
                                     <!-- Скрытые совместимые поля: автозапуск обходов убран из интерфейса. -->
                                     <CheckBox x:Name="ZapretAutoStartCheck" Visibility="Collapsed" />
                                     <CheckBox x:Name="DesyncAutoStartCheck" Visibility="Collapsed" />

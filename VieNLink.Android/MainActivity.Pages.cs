@@ -9,6 +9,8 @@ namespace VieNLink.Mobile;
 
 public sealed partial class MainActivity
 {
+    private const string BoostyUrl = "https://boosty.to/vienchik";
+
     private StreamFragmentMode? _pendingBypass;
 
     // Ссылки на карточку обхода: состояние меняется из плитки/уведомления, а страница
@@ -33,6 +35,16 @@ public sealed partial class MainActivity
     private View BuildConnectionPage()
     {
         var page = ColumnPage();
+
+        // Проект бесплатный: карточка поддержки — сверху, но не мешает основному действию.
+        var support = Ui.Row(this);
+        support.AddView(Ui.Text(this, "Проект любительский и бесплатный", 13.5f, P.TextStrong, bold: true),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        support.AddView(Ui.Pill(this, P, "Boosty", UiButtonKind.Secondary, OpenBoosty,
+            Resource.Drawable.ic_star));
+        var supportCard = Ui.Card(P, this, support,
+            Ui.Hint(this, "Все функции доступны бесплатно. Поддержать развитие можно по желанию.", P));
+        Ui.Add(page, supportCard, 12);
 
         // Обход — сразу под шапкой: главное действие без сервера, не нужно искать вкладку.
         var bypass = VpnStarter.IsBypassRunning;
@@ -140,6 +152,20 @@ public sealed partial class MainActivity
         view.SetLineSpacing(0, 1.15f);
         view.SetPadding(0, Ui.Dp(this, 4), 0, Ui.Dp(this, 4));
         return view;
+    }
+
+    /// <summary>Кнопка Boosty на главной: открывает страницу поддержки в браузере.</summary>
+    private void OpenBoosty()
+    {
+        try
+        {
+            StartActivity(new Intent(Intent.ActionView, Android.Net.Uri.Parse(BoostyUrl)!)
+                .AddFlags(ActivityFlags.NewTask));
+        }
+        catch (Exception exception)
+        {
+            Ui.Toast(this, "Не удалось открыть ссылку: " + exception.Message);
+        }
     }
 
     private void AddWeighted(LinearLayout row, View child, int rightMarginDp)
