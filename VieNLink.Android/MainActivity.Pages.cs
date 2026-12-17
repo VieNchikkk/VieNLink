@@ -209,9 +209,10 @@ public sealed partial class MainActivity
         }
 
         // Подбор возможен только на остановленном обходе (иначе проверка шла бы поверх туннеля).
+        // Исключение — фоновая проверка отсева: её можно прервать кнопкой подбора.
         if (_bypassTune is not null)
         {
-            var canTune = !bypass && !serverRunning;
+            var canTune = !bypass && (!serverRunning || RejectedBootCheckService.IsRunning);
             _bypassTune.Enabled = canTune;
             _bypassTune.Alpha = canTune ? 1f : 0.5f;
         }
@@ -319,6 +320,19 @@ public sealed partial class MainActivity
             }
 
             return;
+        }
+
+        // Фоновая проверка отсева поднимает настоящий VPN-сервер: на время подбора
+        // TUN-обхода останавливаем её, чтобы сервер не включился посреди перебора.
+        if (RejectedBootCheckService.IsRunning)
+        {
+            if (_bypassTuneStatus is not null)
+            {
+                _bypassTuneStatus.Visibility = ViewStates.Visible;
+                _bypassTuneStatus.Text = "Останавливаю фоновую проверку серверов…";
+            }
+
+            await RejectedBootCheckService.CancelAndWaitAsync(TimeSpan.FromSeconds(5));
         }
 
         if (VpnStarter.IsBypassRunning || VpnStarter.IsServerRunning)

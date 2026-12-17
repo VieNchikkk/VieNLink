@@ -32,12 +32,47 @@ public final class VieNLinkJavaBridge {
     private static final VieNLinkJavaPlatform platform = new VieNLinkJavaPlatform();
     private static InterfaceUpdateListener interfaceListener;
 
+    // Маршрутизация по приложениям для TUN: 0 — все, 1 — только выбранные,
+    // 2 — все, кроме выбранных (совпадает с AppRouteMode на стороне C#).
+    private static volatile int appRouteMode = 0;
+    private static volatile List<String> appRoutePackages = Collections.emptyList();
+
     private VieNLinkJavaBridge() {
     }
 
     public static void setService(VpnService value) {
         service = value;
         Log.i(TAG, "JavaBridge: VpnService " + (value == null ? "нет" : "готов"));
+    }
+
+    /**
+     * Настройки маршрутизации приложений. Вызывается из C# перед запуском ядра:
+     * openTun() применяет их к VpnService.Builder при создании TUN.
+     *
+     * @param mode "All", "OnlyListed" или "AllExceptListed"
+     * @param packages пакеты через перевод строки
+     */
+    public static void setAppRouting(String mode, String packages) {
+        int parsedMode = 0;
+        if ("OnlyListed".equals(mode)) {
+            parsedMode = 1;
+        } else if ("AllExceptListed".equals(mode)) {
+            parsedMode = 2;
+        }
+
+        List<String> list = new ArrayList<>();
+        if (packages != null) {
+            for (String item : packages.split("\\n")) {
+                String packageName = item.trim();
+                if (!packageName.isEmpty()) {
+                    list.add(packageName);
+                }
+            }
+        }
+
+        appRouteMode = parsedMode;
+        appRoutePackages = Collections.unmodifiableList(list);
+        Log.i(TAG, "JavaBridge: routing " + mode + ", apps " + list.size());
     }
 
     public static VpnService getService() {
@@ -97,9 +132,7 @@ public final class VieNLinkJavaBridge {
                     .setSession("VieNLink")
                     .setMtu(options.getMTU() > 0 ? options.getMTU() : 1500);
 
-            // По умолчанию все приложения, кроме себя: split-tunnel настраивается
-            // на стороне C# (AppRouteMode), сюда его можно передать позже.
-            builder.addDisallowedApplication(service.getPackageName());
+            applyAppRouting(builder);
 
             addPrefixes(builder, options.getInet4Address(), false);
             addPrefixes(builder, options.getInet6Address(), false);
@@ -131,6 +164,77 @@ public final class VieNLinkJavaBridge {
         } catch (Throwable t) {
             Log.e(TAG, "JavaBridge: ошибка TUN", t);
             return -1;
+        }
+    }
+
+    /**
+     * Применяет выбранный в UI режим маршрутизации приложений. VpnService.Builder
+     * принимает либо список разрешённых (addAllowedApplication), либо список
+     * исключённых (addDisallowedApplication); вызывать оба способа нельзя.
+     * Свой процесс всегда остаётся вне туннеля, иначе сокеты ядра уйдут в него же.
+     */
+    private static void applyAppRouting(VpnService.Builder builder) {
+        String self = service.getPackageName();
+        int mode = appRouteMode;
+        List<String> packages = appRoutePackages;
+
+        if (mode == 1 && !packages.isEmpty()) {
+            int applied = 0;
+            for (String packageName : packages) {
+                if (packageName == null || packageName.isEmpty() || packageName.equals(self)) {
+                    continue;
+                }
+                try {
+                    builder.addAllowedApplication(packageName);
+                    applied++;
+                } catch (Throwable t) {
+                    // Приложение удалили после настройки — просто пропускаем.
+                    Log.w(TAG, "apps: " + packageName + ": " + t.getMessage());
+                }
+            }
+
+            if (applied > 0) {
+                // Свой процесс не в списке разрешённых, поэтому в туннель не попадает.
+                Log.i(TAG, "apps: режим OnlyListed, приложений " + applied);
+                return;
+            }
+
+            Log.w(TAG, "apps: список OnlyListed пуст после проверки — туннелируем все, кроме себя");
+            mode = 0;
+        }
+
+        if (mode == 2 && !packages.isEmpty()) {
+            int applied = 0;
+            for (String packageName : packages) {
+                if (packageName == null || packageName.isEmpty() || packageName.equals(self)) {
+                    continue;
+                }
+                try {
+                    builder.addDisallowedApplication(packageName);
+                    applied++;
+                } catch (Throwable t) {
+                    // Приложение удалили после настройки — просто пропускаем.
+                    Log.w(TAG, "apps: " + packageName + ": " + t.getMessage());
+                }
+            }
+
+            if (applied > 0) {
+                // Свой процесс вне туннеля: иначе запросы ядра уйдут в него же.
+                try {
+                    builder.addDisallowedApplication(self);
+                } catch (Throwable t) {
+                    Log.w(TAG, "apps: " + self + ": " + t.getMessage());
+                }
+                Log.i(TAG, "apps: режим AllExceptListed, приложений " + applied);
+                return;
+            }
+        }
+
+        // «Все приложения» (или список пуст) — туннелируем всех, кроме себя.
+        try {
+            builder.addDisallowedApplication(self);
+        } catch (Throwable t) {
+            Log.w(TAG, "apps: " + self + ": " + t.getMessage());
         }
     }
 

@@ -76,6 +76,8 @@ internal static class VpnStarter
 
         // Остановка не показывает уведомление: StartForegroundService здесь привёл бы
         // к падению «не вызван startForeground». Приложение на экране — StartService можно.
+        // В самом сервисе ветка ActionStop всё равно сначала вызывает startForeground:
+        // на некоторых оболочках/из плитки такой старт приходит как foreground-запуск.
         context.StartService(intent);
     }
 

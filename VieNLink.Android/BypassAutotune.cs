@@ -96,11 +96,48 @@ internal sealed record BypassAutotuneOutcome(
 /// </summary>
 internal static class BypassAutotune
 {
+    private static int _running;
+    private static int _userOnTunScreen;
+
+    /// <summary>
+    /// Идёт подбор TUN-обхода целиком (включая паузы между этапами и пробу QUIC).
+    /// Пока он активен, фоновая проверка отсева не имеет права поднимать VPN-сервер.
+    /// </summary>
+    public static bool IsRunning => Volatile.Read(ref _running) != 0;
+
+    /// <summary>Пользователь сейчас на экране «TUN-обход»: фон не должен включать сервер.</summary>
+    public static bool IsUserOnTunScreen
+    {
+        get => Volatile.Read(ref _userOnTunScreen) != 0;
+        set => Volatile.Write(ref _userOnTunScreen, value ? 1 : 0);
+    }
+
     /// <summary>
     /// Перебирает стратегии и применяет лучшую. Бросает <see cref="OperationCanceledException"/>
     /// при отмене: вызывающий сам решает, как показать «остановлен».
     /// </summary>
     public static async Task<BypassAutotuneOutcome> RunAsync(
+        Android.Content.Context context,
+        AutotuneMode mode,
+        IProgress<AutotuneStep>? progress,
+        CancellationToken cancellationToken)
+    {
+        Interlocked.Exchange(ref _running, 1);
+        try
+        {
+            // Фоновая проверка отсева поднимает настоящий VPN-сервер. На время подбора
+            // TUN-обхода её останавливаем и ждём, пока тестовый туннель закроется:
+            // иначе сервер включался бы прямо во время подбора и мешал обходу.
+            await RejectedBootCheckService.CancelAndWaitAsync(TimeSpan.FromSeconds(5));
+            return await RunCoreAsync(context, mode, progress, cancellationToken);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _running, 0);
+        }
+    }
+
+    private static async Task<BypassAutotuneOutcome> RunCoreAsync(
         Android.Content.Context context,
         AutotuneMode mode,
         IProgress<AutotuneStep>? progress,

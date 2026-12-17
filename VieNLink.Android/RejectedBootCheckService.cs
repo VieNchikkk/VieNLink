@@ -18,10 +18,49 @@ internal static class RejectedBootCheckService
     /// </summary>
     private const int MaxChecks = 4;
 
+    private static readonly object CancelGate = new();
     private static int _done;
     private static int _running;
+    private static CancellationTokenSource? _runCts;
 
     public static bool IsRunning => Volatile.Read(ref _running) == 1;
+
+    /// <summary>Прервать фоновую проверку отсева (например, пользователь запустил подбор TUN).</summary>
+    public static void CancelIfRunning()
+    {
+        CancellationTokenSource? cts;
+        lock (CancelGate)
+        {
+            cts = _runCts;
+        }
+
+        try
+        {
+            cts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Проверка уже завершилась.
+        }
+    }
+
+    /// <summary>Прервать проверку и дождаться, пока она погасит свой тестовый VPN.</summary>
+    public static async Task CancelAndWaitAsync(TimeSpan timeout)
+    {
+        CancelIfRunning();
+        var until = DateTime.UtcNow + timeout;
+        while (IsRunning && DateTime.UtcNow < until)
+        {
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Фоновая проверка не должна поднимать VPN-сервер во время подбора TUN-обхода.</summary>
+    private static bool BlockedByTunBypass =>
+        BypassAutotune.IsRunning ||
+        BypassAutotune.IsUserOnTunScreen ||
+        StrategyAutotune.IsRunning ||
+        ForwarderHost.IsRunning;
 
     public static async Task RunAsync(Android.Content.Context context)
     {
@@ -35,6 +74,13 @@ internal static class RejectedBootCheckService
             return;
         }
 
+        var cts = new CancellationTokenSource();
+        lock (CancelGate)
+        {
+            _runCts = cts;
+        }
+
+        var token = cts.Token;
         var previous = NodeStore.Selected;
         var attempted = false;
         // Выбор на пробном сервере меняем только в памяти: поднимать туннель для
@@ -42,8 +88,16 @@ internal static class RejectedBootCheckService
         // пользователя. Файл не трогаем вовсе.
         var suppressBefore = NodeStore.PersistenceSuppressed;
         NodeStore.PersistenceSuppressed = true;
+        ProxyNode? testNode = null;
         try
         {
+            // Подбор стратегии TUN и экран обхода важнее фоновой проверки отсева:
+            // иначе посреди подбора неожиданно включался бы VPN-сервер.
+            if (BlockedByTunBypass)
+            {
+                return;
+            }
+
             var settings = SettingsStore.Current;
             var android = AndroidSettingsStore.Current;
             if (settings.AutomationPaused || !settings.IdleTestEnabled || !android.AutoProbe)
@@ -64,7 +118,9 @@ internal static class RejectedBootCheckService
             attempted = items.Count > 0;
             foreach (var item in items)
             {
-                if (TunnelService.IsBypassMode ||
+                if (token.IsCancellationRequested ||
+                    BlockedByTunBypass ||
+                    TunnelService.IsBypassMode ||
                     TunnelService.State != TunnelState.Stopped ||
                     CoreRuntime.IsRunning)
                 {
@@ -87,15 +143,26 @@ internal static class RejectedBootCheckService
                     tunnel,
                     dnsThroughProxy: true);
                 NodeStore.Select(node, persist: false);
+                testNode = node;
                 VpnStarter.Start(context, config);
                 var started = await WaitForStateAsync(
-                    TunnelState.Running, TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+                    TunnelState.Running, TimeSpan.FromSeconds(25), token).ConfigureAwait(false);
                 var stillOurs = NodeStore.Selected?.Id is { } selectedId &&
                                 selectedId.Equals(node.Id, StringComparison.OrdinalIgnoreCase);
+                if (token.IsCancellationRequested || BlockedByTunBypass)
+                {
+                    // Нас прервали ради подбора TUN-обхода: тестовый туннель закроет finally.
+                    break;
+                }
+
                 // Поднятый VPN — ещё не доказательство: запрос через туннель должен
                 // вернуть ответ. Только тогда сервер действительно рабочий.
                 var hasTraffic = started && stillOurs &&
-                                 await HasRealTrafficAsync(node).ConfigureAwait(false);
+                                 await HasRealTrafficAsync(node, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested || BlockedByTunBypass)
+                {
+                    break;
+                }
 
                 if (hasTraffic)
                 {
@@ -137,8 +204,10 @@ internal static class RejectedBootCheckService
                 {
                     VpnStarter.Stop(context);
                     await WaitForStateAsync(
-                        TunnelState.Stopped, TimeSpan.FromSeconds(12)).ConfigureAwait(false);
+                        TunnelState.Stopped, TimeSpan.FromSeconds(12), CancellationToken.None).ConfigureAwait(false);
                 }
+
+                testNode = null;
             }
         }
         catch (Exception exception)
@@ -147,12 +216,31 @@ internal static class RejectedBootCheckService
         }
         finally
         {
+            // Прервали посреди проверки — гасим поднятый для неё VPN до возврата выбора.
+            if (testNode is not null &&
+                NodeStore.Selected?.Id is { } currentId &&
+                currentId.Equals(testNode.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                VpnStarter.Stop(context);
+                await WaitForStateAsync(
+                    TunnelState.Stopped, TimeSpan.FromSeconds(12), CancellationToken.None).ConfigureAwait(false);
+            }
+
             if (previous is not null)
             {
                 NodeStore.Select(previous, persist: false);
             }
 
             NodeStore.PersistenceSuppressed = suppressBefore;
+            lock (CancelGate)
+            {
+                if (ReferenceEquals(_runCts, cts))
+                {
+                    _runCts = null;
+                }
+            }
+
+            cts.Dispose();
             Volatile.Write(ref _running, 0);
             // «Проверено» ставим после проверок, а не в начале: ранний выход
             // (VPN занят, автоматика выключена) не должен навсегда отключать
@@ -169,21 +257,31 @@ internal static class RejectedBootCheckService
     /// с тестовым адресом через конкретный outbound — это и есть подтверждение,
     /// что сервер не только «поднял TUN», но и пропускает трафик.
     /// </summary>
-    private static async Task<bool> HasRealTrafficAsync(ProxyNode node)
+    private static async Task<bool> HasRealTrafficAsync(ProxyNode node, CancellationToken cancellationToken)
     {
         try
         {
             using var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret);
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                if (await api.TestDelayAsync(node.Tag, 5000, CancellationToken.None)
+                if (cancellationToken.IsCancellationRequested ||
+                    BlockedByTunBypass)
+                {
+                    return false;
+                }
+
+                if (await api.TestDelayAsync(node.Tag, 5000, cancellationToken)
                         .ConfigureAwait(false) is not null)
                 {
                     return true;
                 }
 
-                await Task.Delay(700).ConfigureAwait(false);
+                await Task.Delay(700, cancellationToken).ConfigureAwait(false);
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // Подбор TUN-обхода прервал фоновую проверку.
         }
         catch (Exception exception)
         {
@@ -193,7 +291,8 @@ internal static class RejectedBootCheckService
         return false;
     }
 
-    private static async Task<bool> WaitForStateAsync(TunnelState state, TimeSpan timeout)
+    private static async Task<bool> WaitForStateAsync(
+        TunnelState state, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var until = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < until)
@@ -203,7 +302,12 @@ internal static class RejectedBootCheckService
                 return true;
             }
 
-            await Task.Delay(200).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            await Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
         }
 
         return TunnelService.State == state;

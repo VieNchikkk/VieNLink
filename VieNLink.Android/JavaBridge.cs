@@ -14,6 +14,7 @@ internal static class JavaBridge
 
     private static Java.Lang.Class? _class;
     private static Method? _setService;
+    private static Method? _setAppRouting;
     private static Method? _start;
     private static Method? _stop;
     private static Method? _closeTun;
@@ -33,6 +34,9 @@ internal static class JavaBridge
         var bridge = Java.Lang.Class.ForName(BridgeClass, false, loader)
                      ?? throw new InvalidOperationException("JavaBridge: класс не найден");
         _setService = bridge.GetMethod("setService", Java.Lang.Class.FromType(typeof(Android.Net.VpnService)));
+        _setAppRouting = bridge.GetMethod("setAppRouting",
+            Java.Lang.Class.FromType(typeof(Java.Lang.String)),
+            Java.Lang.Class.FromType(typeof(Java.Lang.String)));
         _start = bridge.GetMethod("start", Java.Lang.Class.FromType(typeof(Java.Lang.String)));
         _stop = bridge.GetMethod("stop");
         _closeTun = bridge.GetMethod("closeTun");
@@ -44,6 +48,14 @@ internal static class JavaBridge
     {
         Ensure();
         _setService!.Invoke(null, service);
+    }
+
+    /// <summary>Передать Java-мосту режим и список приложений для VpnService.Builder.</summary>
+    public static void SetAppRouting(string mode, IEnumerable<string> packages)
+    {
+        Ensure();
+        var text = string.Join("\n", packages);
+        _setAppRouting!.Invoke(null, new Java.Lang.String(mode), new Java.Lang.String(text));
     }
 
     public static void Start(string config)

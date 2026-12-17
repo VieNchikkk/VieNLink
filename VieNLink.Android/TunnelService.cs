@@ -165,6 +165,11 @@ public sealed class TunnelService : VpnService
 
         if (intent?.Action == ActionStop)
         {
+            // Остановка тоже может прийти через startForegroundService (например, из
+            // PendingIntent или оболочки): Android в этом случае всё равно требует
+            // вызвать startForeground, иначе через ~5 секунд процесс падает с
+            // ForegroundServiceDidNotStartInTimeException и приложение сворачивается.
+            StartForegroundNotification();
             StopTunnel();
             StopSelf();
             return StartCommandResult.NotSticky;
@@ -329,11 +334,11 @@ public sealed class TunnelService : VpnService
                     // операторов часто заблокирован, поэтому по умолчанию Яндекс-DNS.
                     dnsServer: "77.88.8.8");
 
+                _nodeLabel = "TUN-обход (бета): " + strategy.Name;
                 StartCore(config);
 
                 if (State == TunnelState.Running)
                 {
-                    _nodeLabel = "TUN-обход (бета): " + strategy.Name;
                     RefreshNotification();
                 }
 
@@ -421,9 +426,15 @@ public sealed class TunnelService : VpnService
             ? _nodeLabel
             : ShortServerName(selected) + " · " + selected.DisplayDelay +
               (exit is null ? string.Empty : " · " + exit.Flag + " " + exit.Country);
+        // В TUN-обходе прокси-сервер не используется: не показываем в уведомлении
+        // выбранный сервер, иначе кажется, что включился VPN-сервер.
         var text = State == TunnelState.Running
-            ? server ?? "Туннель работает"
-            : "Подключаюсь…";
+            ? _bypassMode
+                ? _nodeLabel ?? "TUN-обход (бета)"
+                : server ?? "Туннель работает"
+            : _bypassMode
+                ? "Запускаю TUN-обход…"
+                : "Подключаюсь…";
 
         builder
             .SetContentTitle("VieNLink")
@@ -1127,8 +1138,13 @@ public sealed class TunnelService : VpnService
             CoreRuntime.EnsureSetup(this);
 
 #if JAVA_PLATFORM
-            // Java-платформа берёт TUN и protect у текущей службы.
+            // Java-платформа берёт TUN и protect у текущей службы. Режим и список
+            // приложений передаём до старта ядра: openTun в Java применит их к Builder.
             JavaBridge.SetService(this);
+            var routing = _bypassMode ? null : AndroidSettingsStore.Current;
+            JavaBridge.SetAppRouting(
+                routing?.AppRouteMode.ToString() ?? nameof(AppRouteMode.All),
+                routing?.AllowedPackages?.ToList() ?? new List<string>());
 #endif
 
             // Конфиг сохраняем рядом с данными: по нему видно, что реально ушло в ядро.
@@ -1166,8 +1182,12 @@ public sealed class TunnelService : VpnService
             // В уведомлении показываем сервер, чтобы его не выбирать вслепую.
             if (State == TunnelState.Running)
             {
-                var selected = NodeStore.Selected;
-                _nodeLabel = selected is null ? null : selected.DisplayDelay;
+                if (!_bypassMode)
+                {
+                    var selected = NodeStore.Selected;
+                    _nodeLabel = selected is null ? null : selected.DisplayDelay;
+                }
+
                 RefreshNotification();
                 StartHealthMonitor();
                 StartPrivateDnsMonitor();
@@ -1238,12 +1258,12 @@ public sealed class TunnelService : VpnService
             // Маршрутизация приложений: VpnService умеет либо «только список»
             // (AddAllowedApplication), либо «все, кроме списка» (AddDisallowedApplication).
             // Оба способа одновременно вызывать нельзя.
+            // В TUN-обходе маршрутизация по приложениям не используется: там весь трафик
+            // идёт через форвардер, а свой процесс и так исключён ниже.
             var routing = _bypassMode ? null : AndroidSettingsStore.Current;
-            // Маршрутизация по приложениям пока отключена: старый split-tunnel оставлял
-            // YouTube и браузер вне туннеля, и они «не работали при рабочем сервере».
-            // Весь трафик идёт через VPN (свой процесс исключается ниже).
-            var mode = AppRouteMode.All;
-            var selected = new List<string>();
+            var mode = routing?.AppRouteMode ?? AppRouteMode.All;
+            // Копия списка: настройки могут поменять в UI, пока ядро собирает TUN.
+            var selected = routing?.AllowedPackages?.ToList() ?? new List<string>();
             var applied = 0;
 
             if (mode == AppRouteMode.OnlyListed && selected.Count > 0)

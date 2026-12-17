@@ -439,6 +439,10 @@ public sealed class BypassActivity : BaseActivity
     protected override void OnResume()
     {
         base.OnResume();
+        // Пока открыт экран TUN-обхода, фоновая проверка отсева не должна
+        // самовольно поднимать VPN-сервер (особенно во время подбора стратегии).
+        BypassAutotune.IsUserOnTunScreen = true;
+        RejectedBootCheckService.CancelIfRunning();
         RefreshStatus();
 
         _handler = new Handler(Looper.MainLooper!);
@@ -459,6 +463,7 @@ public sealed class BypassActivity : BaseActivity
 
         _handler = null;
         _tick = null;
+        BypassAutotune.IsUserOnTunScreen = false;
         base.OnPause();
     }
 
@@ -545,6 +550,18 @@ public sealed class BypassActivity : BaseActivity
             }
 
             return;
+        }
+
+        // Если прямо сейчас фоновая проверка отсева поднимает свой тестовый VPN,
+        // останавливаем её: иначе она включает сервер посреди подбора TUN.
+        if (RejectedBootCheckService.IsRunning)
+        {
+            if (_autotuneStatus is not null)
+            {
+                _autotuneStatus.Text = "Останавливаю фоновую проверку серверов…";
+            }
+
+            await RejectedBootCheckService.CancelAndWaitAsync(TimeSpan.FromSeconds(5));
         }
 
         if (TunnelService.State == TunnelState.Running || ForwarderHost.IsRunning)
