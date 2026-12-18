@@ -69,6 +69,12 @@ public partial class MainWindow
             ShowExitInfoCheck.IsChecked = _settings.ShowExitInfo;
             AppVersionText.Text = "Версия приложения: " + AppInfo.VersionLabel +
                 " · ядро: " + SingBoxCore.InstalledVersion;
+            if (DataFolderText is not null)
+            {
+                DataFolderText.Text = (AppPaths.IsSharedDataDirectory
+                    ? "Папка данных (общая для ПК): "
+                    : "Папка данных: ") + AppPaths.DataDirectory;
+            }
 
             TunModeRadio.IsChecked = _settings.TunnelMode == TunnelMode.Tun;
             SystemProxyModeRadio.IsChecked = _settings.TunnelMode != TunnelMode.Tun;

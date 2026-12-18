@@ -243,6 +243,11 @@ public sealed class ProbeService : Service
                 TelegramOk = node.TelegramOk,
                 UniversalOk = node.UniversalOk,
                 DiscordOk = node.DiscordOk,
+                YoutubeDelayMs = node.YoutubeDelayMs,
+                TelegramDelayMs = node.TelegramDelayMs,
+                DiscordDelayMs = node.DiscordDelayMs,
+                GooglevideoOk = node.GooglevideoOk,
+                GooglevideoDelayMs = node.GooglevideoDelayMs,
                 OpenDomains = node.OpenDomains,
                 FailCount = node.FailCount,
             };
@@ -334,6 +339,11 @@ public sealed class ProbeService : Service
                     node.TelegramOk = item.TelegramOk;
                     node.UniversalOk = item.UniversalOk;
                     node.DiscordOk = item.DiscordOk;
+                    node.YoutubeDelayMs = item.YoutubeDelayMs;
+                    node.TelegramDelayMs = item.TelegramDelayMs;
+                    node.DiscordDelayMs = item.DiscordDelayMs;
+                    node.GooglevideoOk = item.GooglevideoOk;
+                    node.GooglevideoDelayMs = item.GooglevideoDelayMs;
                     node.OpenDomains = item.OpenDomains;
                     parsed.Add((item.Id, node));
                 }
@@ -462,6 +472,11 @@ public sealed class ProbeService : Service
                     TelegramOk = node.TelegramOk,
                     UniversalOk = node.UniversalOk,
                     DiscordOk = node.DiscordOk,
+                    YoutubeDelayMs = node.YoutubeDelayMs,
+                    TelegramDelayMs = node.TelegramDelayMs,
+                    DiscordDelayMs = node.DiscordDelayMs,
+                    GooglevideoOk = node.GooglevideoOk,
+                    GooglevideoDelayMs = node.GooglevideoDelayMs,
                     OpenDomains = node.OpenDomains,
                     FailCount = node.FailCount,
                 });

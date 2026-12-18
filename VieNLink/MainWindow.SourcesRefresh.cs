@@ -113,6 +113,11 @@ public partial class MainWindow
                 node.TelegramOk = old.TelegramOk;
                 node.UniversalOk = old.UniversalOk;
                 node.DiscordOk = old.DiscordOk;
+                node.YoutubeDelayMs = old.YoutubeDelayMs;
+                node.TelegramDelayMs = old.TelegramDelayMs;
+                node.DiscordDelayMs = old.DiscordDelayMs;
+                node.GooglevideoOk = old.GooglevideoOk;
+                node.GooglevideoDelayMs = old.GooglevideoDelayMs;
                 node.OpenDomains = old.OpenDomains;
                 node.FailCount = old.FailCount;
                 node.SpeedMbps = old.SpeedMbps;

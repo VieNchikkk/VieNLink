@@ -819,6 +819,11 @@ internal static class NodeStore
                         node.TelegramOk = existing.TelegramOk;
                         node.UniversalOk = existing.UniversalOk;
                         node.DiscordOk = existing.DiscordOk;
+                        node.YoutubeDelayMs = existing.YoutubeDelayMs;
+                        node.TelegramDelayMs = existing.TelegramDelayMs;
+                        node.DiscordDelayMs = existing.DiscordDelayMs;
+                        node.GooglevideoOk = existing.GooglevideoOk;
+                        node.GooglevideoDelayMs = existing.GooglevideoDelayMs;
                         node.OpenDomains = existing.OpenDomains;
                         node.FailCount = existing.FailCount;
                         node.SpeedMbps = existing.SpeedMbps;
@@ -1102,7 +1107,8 @@ internal static class NodeStore
                            NodeAvailability.HasSuccess(node) &&
                            !string.IsNullOrWhiteSpace(node.OutboundJson) &&
                            (!settings.ConnectOnlyMine || node.IsMine))
-            .OrderBy(node => node.DelayMs ?? int.MaxValue)
+            .OrderByDescending(node => NodeRanking.QualityStars(node))
+            .ThenBy(node => node.DelayMs ?? int.MaxValue)
             .ThenByDescending(node => node.IsMine)
             .ThenByDescending(node => node.OpenDomains)
             .ThenByDescending(node => node.RankScore)
@@ -1211,15 +1217,17 @@ internal static class NodeStore
                            OpenedFor(node, service))
             .ToList();
 
+        // Сначала — качество выбранного сервиса (YouTube/Telegram/Discord оцениваются
+        // по своим задержкам), затем самая низкая задержка и личные подписки.
+        var serviceKey = ServiceKey(service);
         return Best(candidates.Where(node =>
                    NodeAvailability.IsUsable(node, recheckMinutes, onlyMine, now)))
                ?? Best(candidates.Where(node =>
                    IsCountableNow(node, onlyMine, now)));
 
-        // Сначала — самая низкая задержка (самый быстрый для выбранного сервиса),
-        // затем больше открытых заблокированных доменов и личные подписки.
-        static ProxyNode? Best(IEnumerable<ProxyNode> nodes) => nodes
-            .OrderBy(node => node.DelayMs ?? int.MaxValue)
+        ProxyNode? Best(IEnumerable<ProxyNode> nodes) => nodes
+            .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, serviceKey))
+            .ThenBy(node => node.DelayMs ?? int.MaxValue)
             .ThenByDescending(node => node.OpenDomains)
             .ThenByDescending(node => node.IsMine)
             .FirstOrDefault();
@@ -1277,10 +1285,13 @@ internal static class NodeStore
 
                 // Для конкретного сервиса не подставляем серверы без его доступа:
                 // иначе кнопка Telegram подключила бы сервер, где Telegram не открывается.
+                var wantedKey = ServiceKey(wanted);
                 candidates.AddRange(RankedVerified()
                     .Where(node => OpenedFor(node, wanted) &&
                                    (avoidId is null ||
                                     !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)))
+                    .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, wantedKey))
+                    .ThenBy(node => node.DelayMs ?? int.MaxValue)
                     .Take(8));
             }
             else

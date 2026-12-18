@@ -45,6 +45,11 @@ internal sealed class ProbeRequestNode
     public bool? TelegramOk { get; set; }
     public bool? UniversalOk { get; set; }
     public bool? DiscordOk { get; set; }
+    public int? YoutubeDelayMs { get; set; }
+    public int? TelegramDelayMs { get; set; }
+    public int? DiscordDelayMs { get; set; }
+    public bool? GooglevideoOk { get; set; }
+    public int? GooglevideoDelayMs { get; set; }
     public int OpenDomains { get; set; }
 }
 
@@ -76,6 +81,11 @@ internal sealed class ProbeResultNode
     public bool? TelegramOk { get; set; }
     public bool? UniversalOk { get; set; }
     public bool? DiscordOk { get; set; }
+    public int? YoutubeDelayMs { get; set; }
+    public int? TelegramDelayMs { get; set; }
+    public int? DiscordDelayMs { get; set; }
+    public bool? GooglevideoOk { get; set; }
+    public int? GooglevideoDelayMs { get; set; }
     public int OpenDomains { get; set; }
     public int FailCount { get; set; }
 }

@@ -246,12 +246,16 @@ internal sealed class ProxyManager : IAsyncDisposable
         // а не в 6 000 серверах — откатываем, чтобы не удалить весь список.
         var snapshots = new Dictionary<ProxyNode, (NodeStatus Status, int? DelayMs, DateTime? CheckedAtUtc,
             bool? YoutubeOk, bool? TelegramOk, bool? UniversalOk, bool? DiscordOk,
+            int? YoutubeDelayMs, int? TelegramDelayMs, int? DiscordDelayMs,
+            bool? GooglevideoOk, int? GooglevideoDelayMs,
             int OpenDomains, int FailCount)>();
         foreach (var node in nodes)
         {
             // Один и тот же объект мог попасть в список дважды — Dictionary не терпит повторов.
             snapshots.TryAdd(node, (node.Status, node.DelayMs, node.CheckedAtUtc,
                 node.YoutubeOk, node.TelegramOk, node.UniversalOk, node.DiscordOk,
+                node.YoutubeDelayMs, node.TelegramDelayMs, node.DiscordDelayMs,
+                node.GooglevideoOk, node.GooglevideoDelayMs,
                 node.OpenDomains, node.FailCount));
         }
 
@@ -320,6 +324,11 @@ internal sealed class ProxyManager : IAsyncDisposable
                         node.DelayMs = null;
                         node.UniversalOk = false;
                         node.DiscordOk = false;
+                        node.YoutubeDelayMs = null;
+                        node.TelegramDelayMs = null;
+                        node.DiscordDelayMs = null;
+                        node.GooglevideoOk = null;
+                        node.GooglevideoDelayMs = null;
                         node.OpenDomains = 0;
                         NodeHealth.RegisterFailure(node);
                     }
@@ -336,6 +345,8 @@ internal sealed class ProxyManager : IAsyncDisposable
                     node.YoutubeOk = youtubeDelay is not null;
                     node.TelegramOk = telegramDelay is not null;
                     node.UniversalOk = universalDelay is not null;
+                    node.YoutubeDelayMs = youtubeDelay;
+                    node.TelegramDelayMs = telegramDelay;
                     node.CheckedAtUtc = DateTime.UtcNow;
 
                     // Задержка — по YouTube: видео — главный признак «хорошего» сервера,
@@ -349,10 +360,14 @@ internal sealed class ProxyManager : IAsyncDisposable
                     // таймауты на домены. Мёртвым это таймауты впустую.
                     if (fullDomains)
                     {
-                        var (openDomains, discordOk) = await ProbeBlockedDomainsAsync(
-                            api, node.Tag, timeoutMs, cancellationToken).ConfigureAwait(false);
+                        var (openDomains, discordOk, discordDelay, googlevideoOk, googlevideoDelay) =
+                            await ProbeBlockedDomainsAsync(
+                                api, node.Tag, timeoutMs, cancellationToken).ConfigureAwait(false);
                         node.OpenDomains = openDomains;
                         node.DiscordOk = discordOk;
+                        node.DiscordDelayMs = discordDelay;
+                        node.GooglevideoOk = googlevideoOk;
+                        node.GooglevideoDelayMs = googlevideoDelay;
                         RaiseMax(ref bestDomains, openDomains);
                     }
 
@@ -474,6 +489,11 @@ internal sealed class ProxyManager : IAsyncDisposable
                 node.TelegramOk = snapshot.TelegramOk;
                 node.UniversalOk = snapshot.UniversalOk;
                 node.DiscordOk = snapshot.DiscordOk;
+                node.YoutubeDelayMs = snapshot.YoutubeDelayMs;
+                node.TelegramDelayMs = snapshot.TelegramDelayMs;
+                node.DiscordDelayMs = snapshot.DiscordDelayMs;
+                node.GooglevideoOk = snapshot.GooglevideoOk;
+                node.GooglevideoDelayMs = snapshot.GooglevideoDelayMs;
                 node.OpenDomains = snapshot.OpenDomains;
                 node.FailCount = snapshot.FailCount;
             }
@@ -597,10 +617,12 @@ internal sealed class ProxyManager : IAsyncDisposable
                     else if (confirmed.Service == "YouTube")
                     {
                         node.YoutubeOk = true;
+                        node.YoutubeDelayMs = confirmed.Delay;
                     }
                     else
                     {
                         node.TelegramOk = true;
+                        node.TelegramDelayMs = confirmed.Delay;
                     }
 
                     NodeHealth.RegisterSuccess(node);
@@ -680,7 +702,8 @@ internal sealed class ProxyManager : IAsyncDisposable
     /// Сколько заблокированных доменов открывает сервер. Универсальный адрес (Cloudflare)
     /// проверяется отдельно в основной партии — здесь только счётчик доменов и Discord.
     /// </summary>
-    private static async Task<(int OpenDomains, bool DiscordOk)> ProbeBlockedDomainsAsync(
+    private static async Task<(int OpenDomains, bool DiscordOk, int? DiscordDelayMs,
+        bool GooglevideoOk, int? GooglevideoDelayMs)> ProbeBlockedDomainsAsync(
         ClashApiClient api,
         string tag,
         int timeoutMs,
@@ -709,18 +732,14 @@ internal sealed class ProxyManager : IAsyncDisposable
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
 
-        var open = 0;
+        var results = tasks.Select(task => task.Result).ToArray();
+        var open = results.Count(delay => delay is not null);
         var discordIndex = Array.IndexOf(domains, "discord.com");
-        for (var index = 0; index < tasks.Length; index++)
-        {
-            if (tasks[index].Result is not null)
-            {
-                open++;
-            }
-        }
-
-        var discordOk = discordIndex >= 0 && tasks[discordIndex].Result is not null;
-        return (open, discordOk);
+        var googlevideoIndex = Array.IndexOf(domains, "googlevideo.com");
+        var discordDelay = discordIndex >= 0 ? results[discordIndex] : null;
+        var googlevideoDelay = googlevideoIndex >= 0 ? results[googlevideoIndex] : null;
+        return (open, discordDelay is not null, discordDelay,
+            googlevideoDelay is not null, googlevideoDelay);
     }
 
     /// <summary>Атомарно поднимает максимум: нужно для прогресса по потокам.</summary>
@@ -1017,6 +1036,7 @@ internal sealed class ProxyManager : IAsyncDisposable
             Settings.TunStrictRoute,
             Settings.SiteRouteMode,
             Settings.SiteList,
+            Settings.AppRouteMode,
             Settings.OnlySelectedApps,
             Settings.AppList,
             Settings.DefaultSni,

@@ -1,20 +1,35 @@
 using System.IO;
+using System.Text;
 
 namespace VieNLink;
 
 /// <summary>
-/// Пути приложения: всё пользовательское живёт в %LOCALAPPDATA%\VieNLink,
+/// Пути приложения. По умолчанию всё пользовательское живёт в %LOCALAPPDATA%\VieNLink,
 /// ядро sing-box — в подпапке core, чтобы его не потерять при обновлении exe.
+/// Для работы за разными компьютерами можно указать общую папку (облако/флешка/сетевая):
+/// её путь хранится в %LOCALAPPDATA%\VieNLink\data-dir.txt и читается при запуске.
+/// Также поддерживаются переменная VIENLINK_DATA_DIR и файл portable.flag рядом с exe
+/// (тогда данные лежат в подпапке VieNLink-data рядом с программой).
 /// При первом запуске данные прежних названий (DomVPN, MyrrProxy) переносятся автоматически.
 /// </summary>
 internal static class AppPaths
 {
     private const string AppFolderName = "VieNLink";
+    private const string DataDirectoryPointerFile = "data-dir.txt";
+    private const string PortableDataFolderName = "VieNLink-data";
 
     /// <summary>Прежние названия папки данных: DomVPN (1.0.x) и MyrrProxy (самое первое).</summary>
     private static readonly string[] LegacyFolderNames = { "DomVPN", "MyrrProxy" };
 
+    /// <summary>Локальная папка этого ПК (если общая не выбрана).</summary>
+    public static string LocalDataDirectory { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppFolderName);
+
     public static string DataDirectory { get; } = ResolveDataDirectory();
+
+    /// <summary>Данные лежат не в локальном профиле, а в общей/портативной папке.</summary>
+    public static bool IsSharedDataDirectory =>
+        !IsSameDirectory(DataDirectory, LocalDataDirectory);
 
     public static string SourcesPath { get; } = Path.Combine(DataDirectory, "sources.json");
 
@@ -112,10 +127,68 @@ internal static class AppPaths
         Directory.CreateDirectory(RawCacheDirectory);
     }
 
+    /// <summary>
+    /// Задаёт общую папку данных для всех компьютеров. null или путь локальной папки —
+    /// вернуть хранение в профиль этого ПК. Изменение применяется после перезапуска.
+    /// </summary>
+    public static void SetSharedDataDirectory(string? path)
+    {
+        Directory.CreateDirectory(LocalDataDirectory);
+        var pointer = Path.Combine(LocalDataDirectory, DataDirectoryPointerFile);
+        if (string.IsNullOrWhiteSpace(path) || IsSameDirectory(path!, LocalDataDirectory))
+        {
+            if (File.Exists(pointer))
+            {
+                File.Delete(pointer);
+            }
+
+            return;
+        }
+
+        var full = Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')));
+        Directory.CreateDirectory(full);
+        File.WriteAllText(pointer, full, new UTF8Encoding(false));
+    }
+
     private static string ResolveDataDirectory()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var preferred = Path.Combine(local, AppFolderName);
+
+        // 1. Явная общая папка из переменной окружения.
+        if (TryResolveShared(Environment.GetEnvironmentVariable("VIENLINK_DATA_DIR"), out var shared))
+        {
+            return shared;
+        }
+
+        // 2. Общая папка, выбранная в настройках этого ПК (указатель лежит локально).
+        try
+        {
+            var pointer = Path.Combine(preferred, DataDirectoryPointerFile);
+            if (File.Exists(pointer) && TryResolveShared(File.ReadAllText(pointer), out shared))
+            {
+                return shared;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Не смогли прочитать указатель — работаем в локальной папке.
+        }
+
+        // 3. Портативный режим: рядом с exe лежит portable.flag.
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            if (File.Exists(Path.Combine(baseDir, "portable.flag")) &&
+                TryResolveShared(Path.Combine(baseDir, PortableDataFolderName), out shared))
+            {
+                return shared;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+
         if (Directory.Exists(preferred))
         {
             return preferred;
@@ -144,5 +217,49 @@ internal static class AppPaths
         }
 
         return preferred;
+    }
+
+    private static bool TryResolveShared(string? raw, out string directory)
+    {
+        directory = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        try
+        {
+            var value = raw.Trim().Trim('"');
+            if (value.Length == 0)
+            {
+                return false;
+            }
+
+            var full = Path.GetFullPath(Environment.ExpandEnvironmentVariables(value));
+            Directory.CreateDirectory(full);
+            directory = full;
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                             or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSameDirectory(string left, string right)
+    {
+        try
+        {
+            return string.Equals(
+                Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException
+                                             or PathTooLongException)
+        {
+            return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

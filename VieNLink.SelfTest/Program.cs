@@ -2580,6 +2580,43 @@ internal static class Program
               NodeRanking.Family(yandexNode) != NodeRanking.Family(realityNode!),
             "камуфляж: Yandex и YouTube — разные семейства для переключения");
 
+        Check(NodeRanking.QualityStars(new ProxyNode { DelayMs = 50, OpenDomains = 2 }) == 5,
+            "звёзды: быстрый сервер с 2 доменами — 5");
+        Check(NodeRanking.QualityStars(new ProxyNode { DelayMs = 215, OpenDomains = 2 }) == 3,
+            "звёзды: 215 мс и 2 домена — 3, а не 2");
+        Check(NodeRanking.QualityStars(new ProxyNode { DelayMs = 210, OpenDomains = 1 }) == 2,
+            "звёзды: 210 мс и 1 домен — 2");
+        Check(NodeRanking.QualityStars(new ProxyNode { DelayMs = 215, OpenDomains = 2, AllowInsecure = true }) == 2,
+            "звёзды: отключённая проверка сертификата снижает оценку");
+        Check(NodeRanking.QualityStars(new ProxyNode()) == 0,
+            "звёзды: непроверенный сервер — 0");
+
+        var serviceQuality = new ProxyNode
+        {
+            DelayMs = 900,
+            OpenDomains = 0,
+            YoutubeOk = true,
+            YoutubeDelayMs = 150,
+            GooglevideoOk = true,
+            TelegramOk = true,
+            TelegramDelayMs = 50,
+            DiscordOk = true,
+            DiscordDelayMs = 120,
+        };
+        Check(NodeRanking.ServiceQualityStars(serviceQuality, "youtube") == 4,
+            "качество YouTube: считается по задержке YouTube, а не по общей");
+        Check(NodeRanking.ServiceQualityStars(serviceQuality, "telegram") == 5,
+            "качество Telegram: считается по задержке Telegram");
+        Check(NodeRanking.ServiceQualityStars(serviceQuality, "discord") == 4,
+            "качество Discord: считается по задержке Discord");
+        Check(NodeRanking.ServiceQualityStars(serviceQuality, "universal") ==
+              NodeRanking.QualityStars(serviceQuality),
+            "универсальный: прежняя общая оценка");
+        Check(NodeRanking.ServiceQualityStars(
+                  new ProxyNode { YoutubeOk = true, YoutubeDelayMs = 100, GooglevideoOk = false },
+                  "youtube") == 2,
+            "качество YouTube: без видео-CDN оценка снижается");
+
         Check(LinkParser.Parse("not a link", "test") is null, "мусор отбрасывается");
         Check(LinkParser.Parse("vmess://" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
                 "{\"add\":\"https://github.com/x\",\"port\":\"443\",\"id\":\"11111111-2222-3333-4444-555555555555\",\"ps\":\"junk\"}")), "test") is null,
@@ -2591,6 +2628,9 @@ internal static class Program
         var config = SingBoxConfigBuilder.Build(new[] { vless! }, vless!.Tag, 20800, 20801, "secret", new AppSettings());
         Check(config.Contains("\"mixed\"", StringComparison.Ordinal), "конфиг: mixed inbound");
         Check(config.Contains("\"clash_api\"", StringComparison.Ordinal), "конфиг: clash api");
+        Check(config.Contains("\"dns\"", StringComparison.Ordinal) &&
+              config.Contains("77.88.8.8", StringComparison.Ordinal),
+            "конфиг: системный прокси использует явный DNS (защита от подмены A-записей)");
 
         Console.WriteLine("Маршрутизация:");
 
@@ -2610,7 +2650,21 @@ internal static class Program
         var (appRules, appFinal) = SingBoxConfigBuilder.BuildRouteRules(appsOnly, tunEnabled: false);
         Check(appFinal == SingBoxConfigBuilder.DirectTag, "«только приложения»: остальное напрямую");
         var processNames = ((JsonObject)appRules[1]!)["process_name"]!.AsArray();
-        Check(processNames.Count == 2 && processNames[1]!.GetValue<string>() == "Telegram.exe", "путь процесса сокращён до имени");
+        Check(processNames.Count == 3 && processNames[1]!.GetValue<string>() == "Telegram.exe", "путь процесса сокращён до имени");
+        Check(processNames.Any(v => v!.GetValue<string>() == SingBoxConfigBuilder.SelfProcessName),
+            "«только приложения»: самопроверка VieNLink.exe идёт через прокси");
+
+        var appsOnlyNew = new AppSettings
+        {
+            AppRouteMode = AppRouteMode.OnlyListed,
+            AppList = "browser.exe",
+        };
+        var (appNewRules, appNewFinal) = SingBoxConfigBuilder.BuildRouteRules(appsOnlyNew, tunEnabled: false);
+        var newAppProcesses = ((JsonObject)appNewRules[1]!)["process_name"]!.AsArray();
+        Check(appNewFinal == SingBoxConfigBuilder.DirectTag &&
+              newAppProcesses.Any(v => v!.GetValue<string>() == "browser.exe") &&
+              newAppProcesses.Any(v => v!.GetValue<string>() == SingBoxConfigBuilder.SelfProcessName),
+            "«только приложения» (AppRouteMode): браузер и самопроверка идут через прокси");
 
         var (tunRules, _) = SingBoxConfigBuilder.BuildRouteRules(new AppSettings { TunnelMode = TunnelMode.Tun }, tunEnabled: true);
         Check(tunRules[0]!["action"]!.GetValue<string>() == "sniff", "TUN: первое правило — определение домена");
@@ -3723,6 +3777,49 @@ internal static class Program
         Check(youtubeRank[0].Tag == "youtube-fast", "переключение: YouTube первым для YouTube");
         Check(youtubeRank[1].Tag == "telegram-fast", "переключение: затем лучший из других сервисов");
 
+        var qualitySlow = RankNode("quality-slow", 215, youtube: true);
+        qualitySlow.OpenDomains = 2;
+        qualitySlow.YoutubeDelayMs = 215;
+        qualitySlow.GooglevideoOk = true;
+        var lowQualityFast = RankNode("low-quality-fast", 100, youtube: true);
+        lowQualityFast.YoutubeDelayMs = 100;
+        lowQualityFast.GooglevideoOk = false;
+        var qualityRank = NodeFailover.Rank(new[] { lowQualityFast, qualitySlow }, "youtube", nowForRank, onlyMine: false);
+        Check(qualityRank[0].Tag == "quality-slow",
+            "переключение: сервер с 3 звёздами важнее более быстрого с 2 звёздами");
+
+        // Сервисное качество: YouTube оценивается по YouTube и видео-CDN, Telegram и
+        // Discord — по своим задержкам, а не по общему пингу/чужим доменам.
+        var ytFull = RankNode("yt-full-video", 250, youtube: true);
+        ytFull.YoutubeDelayMs = 250;
+        ytFull.GooglevideoOk = true;
+        var ytNoVideo = RankNode("yt-no-video", 100, youtube: true);
+        ytNoVideo.YoutubeDelayMs = 100;
+        ytNoVideo.GooglevideoOk = false;
+        var ytQualityRank = NodeFailover.Rank(new[] { ytNoVideo, ytFull }, "youtube", nowForRank, onlyMine: false);
+        Check(ytQualityRank[0].Tag == "yt-full-video",
+            "сортировка YouTube: качество YouTube важнее общего пинга");
+
+        var tgQuality = RankNode("tg-quality", 900, telegram: true);
+        tgQuality.TelegramDelayMs = 50;
+        var tgFastGeneric = RankNode("tg-fast-generic", 100, telegram: true);
+        tgFastGeneric.TelegramDelayMs = 300;
+        var tgQualityRank = NodeFailover.Rank(
+            new[] { tgFastGeneric, tgQuality }, "telegram", nowForRank, onlyMine: false);
+        Check(tgQualityRank[0].Tag == "tg-quality",
+            "сортировка Telegram: качество Telegram важнее общего пинга");
+
+        var dsQuality = RankNode("ds-quality", 900);
+        dsQuality.DiscordOk = true;
+        dsQuality.DiscordDelayMs = 60;
+        var dsFastGeneric = RankNode("ds-fast-generic", 100);
+        dsFastGeneric.DiscordOk = true;
+        dsFastGeneric.DiscordDelayMs = 400;
+        var dsQualityRank = NodeFailover.Rank(
+            new[] { dsFastGeneric, dsQuality }, "discord", nowForRank, onlyMine: false);
+        Check(dsQualityRank[0].Tag == "ds-quality",
+            "сортировка Discord: качество Discord важнее общего пинга");
+
         var newUniversal = RankNode("universal-new", 10, universal: true);
         var withNew = NodeFailover.Rank(rankPool.Append(newUniversal), "universal", nowForRank, onlyMine: false);
         Check(withNew[0].Tag == "universal-new",
@@ -4141,6 +4238,11 @@ internal static class Program
         {
             ("системный прокси, всё", new AppSettings()),            ("системный прокси, только сайты", new AppSettings { SiteRouteMode = SiteRouteMode.OnlyListed, SiteList = "youtube.com" }),
             ("системный прокси, только приложения", new AppSettings { OnlySelectedApps = true, AppList = "chrome.exe" }),
+            ("системный прокси, только выбранные приложения (AppRouteMode)", new AppSettings
+            {
+                AppRouteMode = AppRouteMode.OnlyListed,
+                AppList = "browser.exe",
+            }),
             ("системный прокси, видео YouTube через узел", new AppSettings
             {
                 SiteRouteMode = SiteRouteMode.OnlyListed,

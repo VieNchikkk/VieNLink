@@ -124,6 +124,7 @@ internal sealed class HiddenProbeService : IAsyncDisposable
             var probeSettings = settings.Clone();
             probeSettings.TunnelMode = TunnelMode.SystemProxy;
             probeSettings.SiteRouteMode = SiteRouteMode.All;
+            probeSettings.AppRouteMode = AppRouteMode.All;
             probeSettings.OnlySelectedApps = false;
 
             var mixedPort = ProxyManager.FindFreePort(Math.Max(settings.MixedPort, 22000));

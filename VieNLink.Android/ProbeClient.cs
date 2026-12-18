@@ -568,7 +568,8 @@ internal static class ProbeClient
             .Where(node => node.Status == NodeStatus.Working &&
                            node.CheckedAtUtc is { } checkedAt && checkedAt >= sinceUtc &&
                            Reached(node, service))
-            .OrderByDescending(node => node.OpenDomains)
+            .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, NodeStore.ServiceKey(service)))
+            .ThenByDescending(node => node.OpenDomains)
             .ThenBy(node => node.DelayMs ?? int.MaxValue)
             .FirstOrDefault();
     }
@@ -801,6 +802,11 @@ internal static class ProbeClient
                         TelegramOk = node.TelegramOk,
                         UniversalOk = node.UniversalOk,
                         DiscordOk = node.DiscordOk,
+                        YoutubeDelayMs = node.YoutubeDelayMs,
+                        TelegramDelayMs = node.TelegramDelayMs,
+                        DiscordDelayMs = node.DiscordDelayMs,
+                        GooglevideoOk = node.GooglevideoOk,
+                        GooglevideoDelayMs = node.GooglevideoDelayMs,
                         OpenDomains = node.OpenDomains,
                     })
                     .ToList(),
@@ -1058,6 +1064,11 @@ internal static class ProbeClient
             node.TelegramOk = item.TelegramOk;
             node.UniversalOk = item.UniversalOk;
             node.DiscordOk = item.DiscordOk;
+            node.YoutubeDelayMs = item.YoutubeDelayMs;
+            node.TelegramDelayMs = item.TelegramDelayMs;
+            node.DiscordDelayMs = item.DiscordDelayMs;
+            node.GooglevideoOk = item.GooglevideoOk;
+            node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
             node.FailCount = item.FailCount;
         }
@@ -1128,6 +1139,11 @@ internal static class ProbeClient
             node.TelegramOk = item.TelegramOk;
             node.UniversalOk = item.UniversalOk;
             node.DiscordOk = item.DiscordOk;
+            node.YoutubeDelayMs = item.YoutubeDelayMs;
+            node.TelegramDelayMs = item.TelegramDelayMs;
+            node.DiscordDelayMs = item.DiscordDelayMs;
+            node.GooglevideoOk = item.GooglevideoOk;
+            node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
             node.FailCount = item.FailCount;
 
@@ -1167,6 +1183,11 @@ internal static class ProbeClient
             node.TelegramOk = item.TelegramOk;
             node.UniversalOk = item.UniversalOk;
             node.DiscordOk = item.DiscordOk;
+            node.YoutubeDelayMs = item.YoutubeDelayMs;
+            node.TelegramDelayMs = item.TelegramDelayMs;
+            node.DiscordDelayMs = item.DiscordDelayMs;
+            node.GooglevideoOk = item.GooglevideoOk;
+            node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
             node.FailCount = item.FailCount;
 

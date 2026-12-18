@@ -228,6 +228,8 @@ internal static class NodeTester
                 node => node,
                 node => (node.Status, node.DelayMs, node.CheckedAtUtc,
                          node.YoutubeOk, node.TelegramOk, node.UniversalOk, node.DiscordOk,
+                         node.YoutubeDelayMs, node.TelegramDelayMs, node.DiscordDelayMs,
+                         node.GooglevideoOk, node.GooglevideoDelayMs,
                          node.OpenDomains, node.FailCount));
 
             var working = 0;
@@ -272,6 +274,9 @@ internal static class NodeTester
                         node.YoutubeOk = Opened(results, "YouTube");
                         node.TelegramOk = Opened(results, "Telegram");
                         node.DiscordOk = Opened(results, "Discord");
+                        node.YoutubeDelayMs = youtubeDelay;
+                        node.TelegramDelayMs = BestDelay(results, "Telegram");
+                        node.DiscordDelayMs = BestDelay(results, "Discord");
 
                         // Сколько всего заблокированных доменов открывается: главный показатель
                         // качества сервера. Считаем только у живых, иначе это 18 таймаутов впустую.
@@ -320,6 +325,11 @@ internal static class NodeTester
                         node.YoutubeOk = false;
                         node.TelegramOk = false;
                         node.DiscordOk = false;
+                        node.YoutubeDelayMs = null;
+                        node.TelegramDelayMs = null;
+                        node.DiscordDelayMs = null;
+                        node.GooglevideoOk = null;
+                        node.GooglevideoDelayMs = null;
                         node.OpenDomains = 0;
                         NodeHealth.RegisterFailure(node);
                     }
@@ -358,6 +368,11 @@ internal static class NodeTester
                     node.TelegramOk = state.TelegramOk;
                     node.UniversalOk = state.UniversalOk;
                     node.DiscordOk = state.DiscordOk;
+                    node.YoutubeDelayMs = state.YoutubeDelayMs;
+                    node.TelegramDelayMs = state.TelegramDelayMs;
+                    node.DiscordDelayMs = state.DiscordDelayMs;
+                    node.GooglevideoOk = state.GooglevideoOk;
+                    node.GooglevideoDelayMs = state.GooglevideoDelayMs;
                     node.OpenDomains = state.OpenDomains;
                     node.FailCount = state.FailCount;
                 }
@@ -461,6 +476,8 @@ internal static class NodeTester
             node => node,
             node => (node.Status, node.DelayMs, node.CheckedAtUtc,
                      node.YoutubeOk, node.TelegramOk, node.UniversalOk, node.DiscordOk,
+                     node.YoutubeDelayMs, node.TelegramDelayMs, node.DiscordDelayMs,
+                     node.GooglevideoOk, node.GooglevideoDelayMs,
                      node.OpenDomains, node.FailCount));
 
         var working = 0;
@@ -559,15 +576,33 @@ internal static class NodeTester
                     node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay;
                     node.UniversalOk = universalDelay is not null;
                     // Обновляем только проверенные службы: непроверенную не сбрасываем.
-                    node.YoutubeOk = probes.Any(probe => probe.Service == "YouTube")
+                    var hasYoutubeProbe = probes.Any(probe => probe.Service == "YouTube");
+                    var hasTelegramProbe = probes.Any(probe => probe.Service == "Telegram");
+                    var hasDiscordProbe = probes.Any(probe => probe.Service == "Discord");
+                    node.YoutubeOk = hasYoutubeProbe
                         ? Opened(results, "YouTube")
                         : node.YoutubeOk;
-                    node.TelegramOk = probes.Any(probe => probe.Service == "Telegram")
+                    if (hasYoutubeProbe)
+                    {
+                        node.YoutubeDelayMs = BestDelay(results, "YouTube");
+                    }
+
+                    node.TelegramOk = hasTelegramProbe
                         ? Opened(results, "Telegram")
                         : node.TelegramOk;
-                    node.DiscordOk = probes.Any(probe => probe.Service == "Discord")
+                    if (hasTelegramProbe)
+                    {
+                        node.TelegramDelayMs = BestDelay(results, "Telegram");
+                    }
+
+                    node.DiscordOk = hasDiscordProbe
                         ? Opened(results, "Discord")
                         : node.DiscordOk;
+                    if (hasDiscordProbe)
+                    {
+                        node.DiscordDelayMs = BestDelay(results, "Discord");
+                    }
+
                     if (fullDomains)
                     {
                         // Полный перебор 18 доменов — 18 запросов через сервер (до 20 с на узел).
@@ -636,6 +671,11 @@ internal static class NodeTester
                     node.YoutubeOk = false;
                     node.TelegramOk = false;
                     node.DiscordOk = false;
+                    node.YoutubeDelayMs = null;
+                    node.TelegramDelayMs = null;
+                    node.DiscordDelayMs = null;
+                    node.GooglevideoOk = null;
+                    node.GooglevideoDelayMs = null;
                     if (fullDomains || anyOpened)
                     {
                         node.OpenDomains = 0;
@@ -758,6 +798,11 @@ internal static class NodeTester
                     node.TelegramOk = state.TelegramOk;
                     node.UniversalOk = state.UniversalOk;
                     node.DiscordOk = state.DiscordOk;
+                    node.YoutubeDelayMs = state.YoutubeDelayMs;
+                    node.TelegramDelayMs = state.TelegramDelayMs;
+                    node.DiscordDelayMs = state.DiscordDelayMs;
+                    node.GooglevideoOk = state.GooglevideoOk;
+                    node.GooglevideoDelayMs = state.GooglevideoDelayMs;
                     node.OpenDomains = state.OpenDomains;
                     node.FailCount = state.FailCount;
                 }
@@ -819,6 +864,8 @@ internal static class NodeTester
     private static void RestoreWorkingFromSnapshot(
         Dictionary<ProxyNode, (NodeStatus Status, int? DelayMs, DateTime? CheckedAtUtc,
             bool? YoutubeOk, bool? TelegramOk, bool? UniversalOk, bool? DiscordOk,
+            int? YoutubeDelayMs, int? TelegramDelayMs, int? DiscordDelayMs,
+            bool? GooglevideoOk, int? GooglevideoDelayMs,
             int OpenDomains, int FailCount)> snapshot,
         IEnumerable<ProxyNode>? only = null)
     {
@@ -838,6 +885,11 @@ internal static class NodeTester
             node.TelegramOk = state.TelegramOk;
             node.UniversalOk = state.UniversalOk;
             node.DiscordOk = state.DiscordOk;
+            node.YoutubeDelayMs = state.YoutubeDelayMs;
+            node.TelegramDelayMs = state.TelegramDelayMs;
+            node.DiscordDelayMs = state.DiscordDelayMs;
+            node.GooglevideoOk = state.GooglevideoOk;
+            node.GooglevideoDelayMs = state.GooglevideoDelayMs;
             node.OpenDomains = state.OpenDomains;
             node.FailCount = state.FailCount;
             restored++;
@@ -919,6 +971,19 @@ internal static class NodeTester
                     node.YoutubeOk = node.YoutubeOk == true || confirmed.Service == "YouTube";
                     node.TelegramOk = node.TelegramOk == true || confirmed.Service == "Telegram";
                     node.DiscordOk = node.DiscordOk == true || confirmed.Service == "Discord";
+                    if (confirmed.Service == "YouTube")
+                    {
+                        node.YoutubeDelayMs = confirmed.Delay;
+                    }
+                    else if (confirmed.Service == "Telegram")
+                    {
+                        node.TelegramDelayMs = confirmed.Delay;
+                    }
+                    else if (confirmed.Service == "Discord")
+                    {
+                        node.DiscordDelayMs = confirmed.Delay;
+                    }
+
                     NodeHealth.RegisterSuccess(node);
                     lock (recovered)
                     {

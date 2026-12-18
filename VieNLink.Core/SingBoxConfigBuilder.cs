@@ -16,6 +16,13 @@ internal static class SingBoxConfigBuilder
     public const string DirectTag = "direct";
     public const string TunTag = "tun-in";
 
+    /// <summary>
+    /// Процесс самого приложения. Его проверочный трафик (самопроверка подключения,
+    /// health-check, замер скорости) идёт через mixed-порт и должен попадать в туннель,
+    /// даже когда выбран режим «только выбранные приложения».
+    /// </summary>
+    public const string SelfProcessName = "VieNLink.exe";
+
     public static string Build(
         IReadOnlyList<ProxyNode> nodes,
         string? selectedTag,
@@ -192,12 +199,13 @@ internal static class SingBoxConfigBuilder
                 ["strategy"] = "ipv4_only",
             };
         }
-        else if (explicitDns)
+        else
         {
-            // Пробные/тестовые ядра без TUN: sing-box без явного DNS не разрешает
-            // доменные адреса серверов («dns: lookup failed … empty result»), и рабочие
-            // серверы бракуются. `local`/libbox тоже даёт пустой ответ — берём UDP-DNS
-            // (Яндекс; 1.1.1.1 у части российских операторов блокируется) и только IPv4.
+            // Без TUN (системный прокси, пробные ядра) всегда задаём явный UDP-DNS:
+            // системный резолвер роутера/провайдера может подмешивать к домену сервера
+            // поддельные A-записи (диапазоны Cloudflare), и sing-box уходит на чужой IP
+            // вместо настоящего адреса сервера. 77.88.8.8 отдаёт только реальный адрес;
+            // 1.1.1.1 у части российских операторов блокируется, поэтому он не основной.
             config["dns"] = new JsonObject
             {
                 ["servers"] = new JsonArray
@@ -430,6 +438,10 @@ internal static class SingBoxConfigBuilder
         }
 
         var appFilter = appMode == AppRouteMode.OnlyListed && apps.Count > 0;
+        // В режиме «только выбранные приложения» сам VieNLink.exe не входит в список
+        // пользователя, но его проверки идут через mixed-порт: без этого правила они
+        // уходили бы напрямую и браковали рабочие серверы (особенно на YouTube).
+        var tunnelApps = appFilter ? WithSelfProcess(apps) : null;
         if (appMode == AppRouteMode.AllExceptListed && apps.Count > 0)
         {
             // Исключённые приложения всегда идут напрямую, остальные — по правилам сайтов.
@@ -443,7 +455,7 @@ internal static class SingBoxConfigBuilder
             case SiteRouteMode.All:
                 if (appFilter)
                 {
-                    rules.Add(RouteRule(SelectorTag, apps, null));
+                    rules.Add(RouteRule(SelectorTag, tunnelApps, null));
                     finalTag = DirectTag;
                 }
 
@@ -452,7 +464,7 @@ internal static class SingBoxConfigBuilder
             case SiteRouteMode.OnlyListed:
                 if (sites.Count > 0)
                 {
-                    rules.Add(RouteRule(SelectorTag, appFilter ? apps : null, sites));
+                    rules.Add(RouteRule(SelectorTag, tunnelApps, sites));
                 }
 
                 finalTag = DirectTag;
@@ -466,7 +478,7 @@ internal static class SingBoxConfigBuilder
 
                 if (appFilter)
                 {
-                    rules.Add(RouteRule(SelectorTag, apps, null));
+                    rules.Add(RouteRule(SelectorTag, tunnelApps, null));
                     finalTag = DirectTag;
                 }
                 else
@@ -478,6 +490,17 @@ internal static class SingBoxConfigBuilder
         }
 
         return (rules, finalTag);
+    }
+
+    private static List<string> WithSelfProcess(IReadOnlyList<string> apps)
+    {
+        var result = new List<string>(apps);
+        if (!result.Contains(SelfProcessName, StringComparer.OrdinalIgnoreCase))
+        {
+            result.Add(SelfProcessName);
+        }
+
+        return result;
     }
 
     /// <summary>

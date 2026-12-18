@@ -66,6 +66,117 @@ internal static class NodeRanking
         return score;
     }
 
+    /// <summary>
+    /// Оценка связи звёздами (0 — ещё не проверен): задержка, открытые проверочные домены,
+    /// доверие к сертификату и измеренная скорость. Единая для интерфейса и выбора сервера,
+    /// чтобы подключался именно сервер с лучшими звёздами, а не только с меньшим пингом.
+    /// </summary>
+    public static int QualityStars(ProxyNode node)
+    {
+        if (node.DelayMs is not { } ping)
+        {
+            return 0;
+        }
+
+        var stars = PingStars(ping);
+
+        // Сейчас проверяются три домена (googlevideo.com, discord.com, t.me):
+        // 2–3 открытых — норма, один — неполный доступ, ноль — совсем плохо.
+        if (node.OpenDomains <= 0)
+        {
+            stars -= 2;
+        }
+        else if (node.OpenDomains < 2)
+        {
+            stars--;
+        }
+
+        if (node.AllowInsecure)
+        {
+            stars--;
+        }
+
+        if (node.SpeedMbps is { } speed && speed < 5)
+        {
+            stars--;
+        }
+
+        return Math.Clamp(stars, 1, 5);
+    }
+
+    /// <summary>
+    /// Качество сервера для конкретного сервиса: YouTube оценивается по задержке
+    /// страницы YouTube и наличию видео-CDN, Telegram и Discord — по своим задержкам.
+    /// Универсальный режим и обычная карточка используют общую оценку
+    /// <see cref="QualityStars"/>.
+    /// </summary>
+    public static int ServiceQualityStars(ProxyNode node, string? service)
+    {
+        var key = service?.Trim().ToLowerInvariant();
+        if (key is not ("youtube" or "telegram" or "discord"))
+        {
+            return QualityStars(node);
+        }
+
+        int? ping = key switch
+        {
+            "youtube" => node.YoutubeOk == true ? node.YoutubeDelayMs ?? node.DelayMs : null,
+            "telegram" => node.TelegramOk == true ? node.TelegramDelayMs ?? node.DelayMs : null,
+            _ => node.DiscordOk == true ? node.DiscordDelayMs ?? node.DelayMs : null,
+        };
+        if (ping is null)
+        {
+            return 0;
+        }
+
+        var stars = PingStars(ping.Value);
+        if (key == "youtube")
+        {
+            if (node.GooglevideoOk == false)
+            {
+                // Страница открылась, а видео-CDН нет — для YouTube это слабый сервер.
+                stars -= 2;
+            }
+            else if (node.GooglevideoDelayMs is { } videoPing && videoPing > 500)
+            {
+                stars--;
+            }
+        }
+
+        if (node.AllowInsecure)
+        {
+            stars--;
+        }
+
+        if (node.SpeedMbps is { } speed && speed < 5)
+        {
+            stars--;
+        }
+
+        return Math.Clamp(stars, 1, 5);
+    }
+
+    private static int PingStars(int ping)
+    {
+        var stars = 5;
+        if (ping > 80)
+        {
+            stars--;
+        }
+
+        if (ping > 200)
+        {
+            stars--;
+        }
+
+        if (ping > 500)
+        {
+            stars--;
+        }
+
+        return stars;
+    }
+
     /// <summary>Сервер маскирует трафик под обычный HTTPS/CDN — его и оставляет фильтр «только маскированные».</summary>
     public static bool IsMasked(ProxyNode node)
     {

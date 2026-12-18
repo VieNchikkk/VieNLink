@@ -310,7 +310,7 @@ public partial class MainWindow
             }
 
             var (flag, _) = ExtractCountryFlag(node.Name);
-            var stars = RateConnection(node).Stars;
+            var stars = RateConnection(node, _activeService).Stars;
             var bars = stars switch
             {
                 >= 5 => "▂▄▆█",
@@ -371,7 +371,12 @@ public partial class MainWindow
             return;
         }
 
-        await ConnectAsync(node);
+        await ConnectAsync(node, probeUrls: ProbeUrlsForService(service), service: service);
+        if (_manager.IsConnected)
+        {
+            _activeService = service;
+            UpdateHeaderConnectionInfo();
+        }
     }
 
     internal Task WidgetToggleZapretAsync()

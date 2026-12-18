@@ -533,14 +533,29 @@ internal static class NodeSourceService
 
     public static List<SourceDefinition> LoadSources()
     {
-        // Новый формат — зашифрованный: в ссылках подписок лежат токены доступа.
-        var saved = JsonFileStore.ReadProtected<List<SourceDefinition>>(AppPaths.SourcesProtectedPath);
+        // В локальной папке источники шифруются DPAPI. В общей папке для нескольких ПК
+        // храним обычный sources.json — без ключей и привязки к компьютеру, чтобы файл
+        // читался на любом ПК и ничего не ломалось при переносе.
+        List<SourceDefinition>? saved;
         var fromPlain = false;
-        if ((saved is null || saved.Count == 0) && File.Exists(AppPaths.SourcesPath))
+        if (AppPaths.IsSharedDataDirectory)
         {
-            // Открытый sources.json от прежних версий: читаем и сразу шифруем.
             saved = JsonFileStore.Read<List<SourceDefinition>>(AppPaths.SourcesPath);
             fromPlain = saved is { Count: > 0 };
+            if (saved is null || saved.Count == 0)
+            {
+                saved = JsonFileStore.ReadProtected<List<SourceDefinition>>(AppPaths.SourcesProtectedPath);
+            }
+        }
+        else
+        {
+            saved = JsonFileStore.ReadProtected<List<SourceDefinition>>(AppPaths.SourcesProtectedPath);
+            if ((saved is null || saved.Count == 0) && File.Exists(AppPaths.SourcesPath))
+            {
+                // Открытый sources.json от прежних версий: читаем и сразу шифруем.
+                saved = JsonFileStore.Read<List<SourceDefinition>>(AppPaths.SourcesPath);
+                fromPlain = saved is { Count: > 0 };
+            }
         }
 
         if (saved is null || saved.Count == 0)
@@ -617,7 +632,7 @@ internal static class NodeSourceService
             SaveSources(saved);
         }
 
-        if (fromPlain)
+        if (fromPlain || AppPaths.IsSharedDataDirectory)
         {
             SaveSources(saved);
         }
@@ -644,6 +659,14 @@ internal static class NodeSourceService
 
     public static void SaveSources(List<SourceDefinition> sources)
     {
+        if (AppPaths.IsSharedDataDirectory)
+        {
+            // Общая папка: обычный JSON без ключей — читается на любом ПК.
+            JsonFileStore.Write(AppPaths.SourcesPath, sources);
+            DeleteProtectedSources();
+            return;
+        }
+
         if (!JsonFileStore.WriteProtected(AppPaths.SourcesProtectedPath, sources))
         {
             // Шифрованная запись не удалась — открытую копию не трогаем, чтобы не потерять источники.
@@ -651,6 +674,30 @@ internal static class NodeSourceService
         }
 
         DeletePlainSources();
+    }
+
+    /// <summary>Убирает старые зашифрованные источники и ключ переносимого шифрования в общей папке.</summary>
+    private static void DeleteProtectedSources()
+    {
+        try
+        {
+            foreach (var file in new[]
+                     {
+                         AppPaths.SourcesProtectedPath,
+                         AppPaths.SourcesProtectedPath + ".bak",
+                         Path.Combine(AppPaths.DataDirectory, "portable-secrets.key"),
+                     })
+            {
+                if (File.Exists(file))
+                {
+                    File.Delete(file);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("sources", "Не удалось удалить старые зашифрованные источники", exception);
+        }
     }
 
     /// <summary>Убирает открытые копии sources.json и .bak: в них те же токены подписок.</summary>
@@ -1353,6 +1400,11 @@ internal static class NodeSourceService
                 TelegramOk = n.TelegramOk,
                 UniversalOk = n.UniversalOk,
                 DiscordOk = n.DiscordOk,
+                YoutubeDelayMs = n.YoutubeDelayMs,
+                TelegramDelayMs = n.TelegramDelayMs,
+                DiscordDelayMs = n.DiscordDelayMs,
+                GooglevideoOk = n.GooglevideoOk,
+                GooglevideoDelayMs = n.GooglevideoDelayMs,
                 OpenDomains = n.OpenDomains,
                 Status = n.Status,
                 FailCount = n.FailCount,
@@ -1491,6 +1543,11 @@ internal static class NodeSourceService
             node.TelegramOk = item.TelegramOk;
             node.UniversalOk = item.UniversalOk;
             node.DiscordOk = item.DiscordOk;
+            node.YoutubeDelayMs = item.YoutubeDelayMs;
+            node.TelegramDelayMs = item.TelegramDelayMs;
+            node.DiscordDelayMs = item.DiscordDelayMs;
+            node.GooglevideoOk = item.GooglevideoOk;
+            node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
             node.Status = item.Status;
             node.FailCount = item.FailCount;

@@ -1315,6 +1315,17 @@
                                         <Button Content="Сохранить настройки" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="OnSaveSettingsClick" />
                                         <Button Content="Открыть папку данных" Style="{StaticResource AccentSmallButton}" Click="OnOpenDataClick" />
                                     </StackPanel>
+                                    <TextBlock x:Name="DataFolderText" Style="{StaticResource HintText}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                        <Button Content="Общая папка для ПК…" Style="{StaticResource AccentSmallButton}" Margin="0,0,8,0"
+                                                Click="OnChooseSharedDataFolderClick"
+                                                ToolTip="Выберите папку в облаке (Яндекс Диск, OneDrive и т.п.). Настройки, источники и серверы будут общими для всех ПК, где выбрана эта же папка. Не запускайте приложение одновременно на двух ПК с одной папкой." />
+                                        <Button Content="Вернуть локальную папку" Style="{StaticResource AccentSmallButton}"
+                                                Click="OnUseLocalDataFolderClick"
+                                                ToolTip="Снова хранить данные только на этом компьютере (текущие данные будут скопированы в локальную папку)" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource HintText}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Text="Для работы за разными ПК выберите на каждом из них одну и ту же общую папку (например, в Яндекс Диске или OneDrive). После смены папки приложение перезапустится." />
 
                                     <!-- Ядро обновляется автоматически при запуске, ручные кнопки скрыты. -->
                                     <StackPanel Visibility="Collapsed">

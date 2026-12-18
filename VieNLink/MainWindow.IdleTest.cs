@@ -473,6 +473,11 @@ public partial class MainWindow
             row.Node.TelegramOk = node.TelegramOk;
             row.Node.UniversalOk = node.UniversalOk;
             row.Node.DiscordOk = node.DiscordOk;
+            row.Node.YoutubeDelayMs = node.YoutubeDelayMs;
+            row.Node.TelegramDelayMs = node.TelegramDelayMs;
+            row.Node.DiscordDelayMs = node.DiscordDelayMs;
+            row.Node.GooglevideoOk = node.GooglevideoOk;
+            row.Node.GooglevideoDelayMs = node.GooglevideoDelayMs;
             row.Node.OpenDomains = node.OpenDomains;
             row.Node.FailCount = node.FailCount;
             node = row.Node;

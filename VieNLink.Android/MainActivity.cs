@@ -1282,7 +1282,9 @@ public sealed partial class MainActivity : BaseActivity
             _actionsRow2.Visibility = ViewStates.Visible;
         }
 
-        var rating = Rating(selected?.DelayMs);
+        var rating = selected is null
+            ? 0
+            : NodeRanking.ServiceQualityStars(selected, NodeStore.ServiceKey(_activeService));
         if (_nodeText is not null && _nodeSubText is not null && _delayText is not null)
         {
             if (bypass)
@@ -1505,16 +1507,6 @@ public sealed partial class MainActivity : BaseActivity
             view.Visibility = state;
         }
     }
-
-    private static int Rating(int? delayMs) => delayMs switch
-    {
-        null => 0,
-        <= 100 => 5,
-        <= 250 => 4,
-        <= 600 => 3,
-        <= 1200 => 2,
-        _ => 1,
-    };
 
     /// <summary>
     /// Поток /traffic Clash API: байты за последнюю секунду. Считаем суммарный трафик
@@ -2388,7 +2380,8 @@ public sealed partial class MainActivity : BaseActivity
             var best = candidates
                 .Where(node => NodeAvailability.IsUsable(
                     node, NetworkProfile.WorkingRecheckMinutes, NodeStore.Settings.ConnectOnlyMine, now))
-                .OrderBy(node => node.DelayMs ?? int.MaxValue)
+                .OrderByDescending(node => NodeRanking.QualityStars(node))
+                .ThenBy(node => node.DelayMs ?? int.MaxValue)
                 .ThenByDescending(node => node.OpenDomains)
                 .FirstOrDefault();
             if (best is null)

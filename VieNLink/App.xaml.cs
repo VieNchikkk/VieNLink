@@ -61,7 +61,8 @@ public partial class App : Application
         // открывать одну и ту же кнопку на панели задач.
         TaskbarIdentity.Apply();
 
-        // Ядро не знает про платформу: подставляем DPAPI до первого чтения настроек и источников.
+        // Ядро не знает про платформу: подставляем DPAPI до первого чтения настроек.
+        // В общей папке источники хранятся обычным sources.json (см. NodeSources).
         SecretProtector.Current = new DpapiSecretProtector();
 
         // Если прошлый запуск упал с включённым прокси, возвращаем настройки Windows.
@@ -186,7 +187,8 @@ public partial class App : Application
                                          argument.Equals("--tun-bypass-tune", StringComparison.OrdinalIgnoreCase) ||
                                          argument.Equals("--store-loopback", StringComparison.OrdinalIgnoreCase) ||
                                          argument.Equals("--desync", StringComparison.OrdinalIgnoreCase) ||
-                                         argument.Equals("--zapret", StringComparison.OrdinalIgnoreCase));
+                                         argument.Equals("--zapret", StringComparison.OrdinalIgnoreCase) ||
+                                         argument.Equals("--restart", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Подмена словаря темы: стили остаются на месте.</summary>

@@ -70,6 +70,11 @@ internal sealed class RejectedNode
         TelegramOk = node.TelegramOk,
         UniversalOk = node.UniversalOk,
         DiscordOk = node.DiscordOk,
+        YoutubeDelayMs = node.YoutubeDelayMs,
+        TelegramDelayMs = node.TelegramDelayMs,
+        DiscordDelayMs = node.DiscordDelayMs,
+        GooglevideoOk = node.GooglevideoOk,
+        GooglevideoDelayMs = node.GooglevideoDelayMs,
         OpenDomains = node.OpenDomains,
         Status = node.Status,
         FailCount = node.FailCount,
@@ -103,6 +108,11 @@ internal sealed class RejectedNode
         node.TelegramOk = data.TelegramOk;
         node.UniversalOk = data.UniversalOk;
         node.DiscordOk = data.DiscordOk;
+        node.YoutubeDelayMs = data.YoutubeDelayMs;
+        node.TelegramDelayMs = data.TelegramDelayMs;
+        node.DiscordDelayMs = data.DiscordDelayMs;
+        node.GooglevideoOk = data.GooglevideoOk;
+        node.GooglevideoDelayMs = data.GooglevideoDelayMs;
         node.OpenDomains = data.OpenDomains;
         node.Status = data.Status;
         node.FailCount = data.FailCount;

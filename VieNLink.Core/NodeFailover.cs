@@ -165,6 +165,10 @@ internal static class NodeFailover
             .Where(node => filter is null || filter(node))
             .OrderByDescending(node => service is not null &&
                                        NodeAvailability.OpenedFor(node, service))
+            // Сначала качество выбранного сервиса (YouTube/Telegram/Discord — по своим
+            // задержкам), затем скорость: сервер с 3 звёздами предпочтительнее
+            // более быстрого, но с 1–2 звёздами.
+            .ThenByDescending(node => NodeRanking.ServiceQualityStars(node, service))
             .ThenBy(node => node.DelayMs ?? int.MaxValue)
             .ThenByDescending(node => failedFamily is not null &&
                                       NodeRanking.Family(node) != failedFamily)

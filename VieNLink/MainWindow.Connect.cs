@@ -151,10 +151,12 @@ public partial class MainWindow
 
         // Проверяем сервер именно тем сервисом, ради которого нажата кнопка: иначе
         // «Discord» мог подключиться к серверу, открывающему только YouTube.
-        await ConnectAsync(node, probeUrls: ProbeUrlsForService(service));
+        await ConnectAsync(node, probeUrls: ProbeUrlsForService(service), service: service);
         if (_manager.IsConnected)
         {
             _activeService = service;
+            // Карточка в шапке показывает качество выбранного сервиса (YouTube/Telegram/Discord).
+            UpdateHeaderConnectionInfo();
         }
     }
 
@@ -266,7 +268,9 @@ public partial class MainWindow
                            NodeAvailability.IsUsable(
                 node, NodeLimits.WorkingRecheckMinutes, _settings.ConnectOnlyMine, now) &&
                            NodeAvailability.OpenedFor(node, service))
-            .OrderBy(node => node.DelayMs)
+            // Сначала лучшие по качеству выбранного сервиса, затем самые быстрые из них.
+            .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, service))
+            .ThenBy(node => node.DelayMs)
             .ThenByDescending(node => node.OpenDomains)
             .ThenByDescending(node => node.IsMine)
             .FirstOrDefault();
@@ -355,7 +359,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task ConnectAsync(ProxyNode node, bool automatic = false, IReadOnlyList<string>? probeUrls = null)
+    private async Task ConnectAsync(ProxyNode node, bool automatic = false, IReadOnlyList<string>? probeUrls = null, string? service = null)
     {
         if (!automatic && !await TryTakeOverAutoAsync())
         {
@@ -445,13 +449,20 @@ public partial class MainWindow
                     : explicitUrls[0] + $" и ещё {explicitUrls.Count - 1}";
             var telegramNeeded = _sources.Any(s => s.Enabled && SourceKinds.IsProxy(s));
             var firstFamily = NodeRanking.Family(node);
+            var nowUtc = DateTime.UtcNow;
             var candidates = new List<ProxyNode> { node };
             candidates.AddRange(_workingRows
                 .Select(r => r.Node)
-                .Where(n => n.DelayMs is not null && n.Id != node.Id &&
+                // Только свежая проверка: старый рабочий сервер с маленьким пингом
+                // из кэша мог умереть, и не надо тратить на него попытки подключения.
+                .Where(n => n.Id != node.Id &&
+                            NodeAvailability.IsUsable(
+                                n, NetworkProfile.WorkingRecheckMinutes, _settings.ConnectOnlyMine, nowUtc) &&
+                            (service is null || NodeAvailability.OpenedFor(n, service)) &&
                             !(automatic && _failedForSession.Contains(n.Id)))
                 .OrderBy(n => NodeRanking.Family(n) == firstFamily ? 1 : 0)
                 .ThenByDescending(n => telegramNeeded && n.TelegramOk == true)
+                .ThenByDescending(n => NodeRanking.ServiceQualityStars(n, service))
                 .ThenByDescending(n => n.OpenDomains)
                 .ThenByDescending(n => n.IsMine)
                 .ThenByDescending(n => n.RankScore)
@@ -615,7 +626,8 @@ public partial class MainWindow
             .Select(r => r.Node)
             .Where(n => NodeAvailability.IsUsable(
                 n, NodeLimits.WorkingRecheckMinutes, _settings.ConnectOnlyMine, now))
-            .OrderBy(n => n.DelayMs ?? int.MaxValue)
+            .OrderByDescending(n => NodeRanking.QualityStars(n))
+            .ThenBy(n => n.DelayMs ?? int.MaxValue)
             .ThenByDescending(n => n.IsMine)
             .ThenByDescending(n => n.OpenDomains)
             .ThenByDescending(n => n.RankScore)
@@ -1094,6 +1106,7 @@ public partial class MainWindow
             .Where(n => n.DelayMs is not null && n.Id != current.Id &&
                         NodeRanking.Family(n) != NodeRanking.Family(current))
             .OrderByDescending(n => n.IsMine)
+            .ThenByDescending(n => NodeRanking.QualityStars(n))
             .ThenByDescending(n => n.OpenDomains)
             .ThenByDescending(n => n.RankScore)
             .ThenBy(n => n.DelayMs)

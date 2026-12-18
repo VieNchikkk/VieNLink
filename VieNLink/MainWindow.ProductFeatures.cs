@@ -181,7 +181,7 @@ public partial class MainWindow
             speed = "—";
         }
 
-        var (stars, label, brushKey) = RateConnection(node);
+        var (stars, label, brushKey) = RateConnection(node, _activeService);
         var rating = stars == 0
             ? label
             : new string('★', stars) + new string('☆', 5 - stars) + " " + label;
@@ -604,49 +604,19 @@ public partial class MainWindow
     }
 
     /// <summary>Оценка связи по задержке, открытым доменам, скорости и проверке сертификата.</summary>
-    private static (int Stars, string Label, string BrushKey) RateConnection(ProxyNode node)
+    private static (int Stars, string Label, string BrushKey) RateConnection(ProxyNode node, string? service = null)
     {
-        if (node.DelayMs is not { } ping)
+        if (node.DelayMs is null)
         {
             return (0, "не оценено", "MutedStrongBrush");
         }
 
-        var stars = 5;
-        if (ping > 80)
+        var stars = NodeRanking.ServiceQualityStars(node, service);
+        if (stars == 0)
         {
-            stars--;
+            return (0, "не оценено", "MutedStrongBrush");
         }
 
-        if (ping > 200)
-        {
-            stars--;
-        }
-
-        if (ping > 500)
-        {
-            stars--;
-        }
-
-        if (node.OpenDomains <= 0)
-        {
-            stars -= 2;
-        }
-        else if (node.OpenDomains < 5)
-        {
-            stars--;
-        }
-
-        if (node.AllowInsecure)
-        {
-            stars--;
-        }
-
-        if (node.SpeedMbps is { } speed && speed < 5)
-        {
-            stars--;
-        }
-
-        stars = Math.Clamp(stars, 1, 5);
         var label = stars switch
         {
             5 => "отличное",

@@ -67,6 +67,18 @@ internal sealed class ProxyNode
 
     public bool? DiscordOk { get; set; }
 
+    /// <summary>Задержка проверки конкретного сервиса, мс; null — ещё не измерялась.</summary>
+    public int? YoutubeDelayMs { get; set; }
+
+    public int? TelegramDelayMs { get; set; }
+
+    public int? DiscordDelayMs { get; set; }
+
+    /// <summary>Видео-CDN YouTube (googlevideo.com): без него страница открывается, а видео нет.</summary>
+    public bool? GooglevideoOk { get; set; }
+
+    public int? GooglevideoDelayMs { get; set; }
+
     /// <summary>Сколько заблокированных доменов открылось через сервер — главный показатель качества.</summary>
     public int OpenDomains { get; set; }
 
@@ -266,6 +278,11 @@ internal static class NodeDedup
                 target.SpeedMbps = source.SpeedMbps;
             }
 
+            target.YoutubeDelayMs ??= source.YoutubeDelayMs;
+            target.TelegramDelayMs ??= source.TelegramDelayMs;
+            target.DiscordDelayMs ??= source.DiscordDelayMs;
+            target.GooglevideoDelayMs ??= source.GooglevideoDelayMs;
+            target.GooglevideoOk = MergeAccess(target.GooglevideoOk, source.GooglevideoOk);
             target.FailCount = Math.Max(target.FailCount, source.FailCount);
             target.OpenDomains = Math.Max(target.OpenDomains, source.OpenDomains);
             if (source.TriedAtUtc is { } tried &&
@@ -1083,6 +1100,11 @@ internal sealed class CachedNode
     public bool? TelegramOk { get; set; }
     public bool? UniversalOk { get; set; }
     public bool? DiscordOk { get; set; }
+    public int? YoutubeDelayMs { get; set; }
+    public int? TelegramDelayMs { get; set; }
+    public int? DiscordDelayMs { get; set; }
+    public bool? GooglevideoOk { get; set; }
+    public int? GooglevideoDelayMs { get; set; }
 
     /// <summary>Сколько заблокированных доменов открылось через сервер — главный показатель качества.</summary>
     public int OpenDomains { get; set; }
