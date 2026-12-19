@@ -53,7 +53,7 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
 установка VPN), `BrowserVersion.props`, `publish-browser.ps1`, `browser-installer.iss`.
 
 **Документы:** `docs/plan-2026.md` (журнал работ и решений, архив), `docs/handoff.md` (состояние
-и следующий шаг), `docs/VERSIONING.md`, `docs/android-design.md`, `docs/privacy.md`,
+и следующий шаг), `docs/qa-plan.md` (план проверок на ошибки), `docs/VERSIONING.md`, `docs/android-design.md`, `docs/privacy.md`,
 `docs/tv-cleanup.md` (реестр отключённого/удалённого на ТВ Xiaomi, как вернуть), `CHANGELOG.md`.
 
 ## Как работает (ключевое)
@@ -199,8 +199,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   автопереключение; туннель и ручные кнопки работают. Отдельные работы выключаются
   переключателями в настройках: `AutoDiscoverSources`, `AutoCollectServers`,
   `IdleTestEnabled`, `AutoMtProto`, `AutoUpdateCore`, `AutoCheckAppUpdates`.
-- Отказы: при недоступном прямом интернете партия откатывается (`HasDirectInternetAsync`),
-  иначе обрыв сети чистил бы серверы; неудачная проверка обновления не сдвигает следующую.
+- Отказы: при недоступном прямом интернете партия откатывается (`HasDirectInternetAsync`);
+  если не открылась вся партия, а интернет есть, проверяется прямой выход `direct` самого
+  пробного ядра (Clash API) — при его отказе партия тоже откатывается (`NodeTester`), иначе
+  подтверждённые провалы рабочих серверов сохраняются и доходят до отсева. Неудачная
+  проверка обновления не сдвигает следующую.
 - `NodeSourceService.FetchRawAsync` при ошибке прокси повторяет запрос напрямую.
 
 ## UI-конвенции

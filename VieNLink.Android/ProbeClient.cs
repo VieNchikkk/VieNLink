@@ -12,6 +12,9 @@ internal static class ProbeClient
     /// <summary>Ответ на попытку проверки, когда :probe уже занят другой партией.</summary>
     public const string BusyError = "Проверка уже идёт";
 
+    /// <summary>Ответ, когда поиск остановлен пользователем или отменён вызывающим.</summary>
+    public const string StoppedError = "Поиск серверов остановлен";
+
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
     public static bool IsRunning => Gate.CurrentCount == 0;
@@ -51,6 +54,26 @@ internal static class ProbeClient
             AppLog.Write("probe", "Поиск серверов остановлен пользователем");
         });
         ReportActivity("Поиск серверов остановлен", 15);
+    }
+
+    /// <summary>
+    /// Прерывает текущую проверку и гасит :probe, не приостанавливая фоновый поиск.
+    /// Нужно кнопке «Отмена» на экране отсева: без остановки процесса он продолжал бы
+    /// проверять сервер (до минуты при подтверждении провала) и мог дописать результат
+    /// уже после отмены — тот применился бы при следующем запуске как оставшийся.
+    /// </summary>
+    public static void StopCurrent()
+    {
+        try
+        {
+            _current?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Проверка уже завершилась.
+        }
+
+        _ = Task.Run(StopProbeProcess);
     }
 
     /// <summary>Снова разрешает поиск: пользователь нажал «Проверить» или кнопку сервиса.</summary>
@@ -235,7 +258,7 @@ internal static class ProbeClient
 
         if (_paused)
         {
-            return new NodeTestSummary(0, 0, 0, "Поиск серверов остановлен");
+            return new NodeTestSummary(0, 0, 0, StoppedError);
         }
 
         // Рабочие серверы перепроверяем чаще окна свежести — по
@@ -359,26 +382,60 @@ internal static class ProbeClient
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
-        foreach (var item in items)
+        // «Перепроверить всё» в отсеве — явное действие пользователя: снимаем прежнюю
+        // остановку поиска. Иначе RunAsync сразу возвращает «Поиск серверов остановлен»
+        // для каждого сервера, ни один не проверяется, а в статусе остаётся последнее
+        // «Проверяю из отсева: …» из очереди сообщений.
+        Resume();
+        // Пока идёт ручная перепроверка отсева, фоновый планировщик не должен забирать
+        // :probe своими партиями: иначе RunAsync получает «занято» и сервер молча
+        // пропускается. Прежнее значение возвращаем, если параллельно шёл другой ручной прогон.
+        var previousManualRun = _manualRun;
+        _manualRun = true;
+        try
         {
-            if (cancellationToken.IsCancellationRequested)
+            foreach (var item in items)
             {
-                return;
-            }
-
-            progress?.Report($"Проверяю из отсева: {item.Node.Name}");
-            for (var attempt = 0; attempt < 10; attempt++)
-            {
-                var summary = await RunAsync(
-                    new[] { item.Node }, cancellationToken, null,
-                    fullDomains: false, dnsThroughProxy: true).ConfigureAwait(false);
-                if (summary.Error != BusyError || cancellationToken.IsCancellationRequested)
+                if (cancellationToken.IsCancellationRequested)
                 {
-                    break;
+                    cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                progress?.Report($"Проверяю из отсева: {item.Node.Name}");
+                // «Занято» может значить, что :probe ещё доигрывает чужую партию (например,
+                // стартовую перепроверку). Ждём её до двух минут, а не пропускаем сервер молча.
+                var busyWaits = 0;
+                while (true)
+                {
+                    var summary = await RunAsync(
+                        new[] { item.Node }, cancellationToken, null,
+                        fullDomains: false, dnsThroughProxy: true).ConfigureAwait(false);
+                    // RunAsync при отмене возвращает обычную сводку «Поиск серверов остановлен»,
+                    // не бросая исключение. Без этой проверки отмена выглядела как успешное
+                    // завершение: «Перепроверено 82» после двух проверенных серверов.
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+
+                    if (summary.Error != BusyError)
+                    {
+                        break;
+                    }
+
+                    if (++busyWaits >= 240)
+                    {
+                        // Не отчитываемся «Перепроверено N», если сервер так и не проверили.
+                        throw new InvalidOperationException("Проверка уже идёт — повторите позже");
+                    }
+
+                    await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                }
             }
+        }
+        finally
+        {
+            _manualRun = previousManualRun;
         }
     }
 
@@ -392,9 +449,21 @@ internal static class ProbeClient
         Action<int, int, NodeTestSummary>? batchFinished = null)
     {
         var limit = Math.Max(1, batches);
+        // Итог — сумма по всем выполненным партиям. Раньше возвращалась последняя партия
+        // с подменённым Tested: на экране «Серверы» выходило «Проверено 998: рабочих 2»
+        // (рабочие/сервисы/удалено — только из пятой партии, а проверено — из всех пяти).
         var totalTested = 0;
+        var totalWorking = 0;
+        var totalRemoved = 0;
+        var totalUniversal = 0;
+        var totalYoutube = 0;
+        var totalTelegram = 0;
+        var totalDiscord = 0;
+        var totalNew = 0;
+        var bestDomains = 0;
+        string? error = null;
         var done = 0;
-        var last = new NodeTestSummary(0, 0, 0, null);
+        var previousManualRun = _manualRun;
         _manualRun = true;
         try
         {
@@ -437,13 +506,25 @@ internal static class ProbeClient
                     await Task.Delay(600, cancellationToken).ConfigureAwait(false);
                 }
 
-                last = summary;
+                if (summary.Error is not null)
+                {
+                    error = summary.Error;
+                }
+
                 if (cancellationToken.IsCancellationRequested || summary.Tested == 0)
                 {
                     break;
                 }
 
                 totalTested += summary.Tested;
+                totalWorking += summary.Working;
+                totalRemoved += summary.Removed;
+                totalUniversal += summary.Universal;
+                totalYoutube += summary.Youtube;
+                totalTelegram += summary.Telegram;
+                totalDiscord += summary.Discord;
+                totalNew += summary.NewWorking;
+                bestDomains = Math.Max(bestDomains, summary.BestDomains);
                 done = batch;
 
                 // Партия применилась: рабочие уже в списке, следующая строка прогресса
@@ -451,11 +532,17 @@ internal static class ProbeClient
                 batchFinished?.Invoke(index, limit, summary);
             }
 
-            return (last with { Tested = totalTested }, done);
+            if ((cancellationToken.IsCancellationRequested || _paused) && error is null)
+            {
+                error = StoppedError;
+            }
+
+            return (new NodeTestSummary(totalTested, totalWorking, totalRemoved, error,
+                totalUniversal, totalYoutube, totalTelegram, totalDiscord, bestDomains, totalNew), done);
         }
         finally
         {
-            _manualRun = false;
+            _manualRun = previousManualRun;
         }
     }
 
@@ -668,7 +755,7 @@ internal static class ProbeClient
             }
 
             NodeStore.EnsureLoaded();
-            Apply(result, Array.Empty<ProxyNode>());
+            Apply(result);
             File.Delete(ProbeProtocol.ResultPath);
             AppLog.Write("probe",
                 $"Применены результаты фоновой проверки, оставшиеся с прошлого запуска: {result.Nodes.Count}");
@@ -701,7 +788,7 @@ internal static class ProbeClient
 
         if (_paused)
         {
-            return new NodeTestSummary(0, 0, 0, "Поиск серверов остановлен");
+            return new NodeTestSummary(0, 0, 0, StoppedError);
         }
 
         if (!await Gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
@@ -816,6 +903,14 @@ internal static class ProbeClient
                 $"Партия: серверов {toTest.Count}, из них рабочих " +
                 $"{toTest.Count(node => node.Status == NodeStatus.Working)}");
 
+            // Кто был рабочим ДО партии: промежуточные результаты применяются в основной
+            // процесс по ходу :probe, поэтому к итогу статус «новый рабочий» уже не отличить
+            // от прежнего. Без снимка «новых N» в итоге ручной проверки занижалось.
+            var workingBefore = toTest
+                .Where(node => node.Status == NodeStatus.Working)
+                .Select(node => node.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             // Прошлый :probe мог остаться жить после таймаута: сначала гасим его
             // и ждём выхода, и только потом чистим файлы. Обратный порядок (было)
             // оставлял окно, в котором старый процесс успевал дописать свой результат
@@ -856,18 +951,29 @@ internal static class ProbeClient
                 return new NodeTestSummary(0, 0, 0, "Не удалось запустить фоновую проверку");
             }
 
-            // Ждём результат до 10 минут. Сервис работает в своём процессе и не блокирует UI.
+            // Ждём результат до 30 минут: большая стартовая партия с подтверждением
+            // провалов идёт волнами и может занять больше 10 минут. Зависание по-прежнему
+            // ловит проверка «нет хода проверки 100 с» ниже; сервис не блокирует UI.
             // Параллельно читаем файл хода проверки: пользователь видит, что процесс идёт.
             ProbeResultFile? result = null;
             var started = DateTime.UtcNow;
             var lastProgressAt = DateTime.MinValue;
             var progressStamp = DateTime.MinValue;
             ProbeProgressFile? lastProgress = null;
-            for (var attempt = 0; attempt < 1200; attempt++)
+            for (var attempt = 0; attempt < 3600; attempt++)
             {
                 if (token.IsCancellationRequested)
                 {
-                    return new NodeTestSummary(0, 0, 0, "Поиск серверов остановлен");
+                    // Отмена вызывающим (не «Остановить поиск»): не оставляем :probe
+                    // доигрывать партию в одиночку — иначе его результаты потеряются
+                    // или будут убиты следующей партией, а статус соврёт «остановлен».
+                    // При «Остановить поиск» (_paused) процесс уже гасит ProbeClient.Cancel.
+                    if (!_paused)
+                    {
+                        _ = Task.Run(StopProbeProcess);
+                    }
+
+                    return new NodeTestSummary(0, 0, 0, StoppedError);
                 }
 
                 if (File.Exists(ProbeProtocol.ResultPath))
@@ -892,17 +998,20 @@ internal static class ProbeClient
                     if (lastProgress is null ||
                         lastProgress.Tested != state.Tested ||
                         lastProgress.Working != state.Working ||
+                        lastProgress.NewWorking != state.NewWorking ||
                         !string.Equals(lastProgress.Stage, state.Stage, StringComparison.Ordinal))
                     {
                         // «Прогресс» — это изменение счётчиков, а не сам файл: зависший
                         // :probe оставляет его на диске, и раньше ожидание длилось все 10 минут.
                         lastProgressAt = DateTime.UtcNow;
                         lastProgress = state;
-                        var line = state.Total > 0
-                            ? $"Проверяю серверы: {state.Tested} из {state.Total} · рабочих {state.Working}"
-                            : "Проверяю серверы…";
+                        var line = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
+                            ? state.Stage
+                            : state.Total > 0
+                                ? $"Проверяю серверы: {state.Tested} из {state.Total} · рабочих {state.Working}"
+                                : "Проверяю серверы…";
                         progress?.Report(new ProbeProgress(
-                            state.Stage, state.Tested, state.Total, state.Working));
+                            state.Stage, state.Tested, state.Total, state.Working, state.NewWorking));
                         // Фоновая проверка идёт без подписчика прогресса — строку для шапки
                         // пишем здесь, иначе снаружи не видно, что серверы проверяются.
                         ReportActivity(line);
@@ -954,19 +1063,31 @@ internal static class ProbeClient
                 return new NodeTestSummary(0, 0, 0, result.Error);
             }
 
-            var summary = Apply(result, nodes);
+            var summary = Apply(result, workingBefore);
             var total = dropped > 0
                 ? summary with { Tested = summary.Tested + dropped }
                 : summary;
             ReportActivity(total.Error is null
                 ? $"Проверено {total.Tested}: рабочих {total.Working}"
                 : total.Error, 20);
+            if (total.Error is not null)
+            {
+                // Ошибки вроде «Нет сети: статусы серверов не изменены.» должны оставаться
+                // и в журнале, а не только в шапке на 20 секунд.
+                AppLog.Write("probe", total.Error);
+            }
+
             return total;
         }
         catch (OperationCanceledException)
         {
-            ReportActivity("Поиск серверов остановлен", 15);
-            return new NodeTestSummary(0, 0, 0, "Поиск серверов остановлен");
+            if (!_paused)
+            {
+                _ = Task.Run(StopProbeProcess);
+            }
+
+            ReportActivity(StoppedError, 15);
+            return new NodeTestSummary(0, 0, 0, StoppedError);
         }
         catch (Exception exception)
         {
@@ -1102,7 +1223,7 @@ internal static class ProbeClient
     }
 
     /// <summary>Переносит результаты из :probe в NodeStore и сохраняет кэш.</summary>
-    private static NodeTestSummary Apply(ProbeResultFile result, IReadOnlyList<ProxyNode> requested)
+    private static NodeTestSummary Apply(ProbeResultFile result, IReadOnlySet<string>? workingBefore = null)
     {
         // Актуальный снимок по Id: за время партии список мог быть пересобран
         // (Merge/Trim), и результаты обязаны попасть в текущие объекты.
@@ -1173,7 +1294,12 @@ internal static class ProbeClient
                 continue;
             }
 
-            var wasWorking = node.Status == NodeStatus.Working;
+            // Статус «до партии» — из снимка, сделанного до запуска :probe: к этому моменту
+            // промежуточные результаты уже могли переписать node.Status (например, новый
+            // рабочий уже стал Working), и «новых N» исказилось бы.
+            var wasWorking = workingBefore is not null
+                ? workingBefore.Contains(node.Id)
+                : node.Status == NodeStatus.Working;
             var failuresBefore = node.FailCount;
             node.Status = item.Status;
             node.DelayMs = item.DelayMs;
@@ -1190,14 +1316,6 @@ internal static class ProbeClient
             node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
             node.FailCount = item.FailCount;
-
-            // Провал считаем по выросшему счётчику, а не по статусу: рабочий сервер
-            // после первого провала остаётся Working, но это уже провал — раньше
-            // в журнале всегда было «0», и проблему было не видно.
-            if (wasWorking && item.FailCount > failuresBefore)
-            {
-                failedWorking++;
-            }
 
             // Через этот сервер прямо сейчас идёт трафик: провал скрытой проверки
             // (занятость, лимит соединений, разовый сбой) не повод убирать его.
@@ -1217,6 +1335,15 @@ internal static class ProbeClient
             if (node.Status == NodeStatus.Working)
             {
                 NodeStore.RegisterWorking(node);
+            }
+
+            // Итоговые счётчики — как в NodeTester.TestBatchAsync: «рабочих» в сводке
+            // партии — это открывшиеся и восстановившиеся после провала партии серверы
+            // (FailCount сброшен в 0). Рабочий сервер с подтверждённым провалом остаётся
+            // Working до 5-го провала, но в «рабочих» сводки не считается: иначе
+            // «рабочих 8 из 10, удалено 2, с провалом 5» противоречило само себе.
+            if (node.Status == NodeStatus.Working && node.FailCount <= 0)
+            {
                 working++;
                 if (!wasWorking)
                 {
@@ -1244,6 +1371,13 @@ internal static class ProbeClient
                 }
 
                 bestDomains = Math.Max(bestDomains, node.OpenDomains);
+            }
+            else if (wasWorking && node.Status == NodeStatus.Working && node.FailCount > failuresBefore)
+            {
+                // Провал подтверждён в этой партии, но сервер ещё не дошёл до отсева:
+                // считаем по выросшему счётчику, а не по статусу. Удалённые (Dead)
+                // в отсев сюда не попадают — они уже в «удалено».
+                failedWorking++;
             }
         }
 

@@ -4068,6 +4068,17 @@ internal static class Program
                 },
                 onlyMine: false, now),
             "подтверждённый провал убирает узел из счётчиков");
+        Check(!NodeAvailability.IsUsable(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    CheckedAtUtc = now,
+                    YoutubeOk = true,
+                    FailCount = 1,
+                },
+                NodeLimits.WorkingRecheckMinutes, onlyMine: false, now),
+            "подтверждённый провал исключает узел из выбора для подключения");
         Check(!NodeAvailability.IsCountable(
                 new ProxyNode
                 {

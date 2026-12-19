@@ -85,6 +85,12 @@ internal static class NodeStore
     /// <summary>Кэш уже прочитан: тяжёлую загрузку не повторяем и не держим UI-поток.</summary>
     public static bool IsLoaded => _loaded;
 
+    /// <summary>
+    /// Опубликован ранний снимок ранее рабочих серверов (до чтения источников и общего
+    /// кэша): шапка сразу показывает их счётчики, не дожидаясь такта таймера.
+    /// </summary>
+    public static event Action? EarlySnapshotPublished;
+
     /// <summary>Добавляет сервер, введённый вручную, и возвращает его Id.</summary>
     public static string? AddManual(ProxyNode node)
     {
@@ -117,21 +123,23 @@ internal static class NodeStore
             AppPaths.EnsureDirectories();
             AppLog.Initialize();
 
-            var sources = NodeSourceService.LoadSources();
-            Sources.Clear();
-            Sources.AddRange(sources);
-
             var freshAfter = DateTime.UtcNow.AddDays(-Math.Max(1, settings.KeepUnseenNodeDays));
             // Рабочие лежат отдельно: их файл маленький и переписывается после каждой
-            // проверки, а кэш непроверенных не трогается. Читаем их первыми и сразу
-            // публикуем в снимок: разбор общего кэша на тысячи записей занимает время,
-            // а ранее рабочие серверы должны быть видны на входе в приложение.
+            // проверки, а кэш непроверенных не трогается. Читаем их первыми — до
+            // источников и общего кэша — и сразу публикуем в снимок с уведомлением
+            // шапки: разбор общего кэша на тысячи записей занимает время, а ранее
+            // рабочие серверы должны быть видны на входе в приложение.
             var working = NodeSourceService.LoadCache(out _, out _, freshAfter, AppPaths.WorkingNodesPath);
             if (working.Count > 0)
             {
                 _snapshot = working.ToArray();
                 ArmStartupGrace();
+                EarlySnapshotPublished?.Invoke();
             }
+
+            var sources = NodeSourceService.LoadSources();
+            Sources.Clear();
+            Sources.AddRange(sources);
 
             var cached = NodeSourceService.LoadCache(out var dropped, out var duplicates, freshAfter);
             Nodes.Clear();

@@ -88,12 +88,28 @@ internal static class ProbeScheduler
                 startup = await ProbeClient
                     .RunBatchAsync(NodeTester.MaxBatch, token, workingOnly: true, allWorking: true)
                     .ConfigureAwait(false);
-                if (startup.Error != ProbeClient.BusyError || attempt >= 10 || token.IsCancellationRequested)
+                if (token.IsCancellationRequested)
+                {
+                    // Вызывающего отменили (устаревший токен, остановка извне): не помечаем
+                    // стартовую перепроверку сделанной и не закрываем окно показа — следующий
+                    // такт запустит её заново. :probe уже погашен в ProbeClient.RunAsync.
+                    return;
+                }
+
+                if (startup.Error != ProbeClient.BusyError || attempt >= 10)
                 {
                     break;
                 }
 
                 await Task.Delay(600, token).ConfigureAwait(false);
+            }
+
+            // «Занято» после всех попыток или поиск, остановленный пользователем, — это не
+            // выполненная перепроверка: не пишем «перепроверены — 0, живых 0» и не закрываем
+            // стартовое окно, повторим на следующем такте (после «Проверить»/возобновления).
+            if (startup.Error == ProbeClient.BusyError || startup.Error == ProbeClient.StoppedError)
+            {
+                return;
             }
 
             // Стартовое окно показа ранее рабочих закрываем только после перепроверки:

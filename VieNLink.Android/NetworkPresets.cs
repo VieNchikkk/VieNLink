@@ -473,8 +473,12 @@ internal static class NetworkPresets
                 var valid = capabilities.HasCapability(NetCapability.Validated);
                 seen.Add(transports + (valid ? " VALIDATED" : " (не проверена)"));
 
-                // Проверенная сеть с настоящим интернетом решает: среди них Wi-Fi приоритетнее.
-                if (valid && validated is null)
+                // Проверенная сеть с настоящим интернетом решает: среди них Wi-Fi приоритетнее
+                // независимо от порядка перечисления. На телефоне с Wi-Fi и мобильной сетью
+                // обе бывают VALIDATED, и раньше сотовая могла идти первой — тогда Wi-Fi
+                // считался мобильной сетью (окно перепроверки 10 мин вместо 5 и пресеты
+                // обхода записывались оператору вместо Wi-Fi).
+                if (valid && (wifi || validated is null))
                 {
                     validated = wifi;
                 }

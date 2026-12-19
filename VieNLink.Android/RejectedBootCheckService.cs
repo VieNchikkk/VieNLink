@@ -114,7 +114,13 @@ internal static class RejectedBootCheckService
                 return;
             }
 
-            var items = RejectedNodeStore.Load().Take(MaxChecks).ToList();
+            // Первыми берём те, что давно не пробовали: иначе каждый запуск проверял бы
+            // одни и те же 4 верхние записи отсева, а остальные не проверялись бы никогда.
+            var items = RejectedNodeStore.Load()
+                .OrderBy(item => item.NodeData.TriedAtUtc ?? DateTime.MinValue)
+                .ThenByDescending(item => item.RejectedAtUtc)
+                .Take(MaxChecks)
+                .ToList();
             attempted = items.Count > 0;
             foreach (var item in items)
             {
@@ -183,10 +189,13 @@ internal static class RejectedBootCheckService
                         candidate.Node.Id.Equals(node.Id, StringComparison.OrdinalIgnoreCase));
                     if (entry is not null)
                     {
+                        // Время попытки — и в самом узле: RejectedNodeStore.Save пересобирает
+                        // NodeData из item.Node, и без этого отметка о попытке не сохранялась,
+                        // поэтому каждый запуск снова брал одни и те же 4 записи.
+                        node.TriedAtUtc = DateTime.UtcNow;
                         item.Node = node;
                         entry.Node = node;
                         entry.NodeData = RejectedNode.ToCached(node);
-                        entry.NodeData.TriedAtUtc = DateTime.UtcNow;
                         entry.Reason = started
                             ? "трафик через туннель не прошёл"
                             : "не поднялся при автоподключении";

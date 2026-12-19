@@ -38,6 +38,12 @@ internal static class NodeTester
     public const int WorkingTimeoutMs = 4500;
 
     /// <summary>
+    /// Сколько ждём прямой выход через пробное ядро (outbound <c>direct</c>), когда
+    /// надо отличить сбой проверки от настоящей смерти серверов.
+    /// </summary>
+    private const int ProbeCoreTimeoutMs = 6000;
+
+    /// <summary>
     /// Проверочные адреса по сервисам. Универсальный (Cloudflare) — приоритетный:
     /// именно его задержка показывается и учитывается при выборе лучшего сервера.
     /// YouTube и Telegram отмечены отдельно, Discord нужен, чтобы не браковать сервер
@@ -461,7 +467,7 @@ internal static class NodeTester
         ClashApiClient api,
         IReadOnlyList<ProxyNode> candidates,
         IProgress<string>? progress,
-        Action<ProxyNode, bool>? onTested,
+        Action<ProxyNode, bool, bool>? onTested,
         CancellationToken cancellationToken,
         int concurrency = 12,
         int timeoutMs = TimeoutMs,
@@ -614,8 +620,19 @@ internal static class NodeTester
                                       DateTime.UtcNow - previousChecked.Value > TimeSpan.FromMinutes(30);
                         if (recount)
                         {
-                            node.OpenDomains = await CountOpenDomainsAsync(api, node.Tag, nodeToken, probeTimeout)
-                                .ConfigureAwait(false);
+                            try
+                            {
+                                node.OpenDomains = await CountOpenDomainsAsync(api, node.Tag, nodeToken, probeTimeout)
+                                    .ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                            {
+                                // Индивидуальный лимит времени на сервер (50 с) истёк уже
+                                // после успешного открытия. Это не отмена партии: сервер
+                                // рабочий, сохраняем прежний подсчёт доменов вместо того,
+                                // чтобы уронить исключением весь :probe и потерять партию.
+                                node.OpenDomains = wasWorking ? snapshot[node].OpenDomains : 0;
+                            }
                         }
                     }
 
@@ -684,7 +701,9 @@ internal static class NodeTester
                     NodeHealth.RegisterFailure(node);
                 }
 
-                onTested?.Invoke(node, !wasWorking && anyOpened);
+                // opened — сервер реально открыл адрес в этой партии (для прогресса
+                // «рабочих N»); isNew — из них впервые ставший рабочим (для «нашёл N»).
+                onTested?.Invoke(node, anyOpened, !wasWorking && anyOpened);
             }
             finally
             {
@@ -746,88 +765,97 @@ internal static class NodeTester
             }
         }
 
-        var workingBefore = snapshot.Count(pair => pair.Value.Status == NodeStatus.Working);
         var testedWorking = Volatile.Read(ref workingTested);
         var succeededWorking = Volatile.Read(ref workingSucceeded);
         var massRollback = false;
+        var restoredWorking = 0;
 
-        // Ни один из ранее рабочих серверов не открылся. Если их было хотя бы три,
-        // это сбой проверки/сети, а не смерть всех сразу: провалы не засчитываем.
-        // Порог 3, а не 2: пара действительно мёртвых серверов должна дойти до
-        // RemoveAfterFailures, иначе массовый откат будет вечно возвращать их FailCount.
-        if (testedWorking >= 3 && succeededWorking == 0 &&
-            await HasDirectInternetAsync(cancellationToken).ConfigureAwait(false))
+        // После подтверждения в failedWorking остались только подтверждённые провалы:
+        // RegisterFailure уже увеличил им FailCount. Откатывать их можно лишь тогда,
+        // когда не работает сама проверка (нет сети или пробное ядро не выходит в сеть),
+        // а не просто потому, что разом не открылись выбранные серверы. Иначе счётчик
+        // провалов вечно сбрасывался и мёртвые рабочие серверы никогда не доходили
+        // до RemoveAfterFailures и не попадали в отсев.
+        List<ProxyNode> confirmedFailed;
+        lock (failedWorking)
         {
+            confirmedFailed = failedWorking.ToList();
+        }
+
+        var allFailed = working == 0 && candidates.Count > 0;
+        var internet = await HasDirectInternetAsync(cancellationToken).ConfigureAwait(false);
+        if (!internet)
+        {
+            // Обрыв сети (метро, нет покрытия): провалы не засчитываем.
             lock (failedWorking)
             {
-                RestoreWorkingFromSnapshot(snapshot, failedWorking);
+                restoredWorking = RestoreWorkingFromSnapshot(snapshot, confirmedFailed);
+            }
+
+            if (allFailed)
+            {
+                // Полный провал партии без интернета — это не мёртвые серверы:
+                // возвращаем прежние отметки всем, включая непроверенные.
+                RestoreWorkingFromSnapshot(snapshot, includeNonWorking: true);
+                MarkTried(candidates);
+                // Возвращаем число рабочих ПОСЛЕ отката: иначе журнал :probe пишет
+                // «рабочих 0 из 10», хотя все прежние рабочие восстановлены.
+                var aliveAfterRollback = snapshot.Values.Count(state => state.Status == NodeStatus.Working);
+                return new NodeTestSummary(candidates.Count, aliveAfterRollback, 0,
+                    "Нет сети: статусы серверов не изменены.");
+            }
+        }
+        else if (allFailed && candidates.Count >= 20)
+        {
+            // Ни один сервер не открылся, а кандидатов много: так бывает при сбое
+            // пробного ядра/маршрута. Прямой выход через само ядро показывает, кто
+            // виноват: если он не работает — откатываем; если работает — провалы
+            // настоящие и должны накапливаться.
+            if (!await ProbeCoreWorksAsync(api, cancellationToken).ConfigureAwait(false))
+            {
+                RestoreWorkingFromSnapshot(snapshot, includeNonWorking: true);
+                MarkTried(candidates);
+                AppLog.Write("test",
+                    "Пробное ядро не вышло в сеть напрямую — статусы серверов не изменены");
+                var aliveAfterCoreRollback = snapshot.Values.Count(state => state.Status == NodeStatus.Working);
+                return new NodeTestSummary(candidates.Count, aliveAfterCoreRollback, 0,
+                    "Пробное ядро не отвечает — статусы не изменены.");
+            }
+        }
+        else if (allFailed && testedWorking >= 3 && confirmedFailed.Count > 0 &&
+                 succeededWorking == 0 &&
+                 !await ProbeCoreWorksAsync(api, cancellationToken).ConfigureAwait(false))
+        {
+            // Вся партия не открылась и прямое подключение через пробное ядро не
+            // работает — виновата проверка, а не серверы. Если же в партии были
+            // успешные серверы, ядро живо, и подтверждённые провалы настоящие.
+            lock (failedWorking)
+            {
+                restoredWorking = RestoreWorkingFromSnapshot(snapshot, confirmedFailed);
             }
 
             massRollback = true;
             AppLog.Write("test",
-                $"Рабочие серверы разом не открылись ({testedWorking}) — провалы не засчитаны");
+                $"Массовый провал проверки (пробное ядро не вышло в сеть напрямую): " +
+                $"провалы {restoredWorking} рабочих серверов не засчитаны");
             progress?.Report(
-                $"Рабочих {testedWorking}: ни один не открылся — провалы не засчитаны");
-        }
-
-        if (!massRollback && working == 0 && workingBefore >= 3 &&
-            await HasDirectInternetAsync(cancellationToken).ConfigureAwait(false))
-        {
-            RestoreWorkingFromSnapshot(snapshot);
-        }
-
-        if (!massRollback && working == 0 && candidates.Count > 0)
-        {
-            // Полный провал партии при отсутствии интернета — это не мёртвые серверы.
-            // Без этой проверки фоновая проверка в метро/при обрыве сети вычищала
-            // непроверенные серверы после первого же провала.
-            var network = await HasDirectInternetAsync(cancellationToken).ConfigureAwait(false);
-            if (network && candidates.Count < 20)
-            {
-                // Сеть есть, серверы честно не открылись — обрабатываем как обычно:
-                // партия маленькая, массового вычищения не будет.
-            }
-            else
-            {
-                foreach (var (node, state) in snapshot)
-                {
-                    node.Status = state.Status;
-                    node.DelayMs = state.DelayMs;
-                    node.CheckedAtUtc = state.CheckedAtUtc;
-                    node.YoutubeOk = state.YoutubeOk;
-                    node.TelegramOk = state.TelegramOk;
-                    node.UniversalOk = state.UniversalOk;
-                    node.DiscordOk = state.DiscordOk;
-                    node.YoutubeDelayMs = state.YoutubeDelayMs;
-                    node.TelegramDelayMs = state.TelegramDelayMs;
-                    node.DiscordDelayMs = state.DiscordDelayMs;
-                    node.GooglevideoOk = state.GooglevideoOk;
-                    node.GooglevideoDelayMs = state.GooglevideoDelayMs;
-                    node.OpenDomains = state.OpenDomains;
-                    node.FailCount = state.FailCount;
-                }
-
-                MarkTried(candidates);
-                return new NodeTestSummary(candidates.Count, 0, 0,
-                    network
-                        ? "Ни один сервер не открылся — статусы не изменены."
-                        : "Нет сети: статусы серверов не изменены.");
-            }
+                $"Рабочих {testedWorking}: пробное ядро не отвечает — провалы не засчитаны");
         }
 
         var services = $"универсальных {universal}, YouTube {youtube}, " +
                        $"Telegram {telegram}, Discord {discord}";
         var bestDomains = candidates.Max(node => node.OpenDomains);
+        var alive = working + restoredWorking;
         if (massRollback)
         {
-            return new NodeTestSummary(candidates.Count, workingBefore + working, 0,
+            return new NodeTestSummary(candidates.Count, alive, 0,
                 "Рабочие серверы не открылись — провалы не засчитаны",
                 universal, youtube, telegram, discord, bestDomains, newWorking);
         }
 
-        progress?.Report($"Готово: рабочих {working} из {candidates.Count} ({services}), " +
+        progress?.Report($"Готово: рабочих {alive} из {candidates.Count} ({services}), " +
                          $"лучший открывает доменов {bestDomains}");
-        return new NodeTestSummary(candidates.Count, working, 0, null,
+        return new NodeTestSummary(candidates.Count, alive, 0, null,
             universal, youtube, telegram, discord, bestDomains, newWorking);
     }
 
@@ -855,25 +883,58 @@ internal static class NodeTester
         NetworkHealth.HasDirectInternetAsync(cancellationToken);
 
     /// <summary>
-    /// Все серверы, которые уже были рабочими, разом не открылись — это почти наверняка
-    /// проблема проверки (DNS, сеть, пробное ядро), а не смерть всех серверов.
-    /// Возвращаем им прежние отметки, чтобы одна плохая партия не отправила живые в отсев.
+    /// Работает ли сетевая часть пробного ядра: гоняем проверочный адрес через его
+    /// прямой выход (<c>direct</c>), минуя серверы. Если прямой выход через ядро не
+    /// открывается, а интернет в основном процессе есть — провалы партии вызваны
+    /// проверкой (DNS/ядро/маршрут), а не смертью серверов.
+    /// </summary>
+    private static async Task<bool> ProbeCoreWorksAsync(
+        ClashApiClient api,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var delay = await api.TestDelayAsync(
+                    SingBoxConfigBuilder.DirectTag,
+                    ProbeCoreTimeoutMs,
+                    cancellationToken,
+                    "https://cp.cloudflare.com/generate_204")
+                .ConfigureAwait(false);
+            return delay is not null;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Откат партии к прежним отметкам: когда не работает сама проверка (нет сети или
+    /// пробное ядро не выходит в сеть), провалы засчитывать нельзя.
     /// <paramref name="only"/> — восстановить только эти серверы (остальные в партии
     /// могли открыться, их успех откатывать нельзя).
+    /// <paramref name="includeNonWorking"/> — вернуть и непроверенные серверы (полный
+    /// провал партии без сети/через нерабочее ядро). Возвращает число восстановленных.
     /// </summary>
-    private static void RestoreWorkingFromSnapshot(
+    private static int RestoreWorkingFromSnapshot(
         Dictionary<ProxyNode, (NodeStatus Status, int? DelayMs, DateTime? CheckedAtUtc,
             bool? YoutubeOk, bool? TelegramOk, bool? UniversalOk, bool? DiscordOk,
             int? YoutubeDelayMs, int? TelegramDelayMs, int? DiscordDelayMs,
             bool? GooglevideoOk, int? GooglevideoDelayMs,
             int OpenDomains, int FailCount)> snapshot,
-        IEnumerable<ProxyNode>? only = null)
+        IEnumerable<ProxyNode>? only = null,
+        bool includeNonWorking = false)
     {
         var restored = 0;
         var candidates = only ?? snapshot.Keys;
         foreach (var node in candidates)
         {
-            if (!snapshot.TryGetValue(node, out var state) || state.Status != NodeStatus.Working)
+            if (!snapshot.TryGetValue(node, out var state))
+            {
+                continue;
+            }
+
+            if (!includeNonWorking && state.Status != NodeStatus.Working)
             {
                 continue;
             }
@@ -895,11 +956,7 @@ internal static class NodeTester
             restored++;
         }
 
-        if (restored > 0)
-        {
-            AppLog.Write("test",
-                $"Массовый провал: {restored} рабочих серверов не открылись — статусы не изменены");
-        }
+        return restored;
     }
 
     /// <summary>
@@ -930,9 +987,37 @@ internal static class NodeTester
         var recovered = new List<ProxyNode>();
         var failed = new List<ProxyNode>();
         var timeoutMs = Math.Max(WorkingTimeoutMs, 6000);
+        var completed = 0;
+        var startedAt = DateTime.UtcNow;
 
         progress?.Report($"Подтверждаю провал {nodes.Count} рабочих серверов…");
         AppLog.Write("test", $"Подтверждаю провал {nodes.Count} рабочих серверов");
+
+        // Подтверждение идёт последовательно по адресам и может занять до минуты
+        // на сервер: раз в 15 с отмечаем ход, иначе watchdog :probe (75 с) и
+        // основной процесс (100 с) решат, что проверка зависла, и результаты
+        // подтверждения пропадут вместе с процессом.
+        using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var heartbeat = Task.Run(async () =>
+        {
+            while (!heartbeatCts.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(15), heartbeatCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                var elapsed = (int)(DateTime.UtcNow - startedAt).TotalSeconds;
+                progress?.Report(
+                    $"Подтверждаю провал: {Volatile.Read(ref completed)} из {nodes.Count} " +
+                    $"({elapsed} с)…");
+            }
+        });
+
         using var limiter = new SemaphoreSlim(10);
         var tasks = nodes.Select(async node =>
         {
@@ -993,6 +1078,12 @@ internal static class NodeTester
                     AppLog.Write("test",
                         $"«{node.Name}»: подтверждён после провала партии ({confirmed.Service}, {confirmed.Delay} мс)");
                 }
+                else if (cancellationToken.IsCancellationRequested)
+                {
+                    // Партию остановили, пока шло подтверждение: провал не засчитываем.
+                    // TestDelayAsync глотает отмену и возвращает null, поэтому без этой
+                    // проверки отменённое подтверждение могло записать FailCount+1.
+                }
                 else
                 {
                     node.TriedAtUtc = DateTime.UtcNow;
@@ -1015,10 +1106,28 @@ internal static class NodeTester
             finally
             {
                 limiter.Release();
+                var doneConfirm = Interlocked.Increment(ref completed);
+                progress?.Report($"Подтверждаю провал: {doneConfirm} из {nodes.Count}…");
             }
         });
 
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        finally
+        {
+            heartbeatCts.Cancel();
+            try
+            {
+                await heartbeat.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Отметка хода остановлена вместе с подтверждением.
+            }
+        }
+
         return (recovered, failed);
     }
 

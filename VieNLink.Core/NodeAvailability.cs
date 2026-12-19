@@ -60,6 +60,11 @@ internal static class NodeAvailability
     /// </summary>
     public static bool IsUsable(ProxyNode node, int recheckMinutes, bool onlyMine, DateTime nowUtc) =>
         node.Status == NodeStatus.Working &&
+        // Подтверждённый провал (FailCount > 0) исключает сервер из выбора для подключения,
+        // даже если последний успех ещё укладывается в окно свежести: иначе кнопка сервиса
+        // и автовыбор предлагали сервер, который только что не прошёл проверку (а
+        // PickVerifiedAsync мог выбрать его сразу после провала в этой же проверке).
+        node.FailCount <= 0 &&
         HasSuccess(node) &&
         (!onlyMine || node.IsMine) &&
         IsFresh(node, recheckMinutes, nowUtc);

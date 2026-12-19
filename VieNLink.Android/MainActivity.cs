@@ -253,6 +253,11 @@ public sealed partial class MainActivity : BaseActivity
             SelectTab(_tab);
         }
 
+        // Ранний снимок рабочих из кэша мог быть опубликован до подписки (загрузка
+        // стартует ещё в Application.OnCreate): подписываемся до первого RefreshHeader,
+        // чтобы счётчики появились сразу, как только файл прочитан.
+        NodeStore.EarlySnapshotPublished -= OnEarlySnapshotPublished;
+        NodeStore.EarlySnapshotPublished += OnEarlySnapshotPublished;
         RefreshHeader();
         EnsureTrafficMonitor();
 
@@ -349,8 +354,16 @@ public sealed partial class MainActivity : BaseActivity
             await Task.Run(() => NodeStore.EnsureLoaded(), token).ConfigureAwait(false);
 
             // Сначала стартовая перепроверка всех рабочих (если ещё не прошла): она и
-            // обновляет счётчики. Быстрый проход ниже — только если рабочие устарели уже после неё.
-            await ProbeScheduler.EnsureStartupRecheckAsync(token).ConfigureAwait(false);
+            // обновляет счётчики. Это общая операция планировщика, а не работа экрана:
+            // токен Activity отменяется в OnPause (открыли «Серверы», свернули), и с ним
+            // стартовая перепроверка обрывалась посреди партии, помечалась выполненной
+            // с «0, живых 0» и оставляла :probe сиротой. Поэтому без токена Activity.
+            // Быстрый проход ниже — только если рабочие устарели уже после неё.
+            await ProbeScheduler.EnsureStartupRecheckAsync(CancellationToken.None).ConfigureAwait(false);
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
 
             if (NodeStore.Summary().Working >= ProbeProfile.MinWorking)
             {
@@ -379,6 +392,7 @@ public sealed partial class MainActivity : BaseActivity
     protected override void OnPause()
     {
         StopTrafficMonitor();
+        NodeStore.EarlySnapshotPublished -= OnEarlySnapshotPublished;
 
         // Обновление счётчиков, запущенное при возврате, уже не нужно: партия
         // не должна занимать :probe, пока приложение в фоне.
@@ -1743,11 +1757,14 @@ public sealed partial class MainActivity : BaseActivity
                 progress: (batch, state) => RunOnUiThread(() =>
                 {
                     // «Нашёл» — сколько НОВЫХ серверов открылось в этой партии,
-                    // а не число повторно подтверждённых рабочих.
-                    _headerDetail = state.Total > 0
-                        ? $"Партия {batch} из {ProbeClient.ManualBatches}: " +
-                          $"{state.Tested} из {state.Total} · нашёл {state.Working}"
-                        : $"Проверяю серверы: партия {batch} из {ProbeClient.ManualBatches}…";
+                    // а не число повторно подтверждённых рабочих. Пока идёт подтверждение
+                    // провалов (десятки секунд), показываем его стадию, а не застывшее «N из N».
+                    _headerDetail = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
+                        ? $"Партия {batch} из {ProbeClient.ManualBatches}: {state.Stage}"
+                        : state.Total > 0
+                            ? $"Партия {batch} из {ProbeClient.ManualBatches}: " +
+                              $"{state.Tested} из {state.Total} · нашёл {state.NewWorking}"
+                            : $"Проверяю серверы: партия {batch} из {ProbeClient.ManualBatches}…";
                     RefreshHeader();
                 }),
                 batchFinished: (batch, totalBatches, result) => RunOnUiThread(() =>
@@ -1764,6 +1781,7 @@ public sealed partial class MainActivity : BaseActivity
             // Отдельный проход по уже рабочим серверам: их немного, и они важнее
             // найденных только что. Показываем его другой строкой.
             var recheckedWorking = 0;
+            var recheckedAlive = 0;
             if (!cts.IsCancellationRequested && NodeStore.WorkingCount > 0)
             {
                 RunOnUiThread(() =>
@@ -1773,14 +1791,17 @@ public sealed partial class MainActivity : BaseActivity
                 });
                 var workingProgress = new Progress<ProbeProgress>(state => RunOnUiThread(() =>
                 {
-                    _headerDetail = state.Total > 0
-                        ? $"Проверяю рабочие: {state.Tested} из {state.Total} · живых {state.Working}"
-                        : "Проверяю рабочие серверы…";
+                    _headerDetail = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
+                        ? state.Stage
+                        : state.Total > 0
+                            ? $"Проверяю рабочие: {state.Tested} из {state.Total} · живых {state.Working}"
+                            : "Проверяю рабочие серверы…";
                     RefreshHeader();
                 }));
                 var recheck = await ProbeClient.RunBatchAsync(
                     NodeTester.MaxBatch, cts.Token, workingProgress, workingOnly: true, manual: true);
                 recheckedWorking = recheck.Tested;
+                recheckedAlive = recheck.Working;
             }
 
             var live = NodeStore.Summary(requireFresh: false).Working;
@@ -1794,7 +1815,9 @@ public sealed partial class MainActivity : BaseActivity
                     ? summary.Error ?? "Проверять нечего: все серверы проверены недавно"
                     : $"Проверено {summary.Tested} серверов за {batches} " +
                       $"{(batches == 1 ? "партию" : batches < 5 ? "партии" : "партий")}" +
-                      (recheckedWorking > 0 ? $", рабочих {recheckedWorking}" : string.Empty) +
+                      (recheckedWorking > 0
+                          ? $", перепроверено рабочих {recheckedWorking} (живых {recheckedAlive})"
+                          : string.Empty) +
                       $": рабочих {live}{changeText}";
         }
         catch (System.OperationCanceledException)
@@ -2251,6 +2274,21 @@ public sealed partial class MainActivity : BaseActivity
         VpnStarter.Start(this, config);
         ScheduleHeaderRefresh();
         ScheduleExitProbe();
+    }
+
+    /// <summary>
+    /// Ранний снимок рабочих серверов из кэша опубликован: сразу обновляем шапку,
+    /// не дожидаясь такта 3 с и конца разбора всего кэша.
+    /// </summary>
+    private void OnEarlySnapshotPublished()
+    {
+        RunOnUiThread(() =>
+        {
+            if (!IsFinishing)
+            {
+                RefreshHeader();
+            }
+        });
     }
 
     /// <summary>

@@ -29,10 +29,29 @@ public sealed class ProbeService : Service
     private System.Threading.Timer? _watchdog;
     private int _progressTested;
     private int _progressWorking;
+    private int _progressNew;
     private int _progressTotal;
 
     /// <summary>1 — проверка в этом процессе уже идёт: второй запуск писал бы те же файлы.</summary>
     private int _running;
+
+    /// <summary>
+    /// Передаёт текстовые отметки NodeTester (ход подтверждения провалов) в файл хода
+    /// проверки: основной процесс видит, что проверка жива, и не обрывает её по 100 с.
+    /// </summary>
+    private sealed class ProbeStageProgress : IProgress<string>
+    {
+        private readonly ProbeService _owner;
+
+        public ProbeStageProgress(ProbeService owner) => _owner = owner;
+
+        public void Report(string value) => _owner.WriteProgress(
+            value,
+            Volatile.Read(ref _owner._progressTested),
+            _owner._progressTotal,
+            Volatile.Read(ref _owner._progressWorking),
+            Volatile.Read(ref _owner._progressNew));
+    }
 
     public override void OnCreate()
     {
@@ -190,7 +209,8 @@ public sealed class ProbeService : Service
     /// Пишет ход проверки в файл: основной процесс читает его и показывает
     /// «проверено N из M, рабочих K». Частые записи не нужны — не чаще двух в секунду.
     /// </summary>
-    private void WriteProgress(string stage, int tested, int total, int working, bool force = false)
+    private void WriteProgress(string stage, int tested, int total, int working,
+        int newWorking = 0, bool force = false)
     {
         _lastProgressUtc = DateTime.UtcNow;
         lock (_progressLock)
@@ -210,6 +230,7 @@ public sealed class ProbeService : Service
                     Tested = tested,
                     Total = total,
                     Working = working,
+                    NewWorking = newWorking,
                 };
                 File.WriteAllText(ProbeProtocol.ProgressPath,
                     JsonSerializer.Serialize(file, ProbeProtocol.Json), new UTF8Encoding(false));
@@ -428,22 +449,31 @@ public sealed class ProbeService : Service
             _progressTotal = accepted.Count;
             Interlocked.Exchange(ref _progressTested, 0);
             Interlocked.Exchange(ref _progressWorking, 0);
-            WriteProgress("Проверяю серверы…", 0, _progressTotal, 0, force: true);
+            Interlocked.Exchange(ref _progressNew, 0);
+            WriteProgress("Проверяю серверы…", 0, _progressTotal, 0, 0, force: true);
 
             var summary = await NodeTester.TestBatchAsync(
                 api,
                 accepted.Select(pair => pair.Node).ToList(),
-                progress: null,
-                onTested: (node, isNew) =>
+                progress: new ProbeStageProgress(this),
+                onTested: (node, opened, isNew) =>
                 {
                     var tested = Interlocked.Increment(ref _progressTested);
-                    if (isNew)
+                    if (opened)
                     {
+                        // Реально открывшиеся в этой партии, включая повторно
+                        // подтверждённых рабочих: иначе при перепроверке рабочих
+                        // в статусе висело «живых 0», хотя серверы живы.
                         Interlocked.Increment(ref _progressWorking);
                     }
 
+                    if (isNew)
+                    {
+                        Interlocked.Increment(ref _progressNew);
+                    }
+
                     WriteProgress("Проверяю серверы…", tested, _progressTotal,
-                        Volatile.Read(ref _progressWorking));
+                        Volatile.Read(ref _progressWorking), Volatile.Read(ref _progressNew));
                     if (idByNode.TryGetValue(node, out var id))
                     {
                         QueueLiveResult(id, node);
@@ -504,7 +534,7 @@ public sealed class ProbeService : Service
             StopWatchdog();
             WriteProgress(result.Error is null ? "Записываю результаты…" : "Проверка не удалась",
                 Volatile.Read(ref _progressTested), _progressTotal, Volatile.Read(ref _progressWorking),
-                force: true);
+                Volatile.Read(ref _progressNew), force: true);
             try
             {
                 CoreRuntime.Stop();

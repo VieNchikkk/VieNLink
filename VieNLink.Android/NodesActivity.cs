@@ -33,6 +33,13 @@ public sealed class NodesActivity : BaseActivity
     private bool _autoTest;
     private string? _autoSelect;
 
+    /// <summary>
+    /// До какого момента не затирать итог ручной проверки строкой активности :probe.
+    /// Иначе «Проверено N: рабочих W…» тут же сменялось последней партией
+    /// «Проверено 200: рабочих 2» из <see cref="ProbeClient.ActivityText"/>.
+    /// </summary>
+    private DateTime _resultUntilUtc = DateTime.MinValue;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
@@ -58,7 +65,7 @@ public sealed class NodesActivity : BaseActivity
             if (!_busy)
             {
                 UpdateSummary();
-                if (ProbeClient.ActivityText is { } activity)
+                if (ProbeClient.ActivityText is { } activity && DateTime.UtcNow >= _resultUntilUtc)
                 {
                     SetProgress(activity);
                 }
@@ -325,8 +332,18 @@ public sealed class NodesActivity : BaseActivity
                 batchStarted: (batch, total) =>
                     ShowTestProgress(new ProbeProgress($"Партия {batch} из {total}", 0, 0, 0)),
                 progress: (batch, state) => ShowTestProgress(
-                    state with { Stage = $"Партия {batch} из {ProbeClient.ManualBatches}" }));
+                    state with
+                    {
+                        // Пока идёт подтверждение провалов, показываем его стадию с номером
+                        // партии, а не застывшее «Партия N из 5: 123 из 123 · рабочих 0».
+                        Stage = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
+                            ? $"Партия {batch} из {ProbeClient.ManualBatches}: {state.Stage}"
+                            : $"Партия {batch} из {ProbeClient.ManualBatches}",
+                    }));
             SetProgress(MainActivity.DescribeTestResult(summary));
+            // Даём итогу побыть на экране: ActivityText от :probe («Проверено 200: рабочих 2»)
+            // иначе перекрывает сводку по всем партиям уже на следующем такте (2 с).
+            _resultUntilUtc = DateTime.UtcNow.AddSeconds(20);
         }
         catch (Exception exception)
         {

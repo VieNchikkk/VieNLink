@@ -99,15 +99,23 @@ internal sealed class ProbeProgressFile
     public string Stage { get; set; } = string.Empty;
     public int Tested { get; set; }
     public int Total { get; set; }
+
+    /// <summary>Сколько проверенных серверов реально открыли адрес в этой партии.</summary>
     public int Working { get; set; }
+
+    /// <summary>Из них — ранее непроверенных, ставших рабочими впервые.</summary>
+    public int NewWorking { get; set; }
 }
 
-/// <summary>Ход проверки для интерфейса: стадия, пройдено, всего, рабочих.</summary>
-internal sealed record ProbeProgress(string Stage, int Tested, int Total, int Working)
+/// <summary>Ход проверки для интерфейса: стадия, пройдено, всего, рабочих и новых рабочих.</summary>
+internal sealed record ProbeProgress(string Stage, int Tested, int Total, int Working, int NewWorking = 0)
 {
-    public string Describe() => Total > 0
-        ? $"{Stage}: {Tested} из {Total} · рабочих {Working}"
-        : Stage;
+    public string Describe() =>
+        Stage.Contains("Подтверждаю", StringComparison.Ordinal)
+            ? Stage
+            : Total > 0
+                ? $"{Stage}: {Tested} из {Total} · рабочих {Working}"
+                : Stage;
 }
 
 internal static class ProbeProtocol
