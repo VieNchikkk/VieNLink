@@ -102,6 +102,14 @@
   «Проверено N» входят и серверы, отсеянные TCP-опросами до `:probe` (998 = 597 через
   `:probe` + 401 TCP-отсев). OBS-3 — автопроверка отсева при запуске поднимает настоящий
   VPN на ~12 с на сервер.
+- **Релиз 1.3.69 опубликован (19.12.2026, коммит `fed0d2a`):**
+  - Windows: https://github.com/VieNchikkk/VieNLink/releases/tag/v1.3.69-beta
+    (`VieNLink-1.3.69-setup.exe` — SHA-256 `F217EC74CE82B838833F343A91704FEAF71B57A2593E80BE75D35E0054A72FFA`,
+    `VieNLink-1.3.69-win-x64.zip` — `8ACD688382EF3EA390D9E65A512FA996BEF07E78A57CCCCBC7876973EB894C11`,
+    `SHA256SUMS.txt`; подписи `CN=VieN` — Valid; exe `1.3.69-beta+fed0d2a`);
+  - Android: https://github.com/VieNchikkk/VieNLink/releases/tag/v1.3.69-android
+    (`VieNLink-1.3.69-phone.apk` — SHA-256 `EB6C3CFBFAA54EFE11213281DEAC85FA1D75B603B9E1F58994302BF45FB00B57`,
+    `VieNLink-1.3.69-phone.apk.sha256`). Оба релиза — Pre-release.
 - **Следующий шаг:** закрыть оставшиеся BLOCKED из 1.3.68 (чистая установка на рабочем
   устройстве/эмуляторе с ядром, реальная мобильная сеть для окна 10 мин, `UPD-*`, `SET-*`,
   `SRC-*`, `MT-*`, HLT-12/13/17/18/19, ADV-*); оптимизировать запись пула (OBS-1).
