@@ -58,6 +58,7 @@ internal static class VpnStarter
         // Любой запуск (обход или сервер) отменяет идущий подбор стратегии: иначе автоподбор
         // продолжал бы крутить свои форвардеры поверх уже поднятого туннеля.
         StrategyAutotune.CancelActive();
+        TunnelService.ClearTunDenied();
 
         // Начиная с Android 8 службу с уведомлением запускают через StartForegroundService.
         if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
@@ -113,6 +114,59 @@ internal static class VpnStarter
 
         reason = string.Empty;
         return true;
+    }
+
+    /// <summary>
+    /// Активен ли сейчас VPN другого приложения (наш туннель при этом не запущен).
+    /// Android разрешает одновременно только один VpnService: пока чужой VPN (Happ и т.п.)
+    /// занимает слот, наш TUN не поднимется с «bad file descriptor». Фоновые попытки
+    /// подключения в это время нужно отложить, а не считать серверы нерабочими.
+    /// </summary>
+    public static bool IsOtherVpnActive(Context? context = null)
+    {
+        if (TunnelService.State != TunnelState.Stopped || CoreRuntime.IsRunning)
+        {
+            return false;
+        }
+
+        try
+        {
+            var manager = (ConnectivityManager?)(context ?? Android.App.Application.Context)
+                .GetSystemService(Context.ConnectivityService);
+            if (manager is null)
+            {
+                return false;
+            }
+
+            foreach (var network in manager.GetAllNetworks())
+            {
+                var capabilities = manager.GetNetworkCapabilities(network);
+                if (capabilities is null)
+                {
+                    continue;
+                }
+
+                if (!capabilities.HasTransport(TransportType.Vpn))
+                {
+                    continue;
+                }
+
+                // Своя VPN-сеть может ещё не исчезнуть из списка при остановке — не путаем.
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.Q &&
+                    capabilities.OwnerUid == Android.OS.Process.MyUid())
+                {
+                    continue;
+                }
+
+                return true;
+            }
+        }
+        catch (Exception exception)
+        {
+            Android.Util.Log.Warn("VieNLink", "проверка активного VPN: " + exception.Message);
+        }
+
+        return false;
     }
 
     /// <summary>Человеческое описание состояния службы для экранов.</summary>

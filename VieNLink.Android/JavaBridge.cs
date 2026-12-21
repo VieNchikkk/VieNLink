@@ -19,6 +19,7 @@ internal static class JavaBridge
     private static Method? _stop;
     private static Method? _closeTun;
     private static Method? _hasTun;
+    private static Method? _wasTunDenied;
 
     private static void Ensure()
     {
@@ -41,6 +42,7 @@ internal static class JavaBridge
         _stop = bridge.GetMethod("stop");
         _closeTun = bridge.GetMethod("closeTun");
         _hasTun = bridge.GetMethod("hasTun");
+        _wasTunDenied = bridge.GetMethod("wasTunDenied");
         _class = bridge;
     }
 
@@ -80,6 +82,14 @@ internal static class JavaBridge
     {
         Ensure();
         var value = _hasTun!.Invoke(null);
+        return string.Equals(value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>TUN не создан: слот VPN занят другим приложением (или нет разрешения).</summary>
+    public static bool WasTunDenied()
+    {
+        Ensure();
+        var value = _wasTunDenied!.Invoke(null);
         return string.Equals(value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
     }
 }

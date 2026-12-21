@@ -116,6 +116,24 @@ else {
     Write-Host "Ключ подписи: $Keystore (alias $Alias)" -ForegroundColor Cyan
 }
 
+# ---------- Вшиваемые стартовые данные (seed) ----------
+# Перед сборкой обновляем seed.txt (JSON: рабочие серверы с результатами проверки —
+# быстрые первыми) и sources-seed.json (проверенные источники) из кэша этого ПК;
+# csproj кладёт их в assets APK. Ошибка экспорта не валит сборку — остаётся прежний seed.
+$seedOut = Join-Path $root 'seed.txt'
+$seedDotnet = Join-Path $env:LOCALAPPDATA 'dotnet\dotnet.exe'
+if (-not (Test-Path -LiteralPath $seedDotnet)) { $seedDotnet = 'dotnet' }
+try {
+    $previousEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $seedDotnet run --project (Join-Path $root 'VieNLink.SelfTest') -c Release -- exportseed $seedOut 2>&1 |
+        Select-Object -Last 2 | ForEach-Object { Write-Host $_ }
+    $ErrorActionPreference = $previousEap
+}
+catch {
+    Write-Host "exportseed не выполнен: $_ — используется прежний seed." -ForegroundColor Yellow
+}
+
 # ---------- Сборка Release APK ----------
 # Чистая сборка: манифест с REQUEST_INSTALL_PACKAGES и подпись не должны наследоваться
 # от предыдущей сборки (иначе APK не сможет обновляться сам).

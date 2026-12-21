@@ -5,7 +5,7 @@ internal sealed record RejectedCheckResult(int Tested, int Working, int Restored
 
 /// <summary>
 /// Перепроверка отсева через отдельный процесс :probe: он не трогает VpnService
-/// и текущее подключение. DNS идёт через сам проверяемый сервер, серверы
+/// и текущее подключение. DNS — явный UDP (как в пакетной проверке), серверы
 /// проверяются по одному. Открывшиеся возвращаются в рабочие, остальные остаются.
 /// </summary>
 internal static class RejectedCheckService

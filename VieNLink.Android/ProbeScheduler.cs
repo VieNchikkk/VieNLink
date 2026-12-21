@@ -24,15 +24,6 @@ internal static class ProbeScheduler
     private static DateTime _lastSearchUtc = DateTime.MinValue;
     private static int _busy;
 
-    /// <summary>
-    /// Первый такт после запуска: сначала перепроверяем рабочие серверы из их файла,
-    /// чтобы счётчики показывали текущее состояние, и только потом ищем новые.
-    /// </summary>
-    private static int _startupRecheckDone;
-
-    /// <summary>Один проход стартовой перепроверки: параллельные вызовы ждут первого.</summary>
-    private static readonly SemaphoreSlim StartupRecheckGate = new(1, 1);
-
     public static void Start(Android.Content.Context context)
     {
         if (_timer is not null || IsProbeProcess() || SettingsStore.Current.AutomationPaused)
@@ -41,7 +32,14 @@ internal static class ProbeScheduler
         }
 
         // Первый такт через 2 секунды: после запуска счётчики должны наполниться
-        // свежими проверками, а не показывать ноль до первой минуты.
+        // свежими проверками, а не показывать ноль до первой минуты. Поиск новых
+        // начинаем не раньше обычного интервала, а не сразу на первом такте:
+        // при включении список остаётся по результатам последней проверки.
+        if (_lastSearchUtc == DateTime.MinValue)
+        {
+            _lastSearchUtc = DateTime.UtcNow;
+        }
+
         _timer = new Timer(_ => Tick(context), null, TimeSpan.FromSeconds(2), TickInterval);
         AppLog.Write("probe",
             $"Фоновая проверка серверов запущена (такт {TickInterval.TotalMinutes:0} мин, " +
@@ -57,72 +55,6 @@ internal static class ProbeScheduler
     {
         _timer?.Dispose();
         _timer = null;
-    }
-
-    /// <summary>
-    /// Один раз при запуске перепроверяет ВСЕХ рабочих из их файла и ждёт конца. Поиск новых
-    /// (Maintenance, квоты) должен дождаться её — иначе он занимает :probe первым, и рабочие
-    /// долго висят с устаревшими счётчиками. Идемпотентна и потокобезопасна: параллельные
-    /// вызовы (планировщик, Maintenance, быстрые счётчики) ждут первого, а не запускают своё.
-    /// </summary>
-    public static async Task EnsureStartupRecheckAsync(CancellationToken token = default)
-    {
-        if (Volatile.Read(ref _startupRecheckDone) != 0)
-        {
-            return;
-        }
-
-        await StartupRecheckGate.WaitAsync(token).ConfigureAwait(false);
-        try
-        {
-            if (Volatile.Read(ref _startupRecheckDone) != 0)
-            {
-                return;
-            }
-
-            // Если :probe вдруг занят чужой партией, ждём и пробуем снова: иначе речек был бы
-            // помечен сделанным, хотя ничего не проверил.
-            NodeTestSummary startup;
-            for (var attempt = 0; ; attempt++)
-            {
-                startup = await ProbeClient
-                    .RunBatchAsync(NodeTester.MaxBatch, token, workingOnly: true, allWorking: true)
-                    .ConfigureAwait(false);
-                if (token.IsCancellationRequested)
-                {
-                    // Вызывающего отменили (устаревший токен, остановка извне): не помечаем
-                    // стартовую перепроверку сделанной и не закрываем окно показа — следующий
-                    // такт запустит её заново. :probe уже погашен в ProbeClient.RunAsync.
-                    return;
-                }
-
-                if (startup.Error != ProbeClient.BusyError || attempt >= 10)
-                {
-                    break;
-                }
-
-                await Task.Delay(600, token).ConfigureAwait(false);
-            }
-
-            // «Занято» после всех попыток или поиск, остановленный пользователем, — это не
-            // выполненная перепроверка: не пишем «перепроверены — 0, живых 0» и не закрываем
-            // стартовое окно, повторим на следующем такте (после «Проверить»/возобновления).
-            if (startup.Error == ProbeClient.BusyError || startup.Error == ProbeClient.StoppedError)
-            {
-                return;
-            }
-
-            // Стартовое окно показа ранее рабочих закрываем только после перепроверки:
-            // дальше в счётчиках остаются лишь подтверждённые или не старше часа.
-            NodeStore.EndStartupGrace();
-            AppLog.Write("probe",
-                $"Старт: рабочие перепроверены — {startup.Tested}, живых {startup.Working}");
-            Volatile.Write(ref _startupRecheckDone, 1);
-        }
-        finally
-        {
-            StartupRecheckGate.Release();
-        }
     }
 
     /// <summary>Определяем процесс по cmdline: ApplicationInfo.ProcessName на Android ненадёжен.</summary>
@@ -164,14 +96,6 @@ internal static class ProbeScheduler
                 return;
             }
 
-            // Порядок на запуске: сначала рабочие из своего файла — живы ли они сейчас.
-            // Только после этого имеет смысл искать новые и считать квоты.
-            if (Volatile.Read(ref _startupRecheckDone) == 0)
-            {
-                await EnsureStartupRecheckAsync().ConfigureAwait(false);
-                return;
-            }
-
             await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
 
             var counts = NodeStore.Summary();
@@ -194,6 +118,7 @@ internal static class ProbeScheduler
                     .ConfigureAwait(false);
                 if (recheck.Tested > 0)
                 {
+                    NodeStore.EndStartupGrace();
                     AppLog.Write("probe",
                         $"Перепроверка рабочих: {recheck.Tested}, живых {recheck.Working}");
                 }

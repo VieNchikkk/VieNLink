@@ -24,6 +24,141 @@
   `release/VieNLink-1.3.69-phone.apk` (SHA-256 `EB6C3CFB…`, `versionCode 10369`),
   установлен на RMX5120 поверх 1.3.68 и промежуточных сборок с сохранением данных.
 
+## Android: «мало рабочих, много в отсеве» — разбор (20.12.2026)
+
+- **Симптом (со слов владельца):** на Android (RMX5120, 1.3.69) очень мало рабочих серверов,
+  в «Отсеве» много записей. На ПК в той же сети (192.168.0.42, проводной) — 87 рабочих,
+  131 в отсеве; на телефоне на момент разбора — 6–11 рабочих.
+- **Диагностика (adb, logcat `VieNLinkLog`, UI):**
+  - телефон был на LTE t2 Black (Wi-Fi выключен); TCP с телефона до 10 из 10 «рабочих»
+    адресов с ПК (hopnode.icu, tamberly.top, 109.66.98.63, Cloudflare-CDN и др.) открывается;
+  - но VLESS/VMess-сессии через LTE почти не проходят: за партии 0–4 рабочих из 48–120,
+    подтверждение провалов по одному — та же картина (34 из 36 старых рабочих провалились);
+    при этом DNS 77.88.8.8 резолвит корректно, `outbound connection to …` идут, ошибок ядра
+    почти нет (единичные `DNS query loopback` у доменных серверов при `dnsThroughProxy: true`);
+  - с 18:20 до 22:29 телефон не проверял серверы (сон в фоне), последний успех рабочих —
+    6 ч назад; на LTE они и ушли в отсев по правилам (5 провалов + успех > 60 мин);
+  - на Wi-Fi (WIFI-441, 5 ГГц, та же подсеть 192.168.0.0/24, что ПК) поиск пошёл:
+    00:50 — 5 из 102, 00:52 — 2 из 86, 00:53 — 12 из 133, к 01:03 квота 15 из 20; на ПК в это же
+    время 30–75 % перепроверки — но у ПК в партии почти только свои 87 рабочих, у Android —
+    200 непроверенных (1–5 % выхода — норма для пула 5000, у ПК накоплено 87 за 6 ч работы).
+- **Вывод:** это не ошибка проверки: на LTE оператор режет прокси-сессии (TCP открыт);
+  пул рабочих на телефоне обнулился за 6 ч фонового сна, а на Wi-Fi он заново набирается.
+- **Найден и исправлен баг (DNS loopback в отсеве):** перепроверка отсева
+  (`ProbeClient.RecheckRejectedAsync` → `ProbeService` → `SingBoxConfigBuilder.Build`),
+  ручное «Подключение» из отсева (`RejectedActivity.Connect`), автоподключение отсева
+  (`RejectedBootCheckService`) и `NodeTester.TestAsync` собирали конфиг с
+  `dnsThroughProxy: true` — DNS `tcp 1.1.1.1 detour proxy`. У сервера с доменным адресом
+  резолв его имени уходит в тот же прокси (`DNS query loopback in transport[remote]`),
+  поэтому такие серверы из отсева никогда не проверялись и не подключались (в логе
+  00:16:10 — `lookup failed for e3lobcdp.edgecdn.pro: … DNS query loopback`). Заменено на
+  явный UDP-DNS, как в обычном VPN-подключении (`NodeStore.BuildConfig`: `dnsThroughProxy: false,
+  explicitDns: true`; в `ProbeClient.RecheckRejectedAsync` — `dnsThroughProxy: false`, в
+  `ProbeService` это ветка `explicitDns: true`). Обновлены комментарии в `RejectedCheckService`,
+  `RejectedBootCheckService`, `ProbeClient`.
+- **Проверка:** `dotnet build VieNLink.Android\VieNLink.Android.csproj -c Debug` — 0 ошибок
+  (91 предупреждение); `build\publish-android.ps1 -NoAot` (1.3.70) — 0 ошибок.
+- **Версия поднята до 1.3.70 (10370)** (`build/Version.props`, `CHANGELOG.md`); APK
+  `release\VieNLink-1.3.70-phone.apk` (SHA-256 `D9CE43EC6160386F24C2FC93FF0320DB451434EE8430406E2BA6CB984595C382`).
+  Тестовая сборка `-TestBuild` (`com.vienlink.app.test`) ставилась рядом и удалена
+  (владелец: «не нужно тестовую»).
+- **Установка 1.3.70 поверх 1.3.69 невозможна без ключа подписи:** `adb install -r` →
+  `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Установленный 1.3.69 был подписан сертификатом
+  `2EFDB85C366C…` (релизный APK 1.3.68/1.3.69), а `%LOCALAPPDATA%\VieNLink\signing\vienlink-android.jks`
+  даёт `BDE48B2F53F9…` — им подписывались локальные сборки прошлых сессий (по логам
+  `9ae51a85…`). Ключа `2EFDB85C…` в системе нет (проверены профили `C:\Users`, `Projects`,
+  `H:\VieNLink`, `AppData`, `Temp`, `.android`, `Downloads`, `Desktop`, `Documents`, `.config`,
+  git-история); `allowBackup=false`, root нет — сохранить данные без ключа нельзя.
+- **Сделано (решение владельца «делай как надо»):** переустановка — `adb uninstall com.vienlink.app`,
+  затем `adb install release\VieNLink-1.3.70-phone.apk` (Success, `versionCode 10370`,
+  `lastUpdateTime 2026-12-20 01:24:03`). Старые данные (источники/настройки/кэш 1.3.69)
+  потеряны; приложение запущено в 01:26, интерфейс v1.3.70, идёт сбор источников с нуля.
+- **Состояние устройства:** Wi-Fi на RMX5120 включён (сеть WIFI-441), чтобы телефон мог
+  набрать рабочих; на LTE проверка почти ничего не находит. На ПК-клиент
+  (`VieNLink.exe`, `H:\VieNLink`) не влияли.
+- **1.3.71 — массовый импорт (20.12.2026, установлена поверх 1.3.70):** `MainActivity`
+  принимает `linksB64` (base64 списка ссылок через `\n`) и многострочный `link`/`ActionSend`:
+  `vless/…` → «мои» серверы одним `NodeStore.AddManualBatch` (один `Merge`/запись кэша),
+  `http(s)` → источники; дубликаты пропускаются; итог в журнале «Импорт: серверов N,
+  источников M». Инструмент `build\import-to-phone.ps1` (UTF-8 с BOM) берёт
+  `nodes-working.json` (и `-IncludeSources` через `SelfTest sources`) и шлёт пачками по 10;
+  `adb`-Warning про top-most instance подавлен. Перенесено: источники 34→62→132 (+2 при
+  импорте = 134), рабочих серверов с ПК 81 (в отсев/пул добавлены как «мои»).
+- **1.3.72 — вшивание seed и проверенных источников (20.12.2026):** `SelfTest exportseed`
+  пишет JSON `seed.txt` (рабочие серверы с задержкой/сервисами/доменами, быстрые первыми,
+  до 300; RawLink без `://` отбрасываются) и `sources-seed.json` (включённые источники);
+  `publish-android.ps1` и `publish-release.ps1` обновляют оба файла перед сборкой
+  (`exportseed`), APK кладёт их в `assets/seed.txt` и `assets/sources-seed.json`,
+  установщик ПК копирует рядом с exe. `ParseSeedLinks` понимает JSON (статус `Working`,
+  `CheckedAtUtc = now`, `IsMine = true` — на первой установке серверы сразу рабочие) и
+  прежний список ссылок; `ParseSeedSources`/`LoadSeedSources` + Android `NodeStore` при
+  первой установке (`sources.dat` ещё нет) добавляют вшитые проверенные источники.
+- **1.3.73 — мобильная сеть и смена сети (20.12.2026, установлена поверх 1.3.71):**
+  `ProxyNode.LastOkMobile` (в `CachedNode`, `RejectedNode`, `ProbeRequestNode/ProbeResultNode`,
+  `NodeDedup.Absorb &=`, `ProbeClient.Apply`, `NodeStore.Merge`, ПК `SourceList`/`SourcesRefresh`)
+  — где был последний успех (`NodeHealth.RegisterSuccess`). `NodeHealth.RegisterFailure`:
+  на мобильной сети (`NetworkProfile.IsMobile`) рабочий сервер с `LastOkMobile == false`
+  (подтверждён на Wi-Fi) провал не засчитывает (`FailCount` не растёт, `Dead` не ставится);
+  `ConfirmFailedWorkingAsync` пишет «на мобильной сети провал не засчитан — сервер работал
+  на Wi-Fi» и не считает провал подтверждённым; в `:probe` перед проверкой
+  `NetworkPresets.SyncProfile(this)`. Смена сети: `NetworkPresets.SyncProfile` ловит переход
+  Wi-Fi ↔ мобильная → `NodeStore.OnNetworkTypeChanged` снимает `TriedAtUtc` у рабочих с
+  `LastOkMobile != текущая`, `ProbeClient.RunBatchAsync` берёт такие серверы в партию сразу
+  (мимо окна свежести; пауза `RetryAllowed` после провала сохраняется).
+- **Проверено в 1.3.73 на RMX5120 (Wi-Fi WIFI-441):** после импорта с ПК — 22 рабочих
+  (YouTube 16, Discord 15, Универсальный 21), стартовая партия 30 → 26 живых; при выключении
+  Wi-Fi в 01:54:25 в журнале «Сеть сменилась на мобильную: серверы, работавшие на Wi-Fi, —
+  в быструю перепроверку», «Партия: серверов 10, из них рабочих 10»; подтверждение на LTE:
+  «Бесплатный… на мобильной сети провал не засчитан — сервер работал на Wi-Fi»,
+  «Sweden… провал не засчитан», итог «рабочих 9 из 10, удалено 0, с провалом 0»; Wi-Fi
+  возвращён и подключён.
+- **1.3.74 — перенос с ПК сразу рабочими (20.12.2026, установлена поверх 1.3.73):**
+  `MainActivity.HandleWorkingImport` — `linksB64`/`link` с JSON-массивом формата seed (ссылка +
+  результаты проверки с ПК: `DelayMs`, сервисы, домены, скорость) разбирается
+  `NodeSourceService.ParseSeedLinks` → серверы «мои», `Working`, `CheckedAtUtc = now`,
+  `AddManualBatch`; прежний построчный список ссылок/URL работает как раньше. Скрипт
+  `build\import-to-phone.ps1` шлёт рабочие серверы JSON-пачками по 8 (быстрые первыми),
+  источники с `-IncludeSources` — по 10 URL. Проверено на RMX5120 (1.3.74, Wi-Fi):
+  «Импорт: рабочих серверов 8…» (83 сервера, 11 пачек, ~17 с) → в шапке **72 рабочих**
+  (YouTube 51, Discord 38, Универсальный 64, Telegram 60). Причина жалобы «не отображаются
+  перенесённые»: раньше bulk-импорт добавлял только ссылки (Unknown, ждали проверки) и на
+  экране «Серверы» список скрыт by design («СПИСОК СКРЫТ»); сводка показывает «мои подписки».
+- **1.3.75 — откат разделения по сетям и стартовой перепроверки (21.12.2026):** по просьбе
+  владельца убрано разделение серверов на Wi-Fi и мобильную сеть из 1.3.73 (`LastOkMobile`,
+  «провал на мобильной не засчитывается», быстрая перепроверка при смене сети,
+  `NodeStore.OnNetworkTypeChanged`); логика проверок/отсева снова общая для всех сетей.
+  Также убрана стартовая перепроверка всех рабочих (`ProbeScheduler.EnsureStartupRecheckAsync`
+  и вызовы из `MainActivity`/`Maintenance`): при включении приложение сразу показывает
+  результат последней проверки из `nodes-working.json`, дальше — обычная фоновая
+  перепроверка по расписанию (первый поиск новых — через обычный интервал, не на первом
+  такте). Изменения 1.3.70–1.72 и 1.3.74 сохранены. `versionCode 10375`.
+- **1.3.77 — без конфликта с другим VPN (21.12.2026):** Android разрешает один `VpnService`.
+  `VpnStarter.IsOtherVpnActive` видит чужую VPN-сеть (транспорт VPN, чужой `OwnerUid`), но
+  Happ исключает VieNLink из своего VPN, и его сеть `ConnectivityManager` не видна — слот
+  при этом занят. Поэтому добавлен второй признак: `VieNLinkJavaBridge.openTun` /
+  `TunnelService.OpenTun` при `Builder.Establish() == null` выставляют `tunDenied` →
+  `TunnelService.LastTunDenied` (сбрасывается в `VpnStarter.StartForeground`, переживает
+  `StopTunnel`). `RejectedBootCheckService` при чужом VPN или `LastTunDenied` не записывает
+  попытку и не помечает серверы «не поднявшимися», откладывает автоподключение отсева на
+  5 минут (один раз пишет «отложено: подключение VPN занято другим приложением»),
+  `WaitForStateAsync` сразу выходит при отказе TUN; `_done` — только после полного цикла.
+  `TunnelService` при `Establish() == null` показывает «Отключите другой VPN и повторите»
+  и останавливает службу с уведомлением; `LastError` теперь
+  переживает `StopTunnel` (сброс в `StartCore` и `ActionStop`) и виден в шапке главного
+  экрана. `versionCode 10377`.
+- **Ключ подписи Android сохранён (21.12.2026):** `%LOCALAPPDATA%\VieNLink\signing\`
+  (`vienlink-android.jks`, alias `vienlink`, + `android-signing.pass`, SHA-256
+  `BD:E4:8B:2F:…:24:63:C7`) продублирован вне репозитория в
+  `C:\Users\cobra\Projects\VieNLink-signing-backup\` вместе с `README.txt` (как перенести
+  на другой ПК и проверить отпечаток). Секреты в git не попадают. Релизный ключ
+  `2EFDB85C…` на этом ПК отсутствует; с этим бэкапом сборки ставятся поверх 1.3.70+
+  (включая 1.3.75–1.3.77), но не поверх старых релизов с GitHub.
+- **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
+  `seed.txt`/`sources-seed.json` (сразу рабочие с задержкой и проверенные источники);
+  проверить «Отсев → Перепроверить всё» на доменных серверах (без `DNS query loopback`);
+  для будущих сборок, устанавливаемых поверх релизных APK с GitHub, нужен ключ `2EFDB85C…`
+  (или перевыпуск с новым ключом и переустановка).
+
 ## Android 1.3.69: сеть, выбор сервера, итоги и отсев (19.12.2026)
 
 - **DEF-69-01 (S2), `NetworkPresets.Detect`:** `GetAllNetworks()` отдаёт сначала

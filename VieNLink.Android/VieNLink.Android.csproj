@@ -88,6 +88,8 @@
     <!-- Стартовый набор серверов: генерируется режимом SelfTest `exportseed` перед релизом.
          В обычной/тестовой сборке файла может не быть — тогда APK без seed. -->
     <AndroidAsset Include="..\seed.txt" Link="Assets\seed.txt" Condition="Exists('..\seed.txt')" />
+    <!-- Проверенные источники с ПК: генерируется SelfTest `exportseed` перед релизом. -->
+    <AndroidAsset Include="..\sources-seed.json" Link="Assets\sources-seed.json" Condition="Exists('..\sources-seed.json')" />
   </ItemGroup>
 
 </Project>

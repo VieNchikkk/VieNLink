@@ -1,9 +1,9 @@
 namespace VieNLink.Mobile;
 
 /// <summary>
-/// Один раз при запуске приложения, после стандартной стартовой перепроверки:
-/// подключается к нескольким серверам из отсева тем же путём, что и кнопка
-/// «Подключение» (настоящий TUN/VpnService + DNS через сервер), и делает запрос
+/// Один раз при запуске приложения:
+/// подключается к нескольким серверам из отсева тем же путём, что и обычное
+/// VPN-подключение (настоящий TUN/VpnService + явный UDP-DNS), и делает запрос
 /// через туннель. Сервер возвращается в рабочие только если через него реально
 /// прошёл трафик; одного факта «VPN поднялся» недостаточно — TUN может подняться
 /// и на мёртвом сервере, через который ничего не открывается.
@@ -22,6 +22,9 @@ internal static class RejectedBootCheckService
     private static int _done;
     private static int _running;
     private static CancellationTokenSource? _runCts;
+    private static bool _otherVpnDeferred;
+    /// <summary>До этого времени не пытаемся поднять TUN: слот был занят чужим VPN.</summary>
+    private static DateTime _otherVpnRetryUtc = DateTime.MinValue;
 
     public static bool IsRunning => Volatile.Read(ref _running) == 1;
 
@@ -82,7 +85,7 @@ internal static class RejectedBootCheckService
 
         var token = cts.Token;
         var previous = NodeStore.Selected;
-        var attempted = false;
+        var completed = false;
         // Выбор на пробном сервере меняем только в памяти: поднимать туннель для
         // проверки и записывать это в selected-node.json — значит подменять выбор
         // пользователя. Файл не трогаем вовсе.
@@ -114,6 +117,17 @@ internal static class RejectedBootCheckService
                 return;
             }
 
+            // Слот VPN занят другим приложением (Happ и т.п.): наш TUN сейчас не поднимется,
+            // а серверы ложно считались бы «не поднявшимися». Откладываем проверку до
+            // следующего такта — когда чужой VPN выключат, она пройдёт сама.
+            // Пауза после отказа TUN нужна и для случая, когда ConnectivityManager не видит
+            // чужую VPN-сеть (приложение исключено из VPN) — чтобы не дёргать службу каждую минуту.
+            if (OtherVpnBlocked(context))
+            {
+                NoteOtherVpnDeferred();
+                return;
+            }
+
             // Первыми берём те, что давно не пробовали: иначе каждый запуск проверял бы
             // одни и те же 4 верхние записи отсева, а остальные не проверялись бы никогда.
             var items = RejectedNodeStore.Load()
@@ -121,15 +135,17 @@ internal static class RejectedBootCheckService
                 .ThenByDescending(item => item.RejectedAtUtc)
                 .Take(MaxChecks)
                 .ToList();
-            attempted = items.Count > 0;
+            var loopDone = true;
             foreach (var item in items)
             {
                 if (token.IsCancellationRequested ||
                     BlockedByTunBypass ||
                     TunnelService.IsBypassMode ||
                     TunnelService.State != TunnelState.Stopped ||
-                    CoreRuntime.IsRunning)
+                    CoreRuntime.IsRunning ||
+                    OtherVpnBlocked(context))
                 {
+                    loopDone = false;
                     break;
                 }
 
@@ -140,6 +156,9 @@ internal static class RejectedBootCheckService
                 tunnel.AppRouteMode = AppRouteMode.All;
                 tunnel.AppList = string.Empty;
 
+                // DNS — явный UDP, как в обычном VPN-подключении (NodeStore.BuildConfig):
+                // через прокси DNS даёт «DNS query loopback» у серверов с доменным адресом,
+                // и автоподключение отсева всегда оставляло их «запрос не прошёл».
                 var config = SingBoxConfigBuilder.Build(
                     new[] { node },
                     node.Tag,
@@ -147,7 +166,8 @@ internal static class RejectedBootCheckService
                     CoreRuntime.ApiPort,
                     CoreRuntime.ApiSecret,
                     tunnel,
-                    dnsThroughProxy: true);
+                    dnsThroughProxy: false,
+                    explicitDns: true);
                 NodeStore.Select(node, persist: false);
                 testNode = node;
                 VpnStarter.Start(context, config);
@@ -158,7 +178,25 @@ internal static class RejectedBootCheckService
                 if (token.IsCancellationRequested || BlockedByTunBypass)
                 {
                     // Нас прервали ради подбора TUN-обхода: тестовый туннель закроет finally.
+                    loopDone = false;
                     break;
+                }
+
+                // TUN не создан (слот VPN занят чужим приложением или нет разрешения) —
+                // это не провал сервера: попытку не записываем, вернёмся позже.
+                if (!started && (VpnStarter.IsOtherVpnActive(context) || TunnelService.LastTunDenied))
+                {
+                    _otherVpnRetryUtc = DateTime.UtcNow.AddMinutes(5);
+                    NoteOtherVpnDeferred();
+                    loopDone = false;
+                    break;
+                }
+
+                if (started)
+                {
+                    // Слот свободен — в следующий раз снова пробуем без пауз.
+                    _otherVpnDeferred = false;
+                    _otherVpnRetryUtc = DateTime.MinValue;
                 }
 
                 // Поднятый VPN — ещё не доказательство: запрос через туннель должен
@@ -167,6 +205,7 @@ internal static class RejectedBootCheckService
                                  await HasRealTrafficAsync(node, token).ConfigureAwait(false);
                 if (token.IsCancellationRequested || BlockedByTunBypass)
                 {
+                    loopDone = false;
                     break;
                 }
 
@@ -218,6 +257,8 @@ internal static class RejectedBootCheckService
 
                 testNode = null;
             }
+
+            completed = loopDone;
         }
         catch (Exception exception)
         {
@@ -226,7 +267,10 @@ internal static class RejectedBootCheckService
         finally
         {
             // Прервали посреди проверки — гасим поднятый для неё VPN до возврата выбора.
+            // Если служба уже остановилась (TUN не создан), повторный Stop не нужен:
+            // он лишь на мгновение показал бы уведомление.
             if (testNode is not null &&
+                TunnelService.State != TunnelState.Stopped &&
                 NodeStore.Selected?.Id is { } currentId &&
                 currentId.Equals(testNode.Id, StringComparison.OrdinalIgnoreCase))
             {
@@ -252,13 +296,33 @@ internal static class RejectedBootCheckService
             cts.Dispose();
             Volatile.Write(ref _running, 0);
             // «Проверено» ставим после проверок, а не в начале: ранний выход
-            // (VPN занят, автоматика выключена) не должен навсегда отключать
+            // (чужой VPN, автоматика выключена) не должен навсегда отключать
             // проверку до перезапуска приложения.
-            if (attempted)
+            if (completed)
             {
+                _otherVpnDeferred = false;
                 Interlocked.Exchange(ref _done, 1);
             }
         }
+    }
+
+    /// <summary>
+    /// Слот VPN занят чужим приложением: либо видна его VPN-сеть, либо недавно наш
+    /// TUN не создался (после чего выдерживаем паузу, чтобы не дёргать службу каждый такт).
+    /// </summary>
+    private static bool OtherVpnBlocked(Android.Content.Context context) =>
+        VpnStarter.IsOtherVpnActive(context) || DateTime.UtcNow < _otherVpnRetryUtc;
+
+    private static void NoteOtherVpnDeferred()
+    {
+        if (_otherVpnDeferred)
+        {
+            return;
+        }
+
+        _otherVpnDeferred = true;
+        AppLog.Write("nodes",
+            "Автоподключение отсева отложено: подключение VPN занято другим приложением");
     }
 
     /// <summary>
@@ -309,6 +373,14 @@ internal static class RejectedBootCheckService
             if (TunnelService.State == state)
             {
                 return true;
+            }
+
+            // Служба уже упала: TUN не создан (чужой VPN/нет разрешения) — не ждём таймаут.
+            if (state == TunnelState.Running &&
+                TunnelService.State == TunnelState.Stopped &&
+                TunnelService.LastTunDenied)
+            {
+                return false;
             }
 
             if (cancellationToken.IsCancellationRequested)

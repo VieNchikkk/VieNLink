@@ -1,0 +1,302 @@
+[
+  {
+    "Name": "0xRadikal (Clash)",
+    "Url": "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/all/clash.yaml",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "3inker v2ray (\u0431\u0435\u0437 \u0420\u0424)",
+    "Url": "https://raw.githubusercontent.com/3inker/v2ray-subscription/main/subs/all_not_ru.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "AriyanMLZM/github-v2ray-configs \u00B7 All/Base64/All_Configs_\u2026",
+    "Url": "https://raw.githubusercontent.com/AriyanMLZM/github-v2ray-configs/main/All/Base64/All_Configs_base64_Sub.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "Au1rxx/free-vpn-subscriptions \u00B7 output/protocol/vless/s\u2026",
+    "Url": "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/protocol/vless/singbox-0002.json",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "AutoAiVPN",
+    "Url": "https://raw.githubusercontent.com/penhandev/AutoAiVPN/main/allConfigs.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "awesome-vpn (\u0435\u0436\u0435\u0434\u043D\u0435\u0432\u043D\u043E)",
+    "Url": "https://raw.githubusercontent.com/awesome-vpn/awesome-vpn/master/clash.yaml",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "barry-far vless (GitHub)",
+    "Url": "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "BIN-Network/Free-VPN-Configs \u00B7 catalog/vless.txt",
+    "Url": "https://raw.githubusercontent.com/BIN-Network/Free-VPN-Configs/main/catalog/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "CAA-Family/CAA_V2ray \u00B7 splitted/by-protocol/vl\u2026",
+    "Url": "https://raw.githubusercontent.com/CAA-Family/CAA_V2ray/main/splitted/by-protocol/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "Dima198987 vless-neko",
+    "Url": "https://raw.githubusercontent.com/Dima198987/vless-neko-subscription/main/vless_configs.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "DukeMehdi configs",
+    "Url": "https://raw.githubusercontent.com/DukeMehdi/FreeList-V2ray-Configs/main/Configs/All-DukeMehdi-Configs.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "farshid78 Free-v2ray (Clash)",
+    "Url": "https://raw.githubusercontent.com/farshid78/Free-v2ray-Configs/main/all/clash.yaml",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "FlareFeed Top500",
+    "Url": "https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/Top500.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "Free-servers (\u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0430)",
+    "Url": "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+    "Kind": 2,
+    "IsMine": false
+  },
+  {
+    "Name": "hamedcode port vless",
+    "Url": "https://raw.githubusercontent.com/hamedcode/port-based-v2ray-configs/main/sub/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "hamedmoradi70701-dotcom/Free-v2ray-Configs \u00B7 subs/tg_v2ray_collector\u2026",
+    "Url": "https://raw.githubusercontent.com/hamedmoradi70701-dotcom/Free-v2ray-Configs/main/subs/tg_v2ray_collector.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "jafarm83/ConfigV2Ray \u00B7 singbox.json",
+    "Url": "https://raw.githubusercontent.com/jafarm83/ConfigV2Ray/main/singbox.json",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "Mahdi0024 ProxyCollector",
+    "Url": "https://raw.githubusercontent.com/Mahdi0024/ProxyCollector/master/sub/proxies.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "Mehinator Derafsh (\u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0430)",
+    "Url": "https://raw.githubusercontent.com/Mehinator/Derafsh/main/derafsh_sub.txt",
+    "Kind": 2,
+    "IsMine": false
+  },
+  {
+    "Name": "MhdiTaheri mix (GitHub)",
+    "Url": "https://raw.githubusercontent.com/MhdiTaheri/V2rayCollector/main/sub/mix",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "Mineral nodes (GitHub)",
+    "Url": "https://raw.githubusercontent.com/LalatinaHub/Mineral/master/result/nodes",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "mirrorrepomagic/free-v2ray-public-list \u00B7 separated-protocols/vle\u2026",
+    "Url": "https://raw.githubusercontent.com/mirrorrepomagic/free-v2ray-public-list/main/separated-protocols/vless_configs.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "MTProto: Airuop JSON (GitHub)",
+    "Url": "https://raw.githubusercontent.com/Airuop/MTProtoCollector/refs/heads/main/proxy/mtproto.json",
+    "Kind": 5,
+    "IsMine": false
+  },
+  {
+    "Name": "MTProto: SoliSpirit (GitHub)",
+    "Url": "https://raw.githubusercontent.com/SoliSpirit/mtproto/master/all_proxies.txt",
+    "Kind": 5,
+    "IsMine": false
+  },
+  {
+    "Name": "MTProto: suryadev-sm (GitHub)",
+    "Url": "https://raw.githubusercontent.com/suryadev-sm/free-mtproto-proxy-list/main/proxies.txt",
+    "Kind": 5,
+    "IsMine": false
+  },
+  {
+    "Name": "MTProto: tgmtproxy (GitHub)",
+    "Url": "https://raw.githubusercontent.com/tgmtproxy/telegram-mtproto-proxy-list/main/proxies.txt",
+    "Kind": 5,
+    "IsMine": false
+  },
+  {
+    "Name": "NamiraNet V2Configs (\u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0430)",
+    "Url": "https://raw.githubusercontent.com/NamiraNet/V2Configs/main/results.txt",
+    "Kind": 2,
+    "IsMine": false
+  },
+  {
+    "Name": "node.freeclashnode.com \u00B7 0-20261213.txt",
+    "Url": "https://node.freeclashnode.com/uploads/2026/12/0-20261213.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "node.freeclashnode.com \u00B7 0-20261217.txt",
+    "Url": "https://node.freeclashnode.com/uploads/2026/12/0-20261217.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "node.freeclashnode.com \u00B7 0-20261218.txt",
+    "Url": "https://node.freeclashnode.com/uploads/2026/12/0-20261218.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "node.freeclashnode.com \u00B7 1-20261214.txt",
+    "Url": "https://node.freeclashnode.com/uploads/2026/12/1-20261214.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "node.freeclashnode.com \u00B7 1-20261215.txt",
+    "Url": "https://node.freeclashnode.com/uploads/2026/12/1-20261215.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "penij/v2ray \u00B7 PenVPNAll.txt",
+    "Url": "https://raw.githubusercontent.com/penij/v2ray/main/PenVPNAll.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "R3ZARAHIMI/tg-v2ray-configs-every2h \u00B7 conf-week-history.json",
+    "Url": "https://raw.githubusercontent.com/R3ZARAHIMI/tg-v2ray-configs-every2h/main/conf-week-history.json",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "rtwo2 FastNodes",
+    "Url": "https://raw.githubusercontent.com/rtwo2/FastNodes/main/sub/top.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "rzashakeri/v2ray-configs \u00B7 configs/vless.txt",
+    "Url": "https://raw.githubusercontent.com/rzashakeri/v2ray-configs/main/configs/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "snakem982/proxypool \u00B7 source/v2ray-2.txt",
+    "Url": "https://raw.githubusercontent.com/snakem982/proxypool/main/source/v2ray-2.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "SoliSpirit all configs",
+    "Url": "https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/all_configs.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "SoliSpirit configs",
+    "Url": "https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/Protocols/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "splatedk-web/vless-splate-configs-country \u00B7 subscriptions/vless.txt",
+    "Url": "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "ssbaxys/v2ray-configs \u00B7 geo-configs.txt",
+    "Url": "https://raw.githubusercontent.com/ssbaxys/v2ray-configs/main/geo-configs.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "TelegaVPN/telegavpn.github.io \u00B7 sub/clash/all.yaml",
+    "Url": "https://raw.githubusercontent.com/TelegaVPN/telegavpn.github.io/main/sub/clash/all.yaml",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "Telegram: @MTProtoProxies",
+    "Url": "https://t.me/s/MTProtoProxies",
+    "Kind": 3,
+    "IsMine": false
+  },
+  {
+    "Name": "Telegram: @proxy_mtproto",
+    "Url": "https://t.me/s/proxy_mtproto",
+    "Kind": 3,
+    "IsMine": false
+  },
+  {
+    "Name": "Telegram: @ProxyMTProto",
+    "Url": "https://t.me/s/ProxyMTProto",
+    "Kind": 3,
+    "IsMine": false
+  },
+  {
+    "Name": "Telegram: @v2rayng_config",
+    "Url": "https://t.me/s/v2rayng_config",
+    "Kind": 3,
+    "IsMine": false
+  },
+  {
+    "Name": "tvbs8366-glitch/all-sub \u00B7 combined-sub",
+    "Url": "https://raw.githubusercontent.com/tvbs8366-glitch/all-sub/main/combined-sub",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "V2ray-Collector (Bahemmat)",
+    "Url": "https://raw.githubusercontent.com/MohammadBahemmat/V2ray-Collector/main/servers/vless_servers.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "v2rayNG-Config (GitHub)",
+    "Url": "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/server.txt",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "zxcursedzxc vless",
+    "Url": "https://raw.githubusercontent.com/zxcursedzxc0721/vless-subscriptions/main/all/vless.txt",
+    "Kind": 1,
+    "IsMine": false
+  }
+]

@@ -104,14 +104,34 @@ Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $outD
 Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $outDir 'THIRD-PARTY-NOTICES.md') -Force
 Write-Host 'Лицензия и THIRD-PARTY-NOTICES добавлены в поставку.' -ForegroundColor Cyan
 
-# Встроенный стартовый набор серверов (seed): генерируется режимом SelfTest `exportseed`.
+# Встроенный стартовый набор: перед релизом обновляем seed.txt (JSON: рабочие серверы
+# с результатами проверки — быстрые первыми) и sources-seed.json (проверенные источники)
+# из кэша этого ПК.
+$seedOut = Join-Path $root 'seed.txt'
+$seedDotnet = Join-Path $env:LOCALAPPDATA 'dotnet\dotnet.exe'
+if (-not (Test-Path -LiteralPath $seedDotnet)) { $seedDotnet = 'dotnet' }
+try {
+    $previousEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $seedDotnet run --project (Join-Path $root 'VieNLink.SelfTest') -c Release -- exportseed $seedOut 2>&1 |
+        Select-Object -Last 2 | ForEach-Object { Write-Host $_ }
+    $ErrorActionPreference = $previousEap
+}
+catch {
+    Write-Host "exportseed не выполнен: $_ — используется прежний seed." -ForegroundColor Yellow
+}
 $seedSource = Join-Path $root 'seed.txt'
 if (Test-Path -LiteralPath $seedSource) {
     Copy-Item -LiteralPath $seedSource -Destination (Join-Path $outDir 'seed.txt') -Force
-    Write-Host 'seed.txt (стартовый набор серверов) добавлен в поставку.' -ForegroundColor Cyan
+    Write-Host 'seed.txt (стартовый набор серверов с проверкой) добавлен в поставку.' -ForegroundColor Cyan
 }
 else {
     Write-Host 'seed.txt не найден: релиз без встроенного стартового набора серверов.' -ForegroundColor Yellow
+}
+$seedSourcesPath = Join-Path $root 'sources-seed.json'
+if (Test-Path -LiteralPath $seedSourcesPath) {
+    Copy-Item -LiteralPath $seedSourcesPath -Destination (Join-Path $outDir 'sources-seed.json') -Force
+    Write-Host 'sources-seed.json (проверенные источники) добавлен в поставку.' -ForegroundColor Cyan
 }
 
 Get-ChildItem -LiteralPath $outDir -Recurse -File | Unblock-File

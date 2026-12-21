@@ -27,6 +27,7 @@ public final class VieNLinkJavaBridge {
 
     private static VpnService service;
     private static ParcelFileDescriptor tun;
+    private static volatile boolean tunDenied;
     private static CommandServer server;
     private static final VieNLinkServerHandler handler = new VieNLinkServerHandler();
     private static final VieNLinkJavaPlatform platform = new VieNLinkJavaPlatform();
@@ -80,6 +81,7 @@ public final class VieNLinkJavaBridge {
     }
 
     public static void start(String config) throws Exception {
+        tunDenied = false;
         if (server == null) {
             server = Libbox.newCommandServer(handler, platform);
             Log.i(TAG, "JavaBridge: CommandServer " + (server == null ? "null" : "создан"));
@@ -122,11 +124,21 @@ public final class VieNLinkJavaBridge {
         return tun != null;
     }
 
+    /**
+     * Последняя попытка открыть TUN не удалась из-за занятого слота VPN
+     * (другое приложение держит VpnService) или отсутствия разрешения.
+     * В этом случае сервер ни при чём: попытку нельзя записывать как провал.
+     */
+    public static boolean wasTunDenied() {
+        return tunDenied;
+    }
+
     static int openTun(TunOptions options) {
         if (options == null || service == null) {
             return -1;
         }
 
+        tunDenied = false;
         try {
             VpnService.Builder builder = service.new Builder()
                     .setSession("VieNLink")
@@ -155,13 +167,15 @@ public final class VieNLinkJavaBridge {
             closeTun();
             tun = builder.establish();
             if (tun == null) {
-                Log.w(TAG, "JavaBridge: TUN не создан (нет разрешения VPN?)");
+                tunDenied = true;
+                Log.w(TAG, "JavaBridge: TUN не создан (слот VPN занят другим приложением или нет разрешения)");
                 return -1;
             }
 
             Log.i(TAG, "JavaBridge: TUN поднят, fd=" + tun.getFd());
             return tun.getFd();
         } catch (Throwable t) {
+            tunDenied = false;
             Log.e(TAG, "JavaBridge: ошибка TUN", t);
             return -1;
         }

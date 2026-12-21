@@ -353,18 +353,9 @@ public sealed partial class MainActivity : BaseActivity
 
             await Task.Run(() => NodeStore.EnsureLoaded(), token).ConfigureAwait(false);
 
-            // Сначала стартовая перепроверка всех рабочих (если ещё не прошла): она и
-            // обновляет счётчики. Это общая операция планировщика, а не работа экрана:
-            // токен Activity отменяется в OnPause (открыли «Серверы», свернули), и с ним
-            // стартовая перепроверка обрывалась посреди партии, помечалась выполненной
-            // с «0, живых 0» и оставляла :probe сиротой. Поэтому без токена Activity.
-            // Быстрый проход ниже — только если рабочие устарели уже после неё.
-            await ProbeScheduler.EnsureStartupRecheckAsync(CancellationToken.None).ConfigureAwait(false);
-            if (token.IsCancellationRequested)
-            {
-                return;
-            }
-
+            // Стартовой перепроверки всех рабочих при включении приложения нет:
+            // показываем результат последней проверки из кэша, дальше работает
+            // обычный фон. Здесь — только быстрый добор, если рабочих совсем мало.
             if (NodeStore.Summary().Working >= ProbeProfile.MinWorking)
             {
                 return;
@@ -1312,7 +1303,9 @@ public sealed partial class MainActivity : BaseActivity
                 // Без активного туннеля не показываем остатки прошлой сессии.
                 SetText(_nodeText, connecting ? "Подключаюсь…" : "Сервер не подключён");
                 SetText(_delayText, string.Empty);
-                SetText(_nodeSubText, connecting ? "Выбираю проверенный сервер…" : "Нажмите кнопку сервиса");
+                SetText(_nodeSubText, connecting
+                    ? "Выбираю проверенный сервер…"
+                    : TunnelService.LastError ?? "Нажмите кнопку сервиса");
             }
             else if (selected is null)
             {
@@ -2698,6 +2691,16 @@ public sealed partial class MainActivity : BaseActivity
 
     private void HandleImport(Intent? intent)
     {
+        // Массовый импорт: extra «linksB64» (base64 от списка ссылок, по одной в строке)
+        // или «link»/ActionSend с несколькими строками. Один вызов am start вместо
+        // десятков — перенос рабочих серверов и источников с ПК за секунды.
+        var bulk = ExtractBulkText(intent);
+        if (bulk is not null)
+        {
+            HandleBulkImport(bulk);
+            return;
+        }
+
         var payload = ExtractImport(intent);
         if (payload is null)
         {
@@ -2732,6 +2735,141 @@ public sealed partial class MainActivity : BaseActivity
             {
                 AppLog.Write("android", "Не удалось импортировать ссылку", exception);
                 RunOnUiThread(() => SetConnectionStatus("Импорт не удался: " + exception.Message));
+            }
+        });
+    }
+
+    /// <summary>Текст для массового импорта (linksB64 или многострочный link/ActionSend) или null.</summary>
+    private static string? ExtractBulkText(Intent? intent)
+    {
+        if (intent is null)
+        {
+            return null;
+        }
+
+        var encoded = intent.GetStringExtra("linksB64");
+        if (!string.IsNullOrWhiteSpace(encoded))
+        {
+            try
+            {
+                return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        // Текстовый шаринг (ActionSend) или «link» с несколькими строками.
+        var shared = intent.GetStringExtra("link") ?? intent.GetStringExtra(Intent.ExtraText);
+        if (!string.IsNullOrWhiteSpace(shared) &&
+            (shared.Contains('\n', StringComparison.Ordinal) || shared.Contains('\r', StringComparison.Ordinal)))
+        {
+            return shared;
+        }
+
+        return null;
+    }
+
+    private void HandleBulkImport(string text)
+    {
+        var trimmed = text.TrimStart();
+        // JSON-массив (формат seed: ссылка + результаты проверки с ПК) — серверы сразу
+        // рабочие, с задержкой и сервисами, без ожидания перепроверки.
+        if (trimmed.StartsWith('[') || trimmed.StartsWith('{'))
+        {
+            HandleWorkingImport(trimmed);
+            return;
+        }
+
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n')
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (lines.Count == 0)
+        {
+            return;
+        }
+
+        SetConnectionStatus($"Импортирую: {lines.Count}…");
+        AppLog.Write("android", $"Массовый импорт: строк {lines.Count}");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                NodeStore.EnsureLoaded();
+                var nodes = new List<ProxyNode>();
+                var sources = 0;
+                foreach (var line in lines)
+                {
+                    var scheme = line.Contains("://", StringComparison.Ordinal)
+                        ? line[..line.IndexOf("://", StringComparison.Ordinal)].ToLowerInvariant()
+                        : string.Empty;
+                    if (scheme is "vless" or "vmess" or "trojan" or "ss" or "hysteria2" or "hy2")
+                    {
+                        var node = LinkParser.Parse(line, "вручную")
+                                   ?? SubscriptionParser.Parse(line, "вручную").FirstOrDefault();
+                        if (node is not null)
+                        {
+                            nodes.Add(node);
+                        }
+
+                        continue;
+                    }
+
+                    var message = NodeStore.AddSource(line, null, mine: false);
+                    if (message.StartsWith("Источник добавлен", StringComparison.Ordinal))
+                    {
+                        sources++;
+                    }
+                }
+
+                var addedNodes = nodes.Count > 0 ? NodeStore.AddManualBatch(nodes) : 0;
+                var summary = $"Импорт: серверов {addedNodes}, источников {sources}";
+                AppLog.Write("android", summary);
+                RunOnUiThread(() =>
+                {
+                    SetConnectionStatus(summary);
+                    Ui.Toast(this, summary);
+                    RefreshHeader();
+                });
+            }
+            catch (Exception exception)
+            {
+                AppLog.Write("android", "Массовый импорт не удался", exception);
+                RunOnUiThread(() => SetConnectionStatus("Массовый импорт не удался: " + exception.Message));
+            }
+        });
+    }
+
+    /// <summary>
+    /// Импорт рабочих серверов (JSON как в seed.txt: ссылка + результат проверки с ПК).
+    /// Серверы сразу помечаются рабочими и «моими», с задержкой и сервисами.
+    /// </summary>
+    private void HandleWorkingImport(string json)
+    {
+        SetConnectionStatus("Импортирую рабочие серверы…");
+        AppLog.Write("android", "Массовый импорт: рабочие серверы (JSON)");
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                NodeStore.EnsureLoaded();
+                var nodes = NodeSourceService.ParseSeedLinks(json);
+                var added = nodes.Count > 0 ? NodeStore.AddManualBatch(nodes) : 0;
+                var summary = $"Импорт: рабочих серверов {added}";
+                AppLog.Write("android", summary);
+                RunOnUiThread(() =>
+                {
+                    SetConnectionStatus(summary);
+                    Ui.Toast(this, summary);
+                    RefreshHeader();
+                });
+            }
+            catch (Exception exception)
+            {
+                AppLog.Write("android", "Массовый импорт рабочих серверов не удался", exception);
+                RunOnUiThread(() => SetConnectionStatus("Импорт рабочих не удался: " + exception.Message));
             }
         });
     }

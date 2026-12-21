@@ -375,7 +375,7 @@ internal static class ProbeClient
     /// </summary>
     /// <summary>
     /// Одиночная проверка серверов из отсева через отдельный процесс :probe.
-    /// DNS идёт через сам сервер (как кнопка «Подключение»), текущий VPN не трогается.
+    /// DNS — явный UDP (как в пакетной проверке), текущий VPN не трогается.
     /// </summary>
     public static async Task RecheckRejectedAsync(
         IReadOnlyList<RejectedNode> items,
@@ -402,14 +402,18 @@ internal static class ProbeClient
                 }
 
                 progress?.Report($"Проверяю из отсева: {item.Node.Name}");
-                // «Занято» может значить, что :probe ещё доигрывает чужую партию (например,
-                // стартовую перепроверку). Ждём её до двух минут, а не пропускаем сервер молча.
+                // «Занято» может значить, что :probe ещё доигрывает чужую партию.
+                // Ждём её до двух минут, а не пропускаем сервер молча.
                 var busyWaits = 0;
                 while (true)
                 {
+                    // DNS — явный UDP (77.88.8.8), как в пакетной проверке, а не через
+                    // сам сервер: иначе у сервера с доменным адресом резолв его имени
+                    // уходит в тот же прокси (DNS query loopback) и проверка всегда
+                    // проваливается (сервер навсегда застревает в отсеве).
                     var summary = await RunAsync(
                         new[] { item.Node }, cancellationToken, null,
-                        fullDomains: false, dnsThroughProxy: true).ConfigureAwait(false);
+                        fullDomains: false).ConfigureAwait(false);
                     // RunAsync при отмене возвращает обычную сводку «Поиск серверов остановлен»,
                     // не бросая исключение. Без этой проверки отмена выглядела как успешное
                     // завершение: «Перепроверено 82» после двух проверенных серверов.

@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace VieNLink;
@@ -563,6 +564,24 @@ internal static class NodeSourceService
             var defaults = DefaultSources()
                 .Where(source => !SourceBlacklist.IsBlocked(source, out _))
                 .ToList();
+            // Первый запуск: к стандартным источникам добавляем проверенные источники,
+            // вшитые в поставку при сборке релиза (sources-seed.json рядом с exe).
+            var seeded = LoadSeedSources(Path.Combine(AppContext.BaseDirectory, "sources-seed.json"));
+            var addedSeeded = 0;
+            foreach (var source in seeded)
+            {
+                if (defaults.All(existing => !existing.Url.Equals(source.Url, StringComparison.OrdinalIgnoreCase)))
+                {
+                    defaults.Add(source);
+                    addedSeeded++;
+                }
+            }
+
+            if (addedSeeded > 0)
+            {
+                AppLog.Write("seed", $"Встроенные проверенные источники: добавлено {addedSeeded}");
+            }
+
             SeedFirstSeen(defaults);
             SaveSources(defaults);
             return defaults;
@@ -1582,9 +1601,83 @@ internal static class NodeSourceService
         }
     }
 
-    /// <summary>Разбирает текст seed-файла в серверы, помечая их «своими» (пробуются первыми).</summary>
+    /// <summary>
+    /// Разбирает текст seed-файла в серверы, помечая их «своими» (пробуются первыми).
+    /// Поддерживаются два формата: JSON-массив <see cref="SeedNode"/> с результатами
+    /// проверки (новый экспорт — сервер сразу «рабочий», с задержкой и сервисами)
+    /// и прежний список ссылок по одной в строке.
+    /// </summary>
     public static List<ProxyNode> ParseSeedLinks(string text)
     {
+        var trimmed = (text ?? string.Empty).TrimStart();
+        if (trimmed.StartsWith('['))
+        {
+            try
+            {
+                var items = JsonSerializer.Deserialize<List<SeedNode>>(trimmed);
+                if (items is { Count: > 0 })
+                {
+                    var seeded = new List<ProxyNode>();
+                    var now = DateTime.UtcNow;
+                    foreach (var item in items)
+                    {
+                        if (string.IsNullOrWhiteSpace(item.RawLink))
+                        {
+                            continue;
+                        }
+
+                        var node = SubscriptionParser.Parse(item.RawLink, "Seed (встроенный)").FirstOrDefault();
+                        if (node is null)
+                        {
+                            continue;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(item.Name))
+                        {
+                            node.Name = item.Name;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(item.SourceName))
+                        {
+                            node.SourceName = item.SourceName;
+                        }
+
+                        node.DelayMs = item.DelayMs;
+                        node.UniversalOk = item.UniversalOk;
+                        node.YoutubeOk = item.YoutubeOk;
+                        node.TelegramOk = item.TelegramOk;
+                        node.DiscordOk = item.DiscordOk;
+                        node.YoutubeDelayMs = item.YoutubeDelayMs;
+                        node.TelegramDelayMs = item.TelegramDelayMs;
+                        node.DiscordDelayMs = item.DiscordDelayMs;
+                        node.GooglevideoOk = item.GooglevideoOk;
+                        node.GooglevideoDelayMs = item.GooglevideoDelayMs;
+                        node.OpenDomains = item.OpenDomains;
+                        node.SpeedMbps = item.SpeedMbps;
+                        node.AllowInsecure = node.AllowInsecure || item.AllowInsecure;
+                        // Результат проверки из поставки считаем свежим: на первой установке
+                        // серверы сразу готовы к подключению, без ожидания проверки.
+                        node.IsMine = true;
+                        node.Status = NodeStatus.Working;
+                        node.FailCount = 0;
+                        node.CheckedAtUtc = now;
+                        node.TriedAtUtc = null;
+                        node.LastSeenUtc = now;
+                        seeded.Add(node);
+                    }
+
+                    if (seeded.Count > 0)
+                    {
+                        return seeded;
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Повреждённый JSON — пробуем разобрать как обычный список ссылок.
+            }
+        }
+
         var nodes = SubscriptionParser.Parse(text, "Seed (встроенный)");
         foreach (var node in nodes)
         {
@@ -1592,6 +1685,63 @@ internal static class NodeSourceService
         }
 
         return nodes;
+    }
+
+    /// <summary>Читает вшитые проверенные источники (sources-seed.json); нет файла — пусто.</summary>
+    public static List<SourceDefinition> LoadSeedSources(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return new List<SourceDefinition>();
+            }
+
+            return ParseSeedSources(File.ReadAllText(path));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("seed", "Не удалось прочитать встроенные источники", exception);
+            return new List<SourceDefinition>();
+        }
+    }
+
+    /// <summary>Разбирает JSON-список проверенных источников из поставки.</summary>
+    public static List<SourceDefinition> ParseSeedSources(string text)
+    {
+        var result = new List<SourceDefinition>();
+        try
+        {
+            var items = JsonSerializer.Deserialize<List<SeedSource>>(text);
+            if (items is null)
+            {
+                return result;
+            }
+
+            foreach (var item in items)
+            {
+                var url = (item.Url ?? string.Empty).Trim();
+                if (url.Length == 0 || SourceBlacklist.IsBlockedUrl(url, out _))
+                {
+                    continue;
+                }
+
+                result.Add(new SourceDefinition
+                {
+                    Name = string.IsNullOrWhiteSpace(item.Name) ? url : item.Name.Trim(),
+                    Url = url,
+                    Kind = item.Kind,
+                    IsMine = item.IsMine,
+                    Enabled = true,
+                });
+            }
+        }
+        catch (JsonException)
+        {
+            // Битый файл поставки не должен мешать запуску.
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -1625,6 +1775,39 @@ internal static class NodeSourceService
         client.DefaultRequestHeaders.CacheControl = new CacheControlHeaderValue { NoCache = true };
         return client;
     }
+}
+
+/// <summary>
+/// Сервер встроенного стартового набора (seed.txt): ссылка и результат последней
+/// проверки, чтобы на первой установке он сразу был рабочим и быстрым.
+/// </summary>
+internal sealed class SeedNode
+{
+    public string RawLink { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string SourceName { get; set; } = string.Empty;
+    public int? DelayMs { get; set; }
+    public bool? UniversalOk { get; set; }
+    public bool? YoutubeOk { get; set; }
+    public bool? TelegramOk { get; set; }
+    public bool? DiscordOk { get; set; }
+    public int? YoutubeDelayMs { get; set; }
+    public int? TelegramDelayMs { get; set; }
+    public int? DiscordDelayMs { get; set; }
+    public bool? GooglevideoOk { get; set; }
+    public int? GooglevideoDelayMs { get; set; }
+    public int OpenDomains { get; set; }
+    public double? SpeedMbps { get; set; }
+    public bool AllowInsecure { get; set; }
+}
+
+/// <summary>Проверенный источник из поставки (sources-seed.json).</summary>
+internal sealed class SeedSource
+{
+    public string Name { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public SourceKind Kind { get; set; } = SourceKind.Auto;
+    public bool IsMine { get; set; }
 }
 
 /// <summary>Достаёт текст постов из HTML-страницы t.me/s/&lt;канал&gt;.</summary>

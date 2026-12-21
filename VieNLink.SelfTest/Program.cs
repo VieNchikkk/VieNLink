@@ -3085,30 +3085,77 @@ internal static class Program
     }
 
     /// <summary>
-    /// Генерирует seed.txt из рабочих серверов: перед релизом владелец прогоняет этот режим,
-    /// получившийся файл кладётся в установщик и APK как стартовый набор. Берём только
-    /// свежие рабочие серверы (проверенные не позже двух суток), ссылки без повторов.
+    /// Генерирует стартовый набор для поставки: seed.txt (JSON: ссылки + результаты
+    /// проверки, быстрые первыми) и sources-seed.json (проверенные включённые источники)
+    /// рядом с ним. Вызывается перед сборкой релиза (publish-скрипты) или вручную.
+    /// При первой установке приложение сразу показывает рабочие серверы с задержкой
+    /// и сервисами и имеет проверенные источники.
     /// </summary>
     private static void RunExportSeed(string? outputPath)
     {
         var working = NodeSourceService.LoadCache(
             out _, out _, DateTime.UtcNow.AddDays(-2), AppPaths.WorkingNodesPath);
-        var links = working
-            .Where(node => node.Status == NodeStatus.Working)
-            .Select(node => node.RawLink)
-            .Where(link => !string.IsNullOrWhiteSpace(link))
-            .Distinct(StringComparer.Ordinal)
+        var seeds = working
+            .Where(node => node.Status == NodeStatus.Working &&
+                           node.DelayMs is not null &&
+                           !string.IsNullOrWhiteSpace(node.RawLink) &&
+                           // RawLink у части серверов из JSON/Clash-списков — сам outbound
+                           // без схемы ссылки; такой сервер из seed не восстановить.
+                           node.RawLink.Contains("://", StringComparison.Ordinal))
+            .GroupBy(node => node.RawLink, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .OrderBy(node => node.DelayMs)
             .Take(300)
+            .Select(node => new SeedNode
+            {
+                RawLink = node.RawLink,
+                Name = node.Name,
+                SourceName = node.SourceName,
+                DelayMs = node.DelayMs,
+                UniversalOk = node.UniversalOk,
+                YoutubeOk = node.YoutubeOk,
+                TelegramOk = node.TelegramOk,
+                DiscordOk = node.DiscordOk,
+                YoutubeDelayMs = node.YoutubeDelayMs,
+                TelegramDelayMs = node.TelegramDelayMs,
+                DiscordDelayMs = node.DiscordDelayMs,
+                GooglevideoOk = node.GooglevideoOk,
+                GooglevideoDelayMs = node.GooglevideoDelayMs,
+                OpenDomains = node.OpenDomains,
+                SpeedMbps = node.SpeedMbps,
+                AllowInsecure = node.AllowInsecure,
+            })
             .ToList();
 
         var path = string.IsNullOrWhiteSpace(outputPath)
             ? Path.Combine(AppPaths.DataDirectory, "seed.txt")
             : outputPath;
-        File.WriteAllLines(path, links);
-        Console.WriteLine($"Seed: {links.Count} рабочих серверов записано в {path}");
-        foreach (var link in links.Take(5))
+        var json = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(seeds, json),
+            new UTF8Encoding(false));
+        Console.WriteLine($"Seed: {seeds.Count} рабочих серверов записано в {path}");
+
+        // Проверенные источники: включённые и не в чёрном списке.
+        var sources = NodeSourceService.LoadSources()
+            .Where(source => source.Enabled &&
+                             !string.IsNullOrWhiteSpace(source.Url) &&
+                             !SourceBlacklist.IsBlocked(source, out _))
+            .Select(source => new SeedSource
+            {
+                Name = source.Name,
+                Url = source.Url,
+                Kind = source.Kind,
+                IsMine = source.IsMine,
+            })
+            .ToList();
+        var sourcesPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".",
+            "sources-seed.json");
+        File.WriteAllText(sourcesPath, System.Text.Json.JsonSerializer.Serialize(sources, json),
+            new UTF8Encoding(false));
+        Console.WriteLine($"Seed: {sources.Count} проверенных источников записано в {sourcesPath}");
+        foreach (var node in seeds.Take(5))
         {
-            Console.WriteLine("  " + ShortenText(link, 90));
+            Console.WriteLine($"  {node.DelayMs} мс · {ShortenText(node.Name, 60)}");
         }
     }
 

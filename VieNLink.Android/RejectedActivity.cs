@@ -861,6 +861,9 @@ public sealed class RejectedActivity : BaseActivity
         settings.OnlySelectedApps = false;
         settings.AppRouteMode = AppRouteMode.All;
         settings.AppList = string.Empty;
+        // DNS — явный UDP (77.88.8.8 + 1.1.1.1, ipv4_only), как в обычном VPN-подключении
+        // (NodeStore.BuildConfig): через прокси DNS даёт «DNS query loopback» у серверов
+        // с доменным адресом, поэтому такой сервер из отсева не мог подняться.
         var config = SingBoxConfigBuilder.Build(
             new[] { node },
             node.Tag,
@@ -868,7 +871,8 @@ public sealed class RejectedActivity : BaseActivity
             CoreRuntime.ApiPort,
             CoreRuntime.ApiSecret,
             settings,
-            dnsThroughProxy: true);
+            dnsThroughProxy: false,
+            explicitDns: true);
         _pendingConfig = config;
         _pendingNode = node;
 

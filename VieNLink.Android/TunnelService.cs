@@ -114,6 +114,16 @@ public sealed class TunnelService : VpnService
     public static string? LastError { get; private set; }
 
     /// <summary>
+    /// Последний запуск не создал TUN: слот VPN занят другим приложением (Happ и т.п.)
+    /// или нет разрешения. В отличие от <see cref="LastError"/> переживает <see cref="StopTunnel"/>:
+    /// фоновой проверке отсева нужно отличить это от провала сервера.
+    /// </summary>
+    public static bool LastTunDenied { get; private set; }
+
+    /// <summary>Сбросить признак занятого слота перед новой попыткой подключения.</summary>
+    public static void ClearTunDenied() => LastTunDenied = false;
+
+    /// <summary>
     /// Текущая служба для платформы libbox: из неё берутся TUN и protect.
     /// null — ядро работает в режиме проверки серверов, TUN не нужен.
     /// </summary>
@@ -133,6 +143,7 @@ public sealed class TunnelService : VpnService
     private static readonly Dictionary<string, DateTime> _upgradeRetryAfter = new(StringComparer.OrdinalIgnoreCase);
 
     private ParcelFileDescriptor? _tunDescriptor;
+    private bool _tunDenied;
     private ConnectivityManager? _connectivity;
     private Libbox.IInterfaceUpdateListener? _interfaceListener;
     private DefaultNetworkCallback? _networkCallback;
@@ -170,6 +181,8 @@ public sealed class TunnelService : VpnService
             // вызвать startForeground, иначе через ~5 секунд процесс падает с
             // ForegroundServiceDidNotStartInTimeException и приложение сворачивается.
             StartForegroundNotification();
+            LastError = null;
+            LastTunDenied = false;
             StopTunnel();
             StopSelf();
             return StartCommandResult.NotSticky;
@@ -1131,6 +1144,8 @@ public sealed class TunnelService : VpnService
 
             // Пока ядро поднимает TUN, состояние «Подключаюсь…», а не «VPN не подключён».
             LastError = null;
+            LastTunDenied = false;
+            _tunDenied = false;
             State = TunnelState.Starting;
             RefreshNotification();
             TunnelWidget.Update(this);
@@ -1164,10 +1179,34 @@ public sealed class TunnelService : VpnService
 
             if (!CoreRuntime.Start(configJson))
             {
-                LastError = "Ядро sing-box не запустилось — проверьте журнал";
+#if JAVA_PLATFORM
+                LastTunDenied = JavaBridge.WasTunDenied();
+#endif
+                LastError = LastTunDenied
+                    ? "Отключите другой VPN и повторите"
+                    : "Ядро sing-box не запустилось — проверьте журнал";
+                if (LastTunDenied)
+                {
+                    VieNLink.AppLog.Write("android",
+                        "VPN не поднят: другой VPN занимает подключение (TUN не создан)");
+                }
+
                 State = TunnelState.Stopped;
                 TunnelWidget.Update(this);
                 RefreshNotification();
+                try
+                {
+                    if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+                    {
+                        StopForeground(StopForegroundFlags.Remove);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Уведомление могло быть уже снято.
+                }
+
+                StopSelf();
                 return;
             }
 
@@ -1175,8 +1214,18 @@ public sealed class TunnelService : VpnService
 
 #if JAVA_PLATFORM
             State = JavaBridge.HasTun() ? TunnelState.Running : TunnelState.Stopped;
+            if (!JavaBridge.HasTun() && JavaBridge.WasTunDenied())
+            {
+                LastTunDenied = true;
+                LastError = "Отключите другой VPN и повторите";
+            }
 #else
             State = _tunDescriptor is null ? TunnelState.Stopped : TunnelState.Running;
+            if (_tunDescriptor is null && _tunDenied)
+            {
+                LastTunDenied = true;
+                LastError = "Отключите другой VPN и повторите";
+            }
 #endif
 
             // В уведомлении показываем сервер, чтобы его не выбирать вслепую.
@@ -1208,8 +1257,11 @@ public sealed class TunnelService : VpnService
             // Ядро могло успеть создать TUN до ошибки: закрываем fd, иначе система
             // считает VPN поднятым, а трафик никуда не идёт.
 #if JAVA_PLATFORM
+            // Флаг читаем ДО CloseTun: он относится к последней попытке openTun.
+            var tunDenied = JavaBridge.WasTunDenied();
             JavaBridge.CloseTun();
 #else
+            var tunDenied = _tunDenied;
             try
             {
                 _tunDescriptor?.Close();
@@ -1222,6 +1274,16 @@ public sealed class TunnelService : VpnService
             _tunDescriptor = null;
 #endif
             CoreRuntime.Stop();
+
+            // Частая причина сбоя TUN — слот VPN занят другим приложением (Happ и т.п.).
+            // Пишем это прямо, а не «bad file descriptor»: пользователю понятно, что делать.
+            if (tunDenied || VpnStarter.IsOtherVpnActive(this))
+            {
+                LastTunDenied = true;
+                LastError = "Отключите другой VPN и повторите";
+                VieNLink.AppLog.Write("android",
+                    "VPN не поднят: другой VPN занимает подключение (TUN не создан)");
+            }
 
             try
             {
@@ -1349,10 +1411,13 @@ public sealed class TunnelService : VpnService
                 // Старый fd мог быть уже закрыт ядром.
             }
 
+            _tunDenied = false;
             _tunDescriptor = builder.Establish();
             if (_tunDescriptor is null)
             {
-                Android.Util.Log.Warn("VieNLink", "TUN не создан: разрешение VPN не выдано");
+                _tunDenied = true;
+                Android.Util.Log.Warn("VieNLink",
+                    "TUN не создан: слот VPN занят другим приложением или нет разрешения");
                 return -1;
             }
 
@@ -1362,6 +1427,7 @@ public sealed class TunnelService : VpnService
         }
         catch (Exception exception)
         {
+            _tunDenied = false;
             LastError = "Не удалось поднять TUN: " + exception.Message;
             State = TunnelState.Stopped;
             VieNLink.AppLog.Write("android", "Не удалось поднять TUN", exception);
@@ -1840,7 +1906,9 @@ public sealed class TunnelService : VpnService
 
         _tunDescriptor = null;
         State = TunnelState.Stopped;
-        LastError = null;
+        // LastError не сбрасываем: StopTunnel вызывается и из OnDestroy после неудачного
+        // старта (StopSelf), и экраны должны увидеть причину. Сбрасывается при новом
+        // запуске (StartCore) и ручном отключении (ActionStop).
         _nodeLabel = null;
         TunnelWidget.Update(this);
 

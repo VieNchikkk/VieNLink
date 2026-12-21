@@ -289,11 +289,8 @@ internal static class Maintenance
             {
                 try
                 {
-                    // Сначала стартовая перепроверка рабочих: поиск не должен её вытеснять,
-                    // иначе счётчики долго висят с устаревшими данными.
-                    await ProbeScheduler.EnsureStartupRecheckAsync(cancellationToken).ConfigureAwait(false);
-
-                    // Минимум десять рабочих серверов: пока их меньше, проверяем партии подряд.
+                    // Стартовой перепроверки всех рабочих нет: минимум рабочих добираем
+                    // сразу, а не ждём, пока поиск новых вытеснит последние результаты.
                     var working = await ProbeClient
                         .EnsureWorkingQuotaAsync(3, NodeTester.MaxBatch, cancellationToken)
                         .ConfigureAwait(false);

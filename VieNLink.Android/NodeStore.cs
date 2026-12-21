@@ -39,11 +39,10 @@ internal static class NodeStore
     private static volatile bool _sourceTotalsDirty;
 
     /// <summary>
-    /// Страховочное окно стартового показа ранее рабочих серверов, пока идёт их
-    /// перепроверка в :probe. Обычно снимается сразу по её завершении
-    /// (<see cref="EndStartupGrace"/>). Нужно, чтобы после долгого простоя на входе
-    /// в приложение не было нулей, а серверы, которые уже были рабочими, оставались
-    /// видны до подтверждения или провала проверки.
+    /// Страховочное окно стартового показа ранее рабочих серверов. Обычно снимается
+    /// после первой фоновой перепроверки рабочих (<see cref="EndStartupGrace"/>),
+    /// ограничено двумя минутами. Нужно, чтобы после простоя на входе в приложение
+    /// были видны результаты последней проверки, даже если им больше часа.
     /// </summary>
     private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromSeconds(120);
     private static long _startupGraceUntilTicks;
@@ -64,8 +63,8 @@ internal static class NodeStore
 
     /// <summary>
     /// Рабочий ли сервер для счётчиков: в стартовом окне возраст последней проверки
-    /// не учитывается (серверы из рабочего кэша показываются сразу, пока :probe их
-    /// перепроверяет), подтверждённый провал и «только мои» действуют как обычно.
+    /// не учитывается (серверы из рабочего кэша показываются сразу, пока идёт обычная
+    /// фоновая перепроверка), подтверждённый провал и «только мои» действуют как обычно.
     /// </summary>
     private static bool IsCountableNow(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
         NodeAvailability.IsCountable(node, onlyMine, nowUtc) ||
@@ -99,6 +98,27 @@ internal static class NodeStore
         node.IsMine = true;
         Merge(new[] { node });
         return node.Id;
+    }
+
+    /// <summary>
+    /// Добавляет сразу несколько серверов (например, перенос рабочих с ПК) одним
+    /// сохранением кэша: по одному Merge переписывал бы весь пул на каждый сервер.
+    /// Все серверы помечаются «моими» — так они не вытесняются лимитом и проверяются первыми.
+    /// </summary>
+    public static int AddManualBatch(IReadOnlyCollection<ProxyNode> nodes)
+    {
+        if (nodes.Count == 0)
+        {
+            return 0;
+        }
+
+        foreach (var node in nodes)
+        {
+            node.IsMine = true;
+        }
+
+        Merge(nodes);
+        return nodes.Count;
     }
 
     /// <summary>Читает источники, кэш серверов и выбранный сервер. Тяжёлая операция — вызывать из фона.</summary>
@@ -137,9 +157,33 @@ internal static class NodeStore
                 EarlySnapshotPublished?.Invoke();
             }
 
+            // Признак первой установки: файла источников ещё нет — LoadSources создаст
+            // дефолтные, к ним добавим вшитые проверенные источники из assets.
+            var firstSourcesRun = !File.Exists(AppPaths.SourcesProtectedPath) &&
+                                  !File.Exists(AppPaths.SourcesPath);
             var sources = NodeSourceService.LoadSources();
             Sources.Clear();
             Sources.AddRange(sources);
+            if (firstSourcesRun)
+            {
+                var seededSources = LoadAndroidSeedSources();
+                var addedSeeded = 0;
+                foreach (var seededSource in seededSources)
+                {
+                    if (Sources.All(existing =>
+                            !existing.Url.Equals(seededSource.Url, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Sources.Add(seededSource);
+                        addedSeeded++;
+                    }
+                }
+
+                if (addedSeeded > 0)
+                {
+                    NodeSourceService.SaveSources(Sources);
+                    AppLog.Write("seed", $"Встроенные проверенные источники: добавлено {addedSeeded}");
+                }
+            }
 
             var cached = NodeSourceService.LoadCache(out var dropped, out var duplicates, freshAfter);
             Nodes.Clear();
@@ -231,6 +275,32 @@ internal static class NodeStore
     /// <c>publish-android.ps1</c> из файла, сгенерированного режимом SelfTest `exportseed`.
     /// В отладочной/тестовой сборке файла может не быть — это нормально.
     /// </summary>
+    /// <summary>
+    /// Вшитые проверенные источники (assets/sources-seed.json): добавляются при первой
+    /// установке к стандартным, чтобы приложение сразу имело проверенный набор подписок.
+    /// </summary>
+    private static List<SourceDefinition> LoadAndroidSeedSources()
+    {
+        try
+        {
+            var assets = Android.App.Application.Context.Assets;
+            var names = assets.List(string.Empty) ?? Array.Empty<string>();
+            if (!names.Contains("sources-seed.json", StringComparer.Ordinal))
+            {
+                return new List<SourceDefinition>();
+            }
+
+            using var stream = assets.Open("sources-seed.json");
+            using var reader = new System.IO.StreamReader(stream);
+            return NodeSourceService.ParseSeedSources(reader.ReadToEnd());
+        }
+        catch (Exception exception) when (exception is System.IO.IOException or InvalidOperationException)
+        {
+            AppLog.Write("seed", "Не удалось прочитать встроенные источники", exception);
+            return new List<SourceDefinition>();
+        }
+    }
+
     private static List<ProxyNode> LoadAndroidSeed()
     {
         try

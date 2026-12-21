@@ -201,9 +201,10 @@ internal static class NodeTester
                 CoreRuntime.ApiPort,
                 CoreRuntime.ApiSecret,
                 testSettings,
-                // Как кнопка «Подключение»: DNS идёт через проверяемый сервер, а не
-                // через локальный UDP/53 или 1.1.1.1, которые режет мобильный оператор.
-                dnsThroughProxy: true);
+                // Явный UDP-DNS (77.88.8.8), как в пакетной проверке :probe: через прокси
+                // DNS даёт «DNS query loopback» у серверов с доменным адресом.
+                dnsThroughProxy: false,
+                explicitDns: true);
 
             CoreRuntime.EnsureSetup(Android.App.Application.Context);
 
