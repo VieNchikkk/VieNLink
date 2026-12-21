@@ -132,13 +132,11 @@ internal static class NodeRanking
         var stars = PingStars(ping.Value);
         if (key == "youtube")
         {
-            if (node.GooglevideoOk == false)
-            {
-                // Страница открылась, а видео-CDН нет — для YouTube это слабее,
-                // но не повод обнулять оценку до одной звезды (штраф −1, а не −2).
-                stars--;
-            }
-            else if (node.GooglevideoDelayMs is { } videoPing && videoPing > 500)
+            // GooglevideoOk (проверка redirector.googlevideo.com) не штрафуем: проба часто
+            // не проходит, хотя реальное видео YouTube идёт хорошо (в т.ч. 2K, через другие
+            // GGC/QUIC). Штраф только за измеренную высокую задержку видео-CDN.
+            if (node.GooglevideoOk == true &&
+                node.GooglevideoDelayMs is { } videoPing && videoPing > 500)
             {
                 stars--;
             }

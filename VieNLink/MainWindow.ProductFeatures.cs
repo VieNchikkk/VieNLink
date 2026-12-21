@@ -630,15 +630,10 @@ public partial class MainWindow
         return (stars, label, brush);
     }
 
-    /// <summary>Короткое пояснение, почему оценка снижена (чтобы одна звезда не удивляла).</summary>
+    /// <summary>Короткое пояснение, почему оценка снижена (чтобы низкие звёзды не удивляли).</summary>
     private static string QualityNote(ProxyNode node, string? service)
     {
         var key = service?.Trim().ToLowerInvariant();
-        if (key == "youtube" && node.GooglevideoOk == false)
-        {
-            return " · видео-CDN YouTube не открылся";
-        }
-
         if ((key is null or "universal") && node.OpenDomains < 2)
         {
             return $" · открыто проверочных доменов: {node.OpenDomains}";
