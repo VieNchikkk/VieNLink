@@ -67,11 +67,8 @@ public partial class MainWindow : Window
     /// сервиса, чтобы было реальное переподключение. Сбрасывается при отключении
     /// и выборе конкретного сервера в списке.</summary>
     private string? _activeService;
-    private DateTime _lastServiceUpgradeUtc;
-    private int _serviceUpgradeBusy;
 
-    /// <summary>Сервер, на который уже не удалось вернуться: не долбим его каждую минуту.</summary>
-    private readonly Dictionary<string, DateTime> _upgradeRetryAfter = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Служебные словари строк.</summary>
     private readonly Dictionary<string, NodeRow> _rowIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ObservableCollection<NodeRow>> _rowOwner = new(StringComparer.OrdinalIgnoreCase);
 

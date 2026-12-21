@@ -136,12 +136,6 @@ public sealed class TunnelService : VpnService
     /// </summary>
     internal static NodeStore.QuickService? ActiveService { get; set; }
 
-    private static int _upgradeBusy;
-    private static DateTime _lastUpgradeUtc;
-
-    /// <summary>Сервер, на который уже не удалось вернуться: не долбим его каждую минуту.</summary>
-    private static readonly Dictionary<string, DateTime> _upgradeRetryAfter = new(StringComparer.OrdinalIgnoreCase);
-
     private ParcelFileDescriptor? _tunDescriptor;
     private bool _tunDenied;
     private ConnectivityManager? _connectivity;
@@ -868,15 +862,16 @@ public sealed class TunnelService : VpnService
             }
 
             _healthFailures++;
-            AppLog.Write("health", $"Сервер не ответил ({_healthFailures}/2)");
-            if (_healthFailures < 2)
+            AppLog.Write("health", $"Сервер не ответил ({_healthFailures}/3)");
+            if (_healthFailures < 3)
             {
                 return;
             }
 
             _healthFailures = 0;
 
-            // Два провала подряд — сервер не открывает выбранный сайт, переключаемся.
+            // Три провала подряд — сервер не открывает выбранный сайт, переключаемся.
+            // Меньше — не переключаем: подключённый сервер остаётся, пока работает.
             // Статус и FailCount не меняем: проверка через активный туннель зависит
             // от маршрута (например, «только сайты из списка») и не доказывает смерть.
 
@@ -924,135 +919,6 @@ public sealed class TunnelService : VpnService
         finally
         {
             Volatile.Write(ref _healthBusy, 0);
-        }
-    }
-
-    /// <summary>
-    /// Проверка нашла сервер выбранного сервиса, а туннель работает через запасной
-    /// из другого сервиса. Возвращаемся на выбранный сервис: тёплым переключением,
-    /// если сервер уже в конфиге, иначе пересборкой конфига (короткий перезапуск ядра).
-    /// При ошибке остаёмся на прежнем рабочем сервере.
-    /// </summary>
-    internal static void MaybeReturnToActiveService()
-    {
-        if (ActiveService is not { } service ||
-            State != TunnelState.Running || IsBypassMode || !CoreRuntime.IsRunning)
-        {
-            return;
-        }
-
-        if (Interlocked.Exchange(ref _upgradeBusy, 1) == 1)
-        {
-            return;
-        }
-
-        try
-        {
-            var settings = NodeStore.Settings;
-            if (!settings.AutoFailover || settings.AutomationPaused)
-            {
-                return;
-            }
-
-            var selected = NodeStore.Selected;
-            if (selected is not null && NodeStore.OpenedFor(selected, service))
-            {
-                return;
-            }
-
-            // Не чаще раза в минуту: проверка обновляет десятки серверов подряд.
-            var now = DateTime.UtcNow;
-            if (now - _lastUpgradeUtc < TimeSpan.FromMinutes(1))
-            {
-                return;
-            }
-
-            var key = NodeStore.ServiceKey(service);
-            var loaded = CoreRuntime.LoadedTags;
-            var loadedPreferred = NodeFailover.Rank(
-                    NodeStore.Snapshot().Where(node => loaded.Contains(node.Tag)),
-                    key,
-                    now,
-                    settings.ConnectOnlyMine,
-                    filter: node => (selected is null || node.Id != selected.Id) &&
-                                    (!_upgradeRetryAfter.TryGetValue(node.Id, out var loadedRetry) ||
-                                     loadedRetry <= now))
-                .FirstOrDefault(node => NodeStore.OpenedFor(node, service));
-            if (loadedPreferred is not null)
-            {
-                _lastUpgradeUtc = now;
-                AppLog.Write("health",
-                    $"«{service}» снова доступен: «{loadedPreferred.Name}» — тёплое переключение");
-                _ = SwitchWarmAsync(loadedPreferred);
-                return;
-            }
-
-            // В конфиге нужного сервиса нет: пересобираем с приоритетом сервиса.
-            var preferred = NodeFailover.Rank(
-                    NodeStore.Snapshot(),
-                    key,
-                    now,
-                    settings.ConnectOnlyMine,
-                    filter: node => (selected is null || node.Id != selected.Id) &&
-                                    (!_upgradeRetryAfter.TryGetValue(node.Id, out var retryAt) ||
-                                     retryAt <= now))
-                .FirstOrDefault(node => NodeStore.OpenedFor(node, service));
-            var active = Active;
-            if (preferred is null || active is null)
-            {
-                return;
-            }
-
-            _lastUpgradeUtc = now;
-            NodeStore.Select(preferred);
-            var config = NodeStore.BuildTunnelConfig(
-                out var error, preferWorking: true, preferService: service);
-            if (config is null)
-            {
-                _upgradeRetryAfter[preferred.Id] = now.AddMinutes(15);
-                if (selected is not null)
-                {
-                    NodeStore.Select(selected);
-                }
-
-                AppLog.Write("health", "Возврат на выбранный сервис: " + error);
-                return;
-            }
-
-            AppLog.Write("health",
-                $"«{service}» снова доступен: «{preferred.Name}» — конфиг пересобран");
-            active.StartCore(config);
-            if (State != TunnelState.Running)
-            {
-                _upgradeRetryAfter[preferred.Id] = DateTime.UtcNow.AddMinutes(15);
-            }
-
-            UpdateNodeLabel(NodeStore.Selected?.DisplayDelay);
-        }
-        catch (Exception exception)
-        {
-            AppLog.Write("health", "Возврат на выбранный сервис не удался", exception);
-        }
-        finally
-        {
-            Volatile.Write(ref _upgradeBusy, 0);
-        }
-    }
-
-    private static async Task SwitchWarmAsync(ProxyNode node)
-    {
-        try
-        {
-            using var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret);
-            await api.SelectAsync(SingBoxConfigBuilder.SelectorTag, node.Tag, CancellationToken.None)
-                .ConfigureAwait(false);
-            NodeStore.Select(node);
-            UpdateNodeLabel(node.DisplayDelay);
-        }
-        catch (Exception exception)
-        {
-            _upgradeRetryAfter[node.Id] = DateTime.UtcNow.AddMinutes(15);
-            AppLog.Write("health", "Тёплое переключение на выбранный сервис не удалось", exception);
         }
     }
 

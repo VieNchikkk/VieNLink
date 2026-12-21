@@ -1405,9 +1405,10 @@ internal static class ProbeClient
 
         NodeStore.SaveNodes();
         // При работающем туннеле выбор сервера принадлежит службе: она переключает
-        // selector и следит за живостью. Фоновая проверка не должна менять выбор —
-        // иначе health-check проверяет тег, которого нет в конфиге, и «переключение
-        // сервера в фоне» не срабатывает.
+        // selector и следит за живостью. Фоновая проверка не должна менять выбор,
+        // а подключённый сервер остаётся, пока работает: никакого автовозврата
+        // на «выбранный сервис»/«лучший» после проверок. Переключение — только при
+        // сбое health-check (3 провала подряд) или вручную кнопкой «Дальше».
         var best = TunnelService.State == TunnelState.Running
             ? NodeStore.Selected
             : NodeStore.SelectBestWorking();
@@ -1415,10 +1416,6 @@ internal static class ProbeClient
             $"Результаты :probe: рабочих {working} из {result.Nodes.Count}, удалено {removed}, " +
             $"рабочих с провалом (остаются до {NodeLimits.RemoveAfterFailures}-го): {failedWorking}" +
             (best is null ? ", живых нет" : ", выбран " + best.Name));
-
-        // Если работаем на запасном сервере, а проверка нашла сервер выбранного
-        // сервиса — плавно возвращаемся на него (тёплое переключение или пересборка).
-        TunnelService.MaybeReturnToActiveService();
 
         return new NodeTestSummary(result.Nodes.Count, working, removed, result.Error,
             universal, youtube, telegram, discord, bestDomains, newWorking);

@@ -1193,18 +1193,19 @@ internal sealed class ProxyManager : IAsyncDisposable
                 {
                     _healthFailures++;
                     _nextHealthCheckUtc = DateTime.UtcNow.AddSeconds(Math.Min(120, 25 + _healthFailures * 12));
-                    // Два провала подряд: одиночный таймаут на загруженном канале не должен
-                    // дёргать подключение. Android использует то же правило.
-                    if (_healthFailures < 2)
+                    // Три провала подряд: одиночный таймаут на загруженном канале не должен
+                    // дёргать подключение, и подключённый сервер не меняем, пока он работает.
+                    // Android использует то же правило.
+                    if (_healthFailures < 3)
                     {
                         AppLog.Write("proxy",
-                            $"Сервер не открыл проверочный адрес (сбой {_healthFailures}/2) — проверю ещё раз");
+                            $"Сервер не открыл проверочный адрес (сбой {_healthFailures}/3) — проверю ещё раз");
                         return;
                     }
 
                     _healthFailures = 0;
                     AppLog.Write("proxy",
-                        "Сервер перестал открывать проверочный адрес (2 сбоя подряд) — нужно переключение");
+                        "Сервер перестал открывать проверочный адрес (3 сбоя подряд) — нужно переключение");
                     NodeUnhealthy?.Invoke(testedNode);
                     return;
                 }
