@@ -299,16 +299,31 @@ internal sealed class ProxyManager : IAsyncDisposable
                 var youtubeDelay = await youtubeTask;
                 var telegramDelay = await telegramTask;
 
-                if (universalDelay is null && youtubeDelay is null && telegramDelay is null && wasWorking)
+                // Повторная попытка при полном провале — для любого сервера (не только
+                // ранее рабочего): разовая заминка сети или занятость бесплатного сервера
+                // не должна записывать его в мёртвые. Точность важнее секунд ожидания.
+                if (universalDelay is null && youtubeDelay is null && telegramDelay is null)
                 {
-                    await Task.Delay(600, cancellationToken).ConfigureAwait(false);
-                    universalTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, UniversalTestUrl);
-                    youtubeTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, youtubeTarget);
-                    telegramTask = TestAnyDelayAsync(api, node.Tag, telegramTargets, probeTimeout, cancellationToken);
-                    await Task.WhenAll(universalTask, youtubeTask, telegramTask);
-                    universalDelay = await universalTask;
-                    youtubeDelay = await youtubeTask;
-                    telegramDelay = await telegramTask;
+                    try
+                    {
+                        await Task.Delay(600, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Партию отменили во время паузы.
+                    }
+
+                    if (!cancellationToken.IsCancellationRequested)
+                    {
+                        var retryTimeout = Math.Max(probeTimeout, 5000);
+                        universalTask = api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, UniversalTestUrl);
+                        youtubeTask = api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, youtubeTarget);
+                        telegramTask = TestAnyDelayAsync(api, node.Tag, telegramTargets, retryTimeout, cancellationToken);
+                        await Task.WhenAll(universalTask, youtubeTask, telegramTask);
+                        universalDelay = await universalTask;
+                        youtubeDelay = await youtubeTask;
+                        telegramDelay = await telegramTask;
+                    }
                 }
 
                 if (universalDelay is null && youtubeDelay is null && telegramDelay is null)
@@ -726,6 +741,8 @@ internal sealed class ProxyManager : IAsyncDisposable
 
         // Не больше четырёх запросов одновременно на сервер: иначе параллельные соединения
         // перегружают слабый бесплатный сервер, и он ложно показывает ноль доменов.
+        // googlevideo.com проверяем по рабочему адресу видео-CDN (redirector...): корневой
+        // googlevideo.com не отвечает, хотя видео идёт; иначе GooglevideoOk всегда false.
         using var limiter = new SemaphoreSlim(4);
         var tasks = domains
             .Select(async domain =>
@@ -734,7 +751,7 @@ internal sealed class ProxyManager : IAsyncDisposable
                 try
                 {
                     return await api.TestDelayAsync(
-                        tag, timeoutMs, cancellationToken, "https://" + domain + "/").ConfigureAwait(false);
+                        tag, timeoutMs, cancellationToken, ProbeUrlForDomain(domain)).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -751,9 +768,49 @@ internal sealed class ProxyManager : IAsyncDisposable
         var googlevideoIndex = Array.IndexOf(domains, "googlevideo.com");
         var discordDelay = discordIndex >= 0 ? results[discordIndex] : null;
         var googlevideoDelay = googlevideoIndex >= 0 ? results[googlevideoIndex] : null;
+
+        // «Тяжёлые» домены (видео-CDN и Discord) при первом таймауте проверяем ещё раз
+        // с большим таймаутом: один медленный ответ не должен портить оценку.
+        var retryTimeout = Math.Min(12000, Math.Max(timeoutMs, 5000) + 3000);
+        if (googlevideoDelay is null)
+        {
+            try { await Task.Delay(400, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            if (!cancellationToken.IsCancellationRequested && googlevideoIndex >= 0)
+            {
+                googlevideoDelay = await api.TestDelayAsync(
+                    tag, retryTimeout, cancellationToken, ProbeUrlForDomain("googlevideo.com")).ConfigureAwait(false);
+                if (googlevideoDelay is not null)
+                {
+                    open++;
+                }
+            }
+        }
+
+        if (discordDelay is null)
+        {
+            try { await Task.Delay(400, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            if (!cancellationToken.IsCancellationRequested && discordIndex >= 0)
+            {
+                discordDelay = await api.TestDelayAsync(
+                    tag, retryTimeout, cancellationToken, ProbeUrlForDomain("discord.com")).ConfigureAwait(false);
+                if (discordDelay is not null)
+                {
+                    open++;
+                }
+            }
+        }
+
         return (open, discordDelay is not null, discordDelay,
             googlevideoDelay is not null, googlevideoDelay);
     }
+
+    /// <summary>Рабочий URL для проверки домена: у googlevideo.com — адрес видео-CDN.</summary>
+    private static string ProbeUrlForDomain(string domain) =>
+        string.Equals(domain, "googlevideo.com", StringComparison.OrdinalIgnoreCase)
+            ? "https://redirector.googlevideo.com/generate_204"
+            : "https://" + domain + "/";
 
     /// <summary>Атомарно поднимает максимум: нужно для прогресса по потокам.</summary>
     private static void RaiseMax(ref int target, int value)
@@ -1187,7 +1244,10 @@ internal sealed class ProxyManager : IAsyncDisposable
                 // нажать «Дальше» и выбрать другой. Сбой старого сервера не должен
                 // удалять только что выбранный рабочий.
                 var testedNode = CurrentNode;
-                var healthy = await VerifyAnyThroughProxyAsync(CancellationToken.None, _probeUrls);
+                // Проверяем Cloudflare и сервис, который сервер уже открывал: достаточно,
+                // чтобы открылся хотя бы один адрес (один заблокированный домен — не смерть).
+                var healthUrls = _probeUrls ?? (testedNode is not null ? VerificationUrls(testedNode) : null);
+                var healthy = await VerifyAnyThroughProxyAsync(CancellationToken.None, healthUrls);
                 if (!healthy && IsConnected && testedNode is not null &&
                     ReferenceEquals(CurrentNode, testedNode))
                 {

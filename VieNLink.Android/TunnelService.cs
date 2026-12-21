@@ -838,6 +838,13 @@ public sealed class TunnelService : VpnService
 
                 delay = await api.TestDelayAsync(selected.Tag, 5000, CancellationToken.None,
                     probeUrl).ConfigureAwait(false);
+                if (delay is null && route.SiteRouteMode != SiteRouteMode.OnlyListed)
+                {
+                    // Второй проверочный адрес: один неответивший домен (SSL/блокировка)
+                    // не должен считаться смертью сервера. Жив, если открылся хоть один.
+                    delay = await api.TestDelayAsync(selected.Tag, 5000, CancellationToken.None,
+                        "https://www.youtube.com/generate_204").ConfigureAwait(false);
+                }
             }
 
             // Пока шёл запрос, пользователь мог нажать «Дальше» — сбой старого сервера

@@ -96,7 +96,10 @@ internal static class NodeTester
 
     private static (string Service, string Url)[] BuildFullProbes() =>
         TlsHello.VerificationDomains
-            .Select(domain => (domain, "https://" + domain + "/"))
+            .Select(domain => (domain,
+                domain == "googlevideo.com"
+                    ? "https://redirector.googlevideo.com/generate_204"
+                    : "https://" + domain + "/"))
             .ToArray();
 
     private static int _running;
@@ -271,6 +274,37 @@ internal static class NodeTester
                     var universalDelay = results
                         .FirstOrDefault(result => result.Service == "Cloudflare").delay;
                     var youtubeDelay = BestDelay(results, "YouTube");
+
+                    // Повторная попытка при полном провале — для любого сервера, а не только
+                    // ранее рабочего: один таймаут на загруженном канале не должен делать
+                    // рабочий сервер мёртвым или отправлять его в отсев.
+                    if (!anyOpened && !cancellationToken.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            await Task.Delay(600, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            // Партию отменили во время паузы.
+                        }
+
+                        if (!cancellationToken.IsCancellationRequested)
+                        {
+                            var retryTimeout = Math.Max(WorkingTimeoutMs, 5000);
+                            results = await Task.WhenAll(ProbeUrls.Select(async probe =>
+                            {
+                                var delay = await api.TestDelayAsync(
+                                        node.Tag, retryTimeout, cancellationToken, probe.Url)
+                                    .ConfigureAwait(false);
+                                return (probe.Service, delay);
+                            })).ConfigureAwait(false);
+                            anyOpened = results.Any(result => result.delay is not null);
+                            universalDelay = results
+                                .FirstOrDefault(result => result.Service == "Cloudflare").delay;
+                            youtubeDelay = BestDelay(results, "YouTube");
+                        }
+                    }
 
                     var wasWorking = node.Status == NodeStatus.Working;
                     node.TriedAtUtc = DateTime.UtcNow;
@@ -543,21 +577,23 @@ internal static class NodeTester
                     probes = ProbeUrls;
                 }
 
-                async Task<(string Service, int? delay)[]> ProbeOnceAsync() =>
+                async Task<(string Service, int? delay)[]> ProbeOnceAsync(int timeout) =>
                     await Task.WhenAll(probes.Select(async probe =>
                     {
-                        var delay = await api.TestDelayAsync(node.Tag, probeTimeout, nodeToken, probe.Url)
+                        var delay = await api.TestDelayAsync(node.Tag, timeout, nodeToken, probe.Url)
                             .ConfigureAwait(false);
                         return (probe.Service, delay);
                     })).ConfigureAwait(false);
 
-                var results = await ProbeOnceAsync().ConfigureAwait(false);
+                var results = await ProbeOnceAsync(probeTimeout).ConfigureAwait(false);
 
                 var anyOpened = results.Any(result => result.delay is not null);
                 var universalDelay = results
                     .FirstOrDefault(result => result.Service == "Cloudflare").delay;
 
-                if (!anyOpened && wasWorking && !nodeToken.IsCancellationRequested)
+                // Повтор при полном провале — для любого сервера (а не только ранее
+                // рабочего): один таймаут не должен браковать живой сервер.
+                if (!anyOpened && !nodeToken.IsCancellationRequested)
                 {
                     try
                     {
@@ -570,7 +606,7 @@ internal static class NodeTester
 
                     if (!nodeToken.IsCancellationRequested)
                     {
-                        results = await ProbeOnceAsync().ConfigureAwait(false);
+                        results = await ProbeOnceAsync(Math.Max(probeTimeout, 5000)).ConfigureAwait(false);
                         anyOpened = results.Any(result => result.delay is not null);
                         universalDelay = results
                             .FirstOrDefault(result => result.Service == "Cloudflare").delay;
@@ -1181,13 +1217,15 @@ internal static class NodeTester
     {
         // Не больше четырёх запросов одновременно на сервер: 18 параллельных соединений
         // перегружают слабый бесплатный сервер, и он ложно показывает ноль доменов.
+        // Таймаут не меньше 5 с: при задержке сервера 300–500 мс трёх секунд не хватает.
         using var limiter = new SemaphoreSlim(4);
+        var effectiveTimeout = Math.Max(timeoutMs, 5000);
         var tasks = FullProbes.Select(async probe =>
         {
             await limiter.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                return await api.TestDelayAsync(tag, timeoutMs, cancellationToken, probe.Url)
+                return await api.TestDelayAsync(tag, effectiveTimeout, cancellationToken, probe.Url)
                     .ConfigureAwait(false);
             }
             finally
