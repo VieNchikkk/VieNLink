@@ -236,7 +236,12 @@ public sealed class NodesActivity : BaseActivity
             var checkedText = summary.LastChecked is null
                 ? "проверок ещё не было"
                 : "проверено " + summary.LastChecked.Value.ToLocalTime().ToString("dd.MM HH:mm");
-            _detail.Text = $"Доступ: универсальный {summary.Universal}, YouTube {summary.Youtube}, Telegram {summary.Telegram}, Discord {summary.Discord}\n" +
+            // На ТВ проверяются только Zona и YouTube — Telegram и Discord там не нужны.
+            var accessLine = DeviceProfile.IsTelevision
+                ? $"Доступ: Zona {summary.Universal}, YouTube {summary.Youtube}\n"
+                : $"Доступ: универсальный {summary.Universal}, YouTube {summary.Youtube}, " +
+                  $"Telegram {summary.Telegram}, Discord {summary.Discord}\n";
+            _detail.Text = accessLine +
                            $"Всего рабочих: {summary.Working} · доступных: {summary.Available} · мои подписки: {summary.Mine} · " +
                            $"лимит {NodeStore.Settings.MaxTotalNodes} · " +
                            $"макс. доменов {summary.BestDomains} · {checkedText}";

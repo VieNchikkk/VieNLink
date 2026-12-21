@@ -18,6 +18,16 @@
   только runtime без SDK); у `publish-installer.ps1` появился `-AllowRunning`.
 - Android: `publish-android.ps1` использует общий `build\signing-backup.ps1`; в AGENTS.md
   добавлен раздел «Новый ПК и ключи подписи» (окружение, `gh auth login`, ключи).
+- **ТВ-сборка (Android TV): та же логика, что на телефоне, но только нужное для ТВ.**
+  `ProbeProfile` больше не занижает квоты и интервалы: `MinWorking`/`MinWorkingPerService` —
+  20/20 (Zona и YouTube), стартовая партия 150, перепроверка рабочих 20 за такт (такт 1 мин),
+  поиск новых 10/2 мин, фоновое обслуживание раз в 30 мин. Партия проверки — 200 (как на
+  телефоне, ручная проверка 5 × 200 покрывает весь лимит 1000), `NodeTester.Concurrency`
+  на ТВ — 12 из-за слабого CPU. Проверяются только Zona (универсальный доступ) и YouTube,
+  без Telegram/Discord/MTProto, полного списка доменов и веб-автопоиска; итоги и сводка
+  на ТВ показывают только Zona/YouTube, переключатель MTProto в настройках скрыт.
+  ТВ-сборка: `publish-android.ps1 -TvBuild -NoAot -Abi armeabi-v7a` →
+  `VieNLink-1.3.78-tv-arm32.apk` (версия 1.3.78, versionCode 10378).
 
 ## 1.3.77 — Android, 21.12.2026
 

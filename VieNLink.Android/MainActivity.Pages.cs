@@ -132,7 +132,9 @@ public sealed partial class MainActivity
 
         page.AddView(Ui.Section(this, "Как это работает", P));
         var how = Ui.Card(P, this);
-        how.AddView(Bullet("1. Серверы собираются из открытых списков, подписок и каналов Telegram."));
+        how.AddView(Bullet(DeviceProfile.IsTelevision
+            ? "1. Серверы собираются из открытых списков и подписок."
+            : "1. Серверы собираются из открытых списков, подписок и каналов Telegram."));
         how.AddView(Bullet("2. Каждый сервер проверяется запросом через сам сервер: задержка = сайт реально открылся."));
         how.AddView(Bullet("3. Лучший — тот, кто открывает больше заблокированных доменов, затем быстрейший."));
         how.AddView(Bullet("4. Список серверов скрыт: приложение выбирает и меняет сервер само."));
@@ -518,7 +520,9 @@ public sealed partial class MainActivity
             "Сводка, проверка и выбор сервера",
             () => Open(typeof(NodesActivity)), P.Universal);
         AddTile(page, Resource.Drawable.ic_sources, "Источники",
-            $"{sources} шт. · подписки, списки и Telegram-каналы",
+            DeviceProfile.IsTelevision
+                ? $"{sources} шт. · подписки и списки"
+                : $"{sources} шт. · подписки, списки и Telegram-каналы",
             () => Open(typeof(SourcesActivity)), P.Accent);
         AddTile(page, Resource.Drawable.ic_tunnel, "Туннелирование",
             "Маршрутизация по доменам и приложениям",
@@ -548,8 +552,11 @@ public sealed partial class MainActivity
         Ui.Add(page, export, 8);
 
         var auto = Ui.Banner(P, this, P.Accent, "Работает само",
-            "Фоновое обслуживание раз в 30 минут обновляет устаревшие источники, собирает MTProto " +
-            "и удаляет нерабочие записи. Проверка серверов идёт в отдельном процессе :probe.");
+            DeviceProfile.IsTelevision
+                ? "Фоновое обслуживание раз в 30 минут обновляет устаревшие источники " +
+                  "и удаляет нерабочие записи. Проверка серверов идёт в отдельном процессе :probe."
+                : "Фоновое обслуживание раз в 30 минут обновляет устаревшие источники, собирает MTProto " +
+                  "и удаляет нерабочие записи. Проверка серверов идёт в отдельном процессе :probe.");
         Ui.Add(page, auto, 14);
 
         return page;
@@ -567,10 +574,14 @@ public sealed partial class MainActivity
     /// <summary>Подпись итога проверки — общая для «Инструментов» и экрана «Серверы».</summary>
     internal static string DescribeTestResult(NodeTestSummary summary) => summary.Error is not null
         ? summary.Error
-        : $"Проверено {summary.Tested}: рабочих {summary.Working} " +
-          $"(универс. {summary.Universal}, YouTube {summary.Youtube}, " +
-          $"Telegram {summary.Telegram}, Discord {summary.Discord}), " +
-          $"лучший открывает доменов {summary.BestDomains}, удалено {summary.Removed}";
+        : DeviceProfile.IsTelevision
+            ? $"Проверено {summary.Tested}: рабочих {summary.Working} " +
+              $"(Zona {summary.Universal}, YouTube {summary.Youtube}), " +
+              $"лучший открывает доменов {summary.BestDomains}, удалено {summary.Removed}"
+            : $"Проверено {summary.Tested}: рабочих {summary.Working} " +
+              $"(универс. {summary.Universal}, YouTube {summary.Youtube}, " +
+              $"Telegram {summary.Telegram}, Discord {summary.Discord}), " +
+              $"лучший открывает доменов {summary.BestDomains}, удалено {summary.Removed}";
 
     /// <summary>
     /// Автопоиск новых источников. Строки состояния на странице больше нет —

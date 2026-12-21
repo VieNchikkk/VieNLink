@@ -152,10 +152,14 @@ public sealed class SettingsActivity : BaseActivity
                 settings.IdleTestEnabled = value;
                 android.AutoProbe = value;
             });
-        AddAutomationToggle(page, "Автосбор и проверка MTProto",
-            "Читать каналы Telegram через RSS-зеркала и проверять MTProto-прокси.",
-            android.AutoMtProto,
-            value => android.AutoMtProto = value);
+        if (!DeviceProfile.IsTelevision)
+        {
+            // На телевизоре Telegram нет: MTProto не собирается и переключатель не нужен.
+            AddAutomationToggle(page, "Автосбор и проверка MTProto",
+                "Читать каналы Telegram через RSS-зеркала и проверять MTProto-прокси.",
+                android.AutoMtProto,
+                value => android.AutoMtProto = value);
+        }
         AddAutomationToggle(page, "Автопереключение при сбое сервера",
             "Переключаться на запасной сервер, если текущий перестал открывать сайт.",
             settings.AutoFailover,

@@ -16,8 +16,7 @@ internal static class ProbeScheduler
     /// <summary>Сколько партий по 150 серверов проверять за такт, пока нет сервера для YouTube.</summary>
     private const int YouTubeBatches = 2;
 
-    /// <summary>Сколько рабочих серверов перепроверять за минутный такт
-    /// (на телевизоре меньше — см. <see cref="ProbeProfile.RecheckBatch"/>).</summary>
+    /// <summary>Сколько рабочих серверов перепроверять за минутный такт.</summary>
     private static int RecheckBatch => ProbeProfile.RecheckBatch;
 
     private static Timer? _timer;

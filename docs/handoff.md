@@ -189,6 +189,24 @@
   большим `OpenDomains`, затем самые свежие по `LastSeenUtc` — старые непроверенные
   вытесняются, при следующей загрузке источников приоритет у свежих серверов.
   `SelfTest` проверяет миграцию схемы 3→5 и 4→5.
+- **ТВ-логика как на телефоне, только нужное для ТВ (21.12.2026):** `ProbeProfile` больше
+  не занижает квоты/интервалы для ТВ (`MinWorking`/`MinWorkingPerService` 20/20, старт 150,
+  перепроверка 20/такт, такт 1 мин, поиск 10/2 мин, обслуживание 30 мин);
+  `NodeTester.MaxBatch` = 200 и на ТВ (ручная проверка 5 × 200 = 1000 — весь лимит),
+  `Concurrency` на ТВ 12 (слабый CPU). Проверяются только Zona и YouTube (без
+  Telegram/Discord/MTProto, полного списка доменов и веб-автопоиска); `NodesActivity` и
+  `DescribeTestResult` на ТВ показывают только Zona/YouTube; в `SettingsActivity` скрыт
+  переключатель MTProto; тексты на ТВ без Telegram/MTProto.
+- **Релиз 1.3.78 (21.12.2026):** собраны и опубликованы pre-release:
+  `v1.3.78-beta` (Windows: `VieNLink-1.3.78-setup.exe` — SHA-256 `4C0C5A78…`,
+  `VieNLink-1.3.78-win-x64.zip` — `96A20DFC…`, `SHA256SUMS.txt`),
+  `v1.3.78-android` (`VieNLink-1.3.78-phone.apk` — `FC5C5B18…`, `.apk.sha256`),
+  `v1.3.78-android-tv` (`VieNLink-1.3.78-tv-arm32.apk` — `3F5E1F70…`, `.apk.sha256`).
+  APK подписаны ключом `bde48b2f…`; Windows setup/exe — `CN=VieN` (`BCA07B1E…`).
+  Установлено: ПК — setup.exe 1.3.78 в `H:\VieNLink` (тихая установка с `/DIR`,
+  FileVersion 1.3.78.0, запущен `--minimized`), RMX5120 — phone APK 1.3.78
+  (`versionCode 10378`, `adb install -r` поверх 1.3.77, данные сохранены,
+  приложение запущено). ТВ-APK не устанавливался (устройство не подключено).
 - **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
   `seed.txt`/`sources-seed.json` (сразу рабочие с задержкой и проверенные источники);
   проверить «Отсев → Перепроверить всё» на доменных серверах (без `DNS query loopback`);

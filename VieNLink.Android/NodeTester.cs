@@ -23,9 +23,11 @@ internal static class NodeTester
     /// <summary>
     /// За один прогон проверяем не весь список: мобильный канал слабее, а каждый запрос
     /// идёт через сервер и тратит его трафик. 200 — крупнее партия, значит меньше
-    /// холодных запусков процесса :probe и меньше нагрузки на телефон.
+    /// холодных запусков процесса :probe и меньше нагрузки на телефон. На ТВ партия та же
+    /// (200, ручная проверка 5 × 200 = 1000 — весь лимит списка), но одновременных
+    /// проверок чуть меньше (12 вместо 16) из-за слабого CPU.
     /// </summary>
-    public static int MaxBatch => DeviceProfile.IsTelevision ? 120 : 200;
+    public static int MaxBatch => 200;
 
     public static int Concurrency => DeviceProfile.IsTelevision ? 12 : 16;
     public const int TimeoutMs = 3000;
@@ -287,7 +289,8 @@ internal static class NodeTester
 
                         // Сколько всего заблокированных доменов открывается: главный показатель
                         // качества сервера. Считаем только у живых, иначе это 18 таймаутов впустую.
-                        // На ТВ полный список не гоняем — это минуты на партию.
+                        // На ТВ полный список доменов не гоняем — это минуты на партию
+                        // (проверяются только Zona и YouTube, см. BuildProbeUrls).
                         node.OpenDomains = DeviceProfile.IsTelevision
                             ? 0
                             : await CountOpenDomainsAsync(api, node.Tag, cancellationToken)
