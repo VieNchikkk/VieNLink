@@ -260,8 +260,14 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   Релизы браузера пока **не публикуются** (решение владельца), сборка только локально.
 - Android: `build\publish-android.ps1` (подписанный APK + `.apk.sha256`). Магазинных сборок
   (RuStore/Google Play) в проекте нет — они удалены 16.12.2026, приложение ставится вручную.
-- Теги: `v<версия>-beta` (Windows) и `v<версия>-android`; релизы — pre-release с assets
-  (`setup.exe`, ZIP, `SHA256SUMS.txt`; APK + `.apk.sha256`).
+- Теги: `v<версия>-beta` (Windows) и `v<версия>-android` (+ `v<версия>-android-tv`); релизы —
+  pre-release с assets (`setup.exe`, ZIP, `SHA256SUMS.txt`; APK + `.apk.sha256`).
+- **На GitHub хранить только последние 5 версий.** После публикации новой версии старые
+  релизы и их теги (Windows, Android, Android TV — всё, что относится к версиям старше пятой
+  от текущей) удалять: `gh release delete <tag> --yes --cleanup-tag` и `git push origin --delete <tag>`.
+  Одна версия = один номер (1.3.87) со всеми её платформенными релизами/тегами. Пример:
+  при выходе 1.3.91 остаются версии 1.3.87–1.3.91 (5 версий), 1.3.86 и раньше удаляются.
+  Сейчас на GitHub оставлена только 1.3.87 (после полной очистки старых).
 - GitHub в РФ часто недоступен: зеркала `ghfast.top`, `gh-proxy.com`; API-лимит — резервная
   atom-лента. Windows-обновлятор пропускает релизы без `setup.exe`.
 - Android-обновление: `releases?per_page=30` (не `latest`), выбор максимальной версии с APK,
