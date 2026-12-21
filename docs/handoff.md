@@ -312,6 +312,18 @@
   `71300858…`, win-x64.zip `C0071943…`), `v1.3.87-android` (phone.apk `54EE067E…`),
   `v1.3.87-android-tv` (tv-arm32.apk `D7314289…`); старые релизы/теги 1.3.86 удалены
   с GitHub (осталась только 1.3.87).
+- **1.3.88 (Windows, Android, Android TV, 22.12.2026): кнопка сервиса подключает сервер из
+  счётчика.** Счётчик сервиса (Telegram и др.) считает все рабочие с доступом (включая не
+  свежие/с провалом), а подключение требовало свежей проверки — при занятом `:probe`/скрытом
+  ядре кнопка отвечала «нет проверенных». Добавлен `NodeStore.PickAnyForService` (Android) и
+  fallback в `PickVerifiedAsync`, `MainActivity.ConnectServiceAsync`/`FindNodeForServiceAsync`,
+  `TelegramActivity.ConnectTelegramViaNodeAsync`; на ПК — `FindNodeForServiceAsync` и
+  `OnQuickServiceClick` берут любой рабочий с доступом к сервису. Установлено: ПК
+  `H:\VieNLink` 1.3.88.0 (`--minimized`), RMX5120 1.3.88 (`versionCode 10388`); на
+  `192.168.0.157:5555` — второй RMX5120 (TV-APK не подходит по ABI, не ставился). Релизы:
+  `v1.3.88-beta` (setup.exe `64477668…`, win-x64.zip `844F6ED1…`), `v1.3.88-android`
+  (phone.apk `0FEC8B82…`), `v1.3.88-android-tv` (tv-arm32.apk `0900AEBD…`); старые
+  релизы/теги 1.3.87 удалены (на GitHub только 1.3.88).
 - **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
   `seed.txt`/`sources-seed.json` (сразу рабочие с задержкой и проверенные источники);
   проверить «Отсев → Перепроверить всё» на доменных серверах (без `DNS query loopback`);
