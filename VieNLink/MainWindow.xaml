@@ -76,7 +76,7 @@
                                 <Border Background="{DynamicResource AccentSurfaceBrush}"
                                         BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Доступно для подключения сейчас: рабочие, чья последняя удачная проверка прошла не позже часа назад и по которым нет подтверждённого провала. Если быстрых (до 2000 мс) не меньше 20, показываются только быстрые; медленные остаются в списке. По этому числу считаются значки сервисов; если свежих нет, эти же серверы проверяются для подключения">
+                                        ToolTip="Рабочие серверы в списке (все со статусом «рабочий»). Для подключения прямо сейчас выбираются лучшие из свежих и быстрых; сколько доступно — в окне «Серверы»">
                                     <StackPanel Orientation="Horizontal">
                                         <Viewbox Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center">
                                             <Path Width="24" Height="24" Stretch="Uniform"
@@ -88,13 +88,13 @@
                                     </StackPanel>
                                 </Border>
                                 <TextBlock x:Name="HeaderNodesText" Style="{StaticResource HintText}"
-                                           Text="доступно из 0 серверов" VerticalAlignment="Center" Margin="0,0,10,0"
-                                           ToolTip="Всего серверов в списке: рабочие + непроверенные. Щит слева показывает, сколько из них доступно для подключения сейчас: быстрые с проверкой не старше часа; если быстрых меньше 20 — все доступные" />
+                                           Text="рабочих из 0 серверов" VerticalAlignment="Center" Margin="0,0,10,0"
+                                           ToolTip="Всего серверов в списке: рабочие + непроверенные. Щит слева показывает, сколько из них рабочих" />
 
                                 <Border Background="{DynamicResource YouTubeSurfaceBrush}"
                                         BorderBrush="{DynamicResource YouTubeBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Рабочие серверы с доступом к YouTube (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
+                                        ToolTip="Рабочие серверы с доступом к YouTube. Один сервер может входить в несколько значков — число на каждом значке самостоятельное">
                                     <StackPanel Orientation="Horizontal">
                                         <Viewbox Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center">
                                             <Canvas Width="24" Height="24">
@@ -111,7 +111,7 @@
                                 <Border Background="{DynamicResource DiscordSurfaceBrush}"
                                         BorderBrush="{DynamicResource DiscordBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Рабочие серверы с доступом к Discord (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
+                                        ToolTip="Рабочие серверы с доступом к Discord. Один сервер может входить в несколько значков — число на каждом значке самостоятельное">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"
                                               Fill="{DynamicResource DiscordBrush}" Margin="0,0,3,0"
@@ -124,7 +124,7 @@
                                 <Border Background="{DynamicResource TelegramSurfaceBrush}"
                                         BorderBrush="{DynamicResource TelegramBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Рабочие серверы с доступом к Telegram (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
+                                        ToolTip="Рабочие серверы с доступом к Telegram. Один сервер может входить в несколько значков — число на каждом значке самостоятельное">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"
                                               Fill="{DynamicResource TelegramBrush}" Margin="0,0,3,0"
@@ -137,7 +137,7 @@
                                 <Border Background="{DynamicResource UniversalSurfaceBrush}"
                                         BorderBrush="{DynamicResource UniversalBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2"
-                                        ToolTip="Рабочие серверы с универсальным доступом (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
+                                        ToolTip="Рабочие серверы с универсальным доступом. Один сервер может входить в несколько значков — число на каждом значке самостоятельное">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"
                                               Fill="{DynamicResource UniversalBrush}" Margin="0,0,3,0"

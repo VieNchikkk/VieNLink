@@ -490,16 +490,12 @@ public partial class MainWindow
         var onlyMine = _settings.ConnectOnlyMine;
         var total = 0;
         var working = 0;
-        var countable = 0;
         var slowCountable = 0;
         var failedWorking = 0;
         var fresh = 0;
         var fastFresh = 0;
         var fastCountable = 0;
-        var fastUniversal = 0;
-        var fastYoutube = 0;
-        var fastTelegram = 0;
-        var fastDiscord = 0;
+        var countable = 0;
         var universal = 0;
         var youtube = 0;
         var telegram = 0;
@@ -518,6 +514,29 @@ public partial class MainWindow
                 if (node.FailCount > 0)
                 {
                     failedWorking++;
+                }
+
+                // Значки сервисов — это число РАБОЧИХ серверов с доступом к сервису
+                // (каждый значок самостоятельный: один сервер может открывать
+                // несколько сервисов, поэтому значки не складываются).
+                if (NodeAvailability.OpenedFor(node, "universal"))
+                {
+                    universal++;
+                }
+
+                if (NodeAvailability.OpenedFor(node, "youtube"))
+                {
+                    youtube++;
+                }
+
+                if (NodeAvailability.OpenedFor(node, "telegram"))
+                {
+                    telegram++;
+                }
+
+                if (NodeAvailability.OpenedFor(node, "discord"))
+                {
+                    discord++;
                 }
             }
 
@@ -559,58 +578,20 @@ public partial class MainWindow
             {
                 bestDomains = node.OpenDomains;
             }
-
-            if (NodeAvailability.OpenedFor(node, "universal"))
-            {
-                universal++;
-                if (fast)
-                {
-                    fastUniversal++;
-                }
-            }
-
-            if (NodeAvailability.OpenedFor(node, "youtube"))
-            {
-                youtube++;
-                if (fast)
-                {
-                    fastYoutube++;
-                }
-            }
-
-            if (NodeAvailability.OpenedFor(node, "telegram"))
-            {
-                telegram++;
-                if (fast)
-                {
-                    fastTelegram++;
-                }
-            }
-
-            if (NodeAvailability.OpenedFor(node, "discord"))
-            {
-                discord++;
-                if (fast)
-                {
-                    fastDiscord++;
-                }
-            }
         }
 
-        // Медленные серверы (задержка выше порога) в значки не берём, пока быстрых
-        // хватает квоты: иначе значок обещает сервер, с которым всё открывается
-        // за 3–5 секунд. Сами серверы остаются в списке и участвуют в подключении.
+        // «Доступно» для подключения сейчас — быстрые рабочие без подтверждённого
+        // провала (если быстрых меньше квоты — все доступные). Медленные остаются
+        // в списке и могут подключаться, но в это число не входят.
         var fastOnly = fastCountable >= NodeLimits.MinWorkingNodes;
         if (fastOnly)
         {
             countable = fastCountable;
             fresh = fastFresh;
-            universal = fastUniversal;
-            youtube = fastYoutube;
-            telegram = fastTelegram;
-            discord = fastDiscord;
         }
 
+        // Значки сервисов — число рабочих серверов с доступом к сервису (каждый значок
+        // самостоятельный; один сервер может открывать несколько сервисов).
         UniversalNodeCount = universal;
         YoutubeNodeCount = youtube;
         TelegramNodeCount = telegram;
@@ -623,23 +604,22 @@ public partial class MainWindow
                                 $"(проверены за {recheckMinutes} мин)";
         if (NodesAccessText is not null)
         {
-            NodesAccessText.Text = $"Доступ: универс. {universal}, YouTube {youtube} " +
+            NodesAccessText.Text = $"Рабочие с доступом: универс. {universal}, YouTube {youtube} " +
                                    $"Telegram {telegram}, Discord {discord} · " +
                                    $"лучший открывает доменов {bestDomains}";
         }
 
         // Постоянная строка в шапке: её не перетирают ход проверки и сообщения операций.
-        // Щит и числа под иконками сервисов — рабочие серверы с последней удачной проверкой.
+        // Щит — сколько рабочих серверов в списке; значки сервисов — сколько из них
+        // открывают сервис.
         if (HeaderWorkingText is not null)
         {
-            HeaderWorkingText.Text = countable.ToString();
+            HeaderWorkingText.Text = working.ToString();
         }
 
         if (HeaderNodesText is not null)
         {
-            // «доступно из N серверов» рядом со щитом: щит показывает число доступных
-            // для подключения сейчас (чаще всего быстрых), а не все записи в списке.
-            HeaderNodesText.Text = $"доступно из {total} серверов";
+            HeaderNodesText.Text = $"рабочих из {total} серверов";
         }
 
         if (HeaderYoutubeText is not null)
