@@ -117,8 +117,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   остаётся до `NodeLimits.MaxPerEndpoint` (4) вариантов; результаты проверок переносятся только
   между точными дублями.
 - Свежесть данных: `LastSeenUtc` при сборе; в кэше удаляются не встречавшиеся дольше
-  `KeepUnseenNodeDays` (7). Лимит списка `NodeLimits.DefaultMaxTotal` (5000), из Telegram —
-  посты за `TelegramText.FreshHours` (48 ч).
+  `KeepUnseenNodeDays` (7). Лимит списка `NodeLimits.DefaultMaxTotal` (1000 — и ПК, и Android,
+  было 5000; на ТВ тоже 1000), из Telegram — посты за `TelegramText.FreshHours` (48 ч).
+  При переполнении `NodeLimits.Trim` оставляет личные, рабочие/проверенные, не из медленных
+  источников, с большим `OpenDomains`, затем самые свежие по `LastSeenUtc`; при следующей
+  загрузке источников новые свежие серверы вытесняют старые непроверенные.
 - Чёрный список источников (`sources-blacklist.json`, `SourceBlacklist`): ручная блокировка
   навсегда, автоматическая — мягкая на 30 дней. Причины `barren`/`mirror`/`gone`/`manual`;
   ключи — URL, репозиторий (GitHub/GitLab/Gitee) и «семейство» ежедневных URL с датой.

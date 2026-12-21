@@ -55,6 +55,20 @@ internal static class SettingsUpgrade
             changed = true;
         }
 
+        if (settings.SchemaVersion < 5)
+        {
+            // Список ограничен 1000 серверами (и на ПК, и на Android): меньше старых
+            // записей в кэше — при переполнении и следующей загрузке источников
+            // приоритет у более свежих серверов.
+            if (settings.MaxTotalNodes > NodeLimits.DefaultMaxTotal)
+            {
+                settings.MaxTotalNodes = NodeLimits.DefaultMaxTotal;
+            }
+
+            settings.SchemaVersion = 5;
+            changed = true;
+        }
+
         if (settings.SchemaVersion > SchemaVersions.Settings)
         {
             AppLog.Write("settings",

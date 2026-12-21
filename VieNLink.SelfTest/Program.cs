@@ -2884,7 +2884,13 @@ internal static class Program
         var capped = new AppSettings { SchemaVersion = 3, MaxTotalNodes = 12000 };
         SettingsUpgrade.Apply(capped);
         Check(capped.MaxTotalNodes == NodeLimits.DefaultMaxTotal && capped.SchemaVersion == SchemaVersions.Settings,
-            "настройки: список ограничен 5000");
+            "настройки: список ограничен 1000");
+
+        var cappedFromFour = new AppSettings { SchemaVersion = 4, MaxTotalNodes = 5000 };
+        SettingsUpgrade.Apply(cappedFromFour);
+        Check(cappedFromFour.MaxTotalNodes == NodeLimits.DefaultMaxTotal &&
+              cappedFromFour.SchemaVersion == SchemaVersions.Settings,
+            "настройки: схема 4 с лимитом 5000 мигрирует на 1000");
 
         Console.WriteLine("MTProto:");
 
