@@ -196,12 +196,18 @@
   `Concurrency` на ТВ 12 (слабый CPU). Проверяются только Zona и YouTube (без
   Telegram/Discord/MTProto, полного списка доменов и веб-автопоиска); `NodesActivity` и
   `DescribeTestResult` на ТВ показывают только Zona/YouTube; в `SettingsActivity` скрыт
-  переключатель MTProto; тексты на ТВ без Telegram/MTProto.
+  переключатель MTProto; тексты на ТВ без Telegram/MTProto. Дополнительно на ТВ скрыты:
+  секция Telegram-прокси и кнопка «Собрать Telegram-прокси» в `SourcesActivity`, метрики,
+  фильтры и бейджи Telegram/Discord в `RejectedActivity`, Telegram-упоминания в `AboutActivity`
+  и `RunDiscoveryAsync`; в `NodesActivity`/`DescribeTestResult` на ТВ убраны «макс. доменов»
+  и «лучший открывает доменов» (на ТВ `OpenDomains` не считается).
 - **Релиз 1.3.78 (21.12.2026):** собраны и опубликованы pre-release:
   `v1.3.78-beta` (Windows: `VieNLink-1.3.78-setup.exe` — SHA-256 `4C0C5A78…`,
   `VieNLink-1.3.78-win-x64.zip` — `96A20DFC…`, `SHA256SUMS.txt`),
   `v1.3.78-android` (`VieNLink-1.3.78-phone.apk` — `FC5C5B18…`, `.apk.sha256`),
-  `v1.3.78-android-tv` (`VieNLink-1.3.78-tv-arm32.apk` — `3F5E1F70…`, `.apk.sha256`).
+  `v1.3.78-android-tv` (`VieNLink-1.3.78-tv-arm32.apk` — `C6FB6C56…`, `.apk.sha256`;
+  ТВ-сборка пересобрана после скрытия Telegram-прокси/каналов и метрик отсева на ТВ,
+  релиз и тег `v1.3.78-android-tv` обновлены на итоговый коммит).
   APK подписаны ключом `bde48b2f…`; Windows setup/exe — `CN=VieN` (`BCA07B1E…`).
   Установлено: ПК — setup.exe 1.3.78 в `H:\VieNLink` (тихая установка с `/DIR`,
   FileVersion 1.3.78.0, запущен `--minimized`), RMX5120 — phone APK 1.3.78

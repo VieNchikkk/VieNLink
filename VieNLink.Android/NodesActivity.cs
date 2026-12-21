@@ -156,7 +156,9 @@ public sealed class NodesActivity : BaseActivity
         var how = Ui.Card(P, this,
             Bullet("Сначала личные подписки, затем маскированные (REALITY, Vision, WS/TLS), затем быстрые."),
             Bullet("Рабочий сервер — тот, через который реально открылся хотя бы один проверочный сайт."),
-            Bullet("Лучший открывает больше заблокированных доменов; при равенстве — меньшая задержка."),
+            Bullet(DeviceProfile.IsTelevision
+                ? "На ТВ проверяются Zona и YouTube; лучший — с меньшей задержкой."
+                : "Лучший открывает больше заблокированных доменов; при равенстве — меньшая задержка."),
             Bullet($"Сервер с {NodeLimits.RemoveAfterFailures} провалами подряд удаляется; успешная проверка обнуляет счётчик."));
         page.AddView(how);
 
@@ -244,7 +246,10 @@ public sealed class NodesActivity : BaseActivity
             _detail.Text = accessLine +
                            $"Всего рабочих: {summary.Working} · доступных: {summary.Available} · мои подписки: {summary.Mine} · " +
                            $"лимит {NodeStore.Settings.MaxTotalNodes} · " +
-                           $"макс. доменов {summary.BestDomains} · {checkedText}";
+                           (DeviceProfile.IsTelevision
+                               ? string.Empty
+                               : $"макс. доменов {summary.BestDomains} · ") +
+                           checkedText;
         }
     }
 

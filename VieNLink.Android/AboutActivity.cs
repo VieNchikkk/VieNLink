@@ -64,8 +64,11 @@ public sealed class AboutActivity : BaseActivity
         var body = Ui.Card(P, this,
             Ui.Text(this, "Назначение", 14.5f, P.TextStrong, bold: true),
             Ui.Hint(this,
-                "Клиент для сбора, проверки и подключения прокси-серверов из открытых списков, " +
-                "подписок и каналов Telegram. Ядро — sing-box через libbox (JNI).", P),
+                DeviceProfile.IsTelevision
+                    ? "Клиент для сбора, проверки и подключения прокси-серверов из открытых списков " +
+                      "и подписок. Ядро — sing-box через libbox (JNI)."
+                    : "Клиент для сбора, проверки и подключения прокси-серверов из открытых списков, " +
+                      "подписок и каналов Telegram. Ядро — sing-box через libbox (JNI).", P),
             Ui.Text(this, "Проект", 14.5f, P.TextStrong, bold: true),
             Ui.Hint(this,
                 "VieNLink — любительский бесплатный проект: делается в свободное время, без компании и " +

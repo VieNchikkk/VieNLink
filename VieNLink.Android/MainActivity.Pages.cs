@@ -577,7 +577,7 @@ public sealed partial class MainActivity
         : DeviceProfile.IsTelevision
             ? $"Проверено {summary.Tested}: рабочих {summary.Working} " +
               $"(Zona {summary.Universal}, YouTube {summary.Youtube}), " +
-              $"лучший открывает доменов {summary.BestDomains}, удалено {summary.Removed}"
+              $"удалено {summary.Removed}"
             : $"Проверено {summary.Tested}: рабочих {summary.Working} " +
               $"(универс. {summary.Universal}, YouTube {summary.Youtube}, " +
               $"Telegram {summary.Telegram}, Discord {summary.Discord}), " +
@@ -589,7 +589,9 @@ public sealed partial class MainActivity
     /// </summary>
     private async Task RunDiscoveryAsync()
     {
-        ShowHeaderDetail("Ищу новые источники на GitHub и публичных сайтах…", 3600);
+        ShowHeaderDetail(DeviceProfile.IsTelevision
+            ? "Ищу новые источники на GitHub…"
+            : "Ищу новые источники на GitHub и публичных сайтах…", 3600);
         Ui.Toast(this, "Ищу новые источники…");
         try
         {
@@ -599,8 +601,11 @@ public sealed partial class MainActivity
                 includeWeb: !DeviceProfile.IsTelevision);
             var added = await Task.Run(() => NodeStore.AddDiscovered(result));
             var mtproto = MtProtoStore.AddDiscovered(result.MtProto);
-            var message = $"Новых источников {added}, серверов {result.Nodes.Count}, MTProto {mtproto}" +
-                          (result.Error is null ? string.Empty : ". Ошибка: " + result.Error);
+            var message = DeviceProfile.IsTelevision
+                ? $"Новых источников {added}, серверов {result.Nodes.Count}" +
+                  (result.Error is null ? string.Empty : ". Ошибка: " + result.Error)
+                : $"Новых источников {added}, серверов {result.Nodes.Count}, MTProto {mtproto}" +
+                  (result.Error is null ? string.Empty : ". Ошибка: " + result.Error);
             ShowHeaderDetail(message, 20);
             Ui.Toast(this, message);
             RefreshHeader();

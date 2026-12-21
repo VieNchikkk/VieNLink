@@ -129,9 +129,15 @@ public sealed class RejectedActivity : BaseActivity
         var metrics = Ui.Row(this);
         metrics.SetPadding(0, Ui.Dp(this, 10), 0, 0);
         _youtubeCount = AddMetric(metrics, "YouTube", P.YouTube);
-        _telegramCount = AddMetric(metrics, "Telegram", P.Telegram);
-        _discordCount = AddMetric(metrics, "Discord", P.Discord);
-        _universalCount = AddMetric(metrics, Ui.IsCompactLayout ? "Унив." : "Универс.", P.Accent);
+        if (!DeviceProfile.IsTelevision)
+        {
+            // На ТВ проверяются только Zona и YouTube — Telegram и Discord там не нужны.
+            _telegramCount = AddMetric(metrics, "Telegram", P.Telegram);
+            _discordCount = AddMetric(metrics, "Discord", P.Discord);
+        }
+        _universalCount = AddMetric(metrics, DeviceProfile.IsTelevision
+            ? "Zona"
+            : Ui.IsCompactLayout ? "Унив." : "Универс.", P.Accent);
         summaryCard.AddView(metrics);
         Ui.Add(page, summaryCard, 12);
 
@@ -596,9 +602,12 @@ public sealed class RejectedActivity : BaseActivity
         _filterRow.RemoveAllViews();
         AddFilter(_filterRow, "Все", null);
         AddFilter(_filterRow, "YouTube", "youtube");
-        AddFilter(_filterRow, "Telegram", "telegram");
-        AddFilter(_filterRow, "Discord", "discord");
-        AddFilter(_filterRow, "Универсальный", "universal");
+        if (!DeviceProfile.IsTelevision)
+        {
+            AddFilter(_filterRow, "Telegram", "telegram");
+            AddFilter(_filterRow, "Discord", "discord");
+        }
+        AddFilter(_filterRow, DeviceProfile.IsTelevision ? "Zona" : "Универсальный", "universal");
     }
 
     private void AddFilter(LinearLayout row, string title, string? service)
@@ -763,19 +772,20 @@ public sealed class RejectedActivity : BaseActivity
             services.AddView(Ui.Badge(this, P, "YOUTUBE", P.YouTube));
         }
 
-        if (node.TelegramOk == true)
+        if (node.TelegramOk == true && !DeviceProfile.IsTelevision)
         {
             services.AddView(Ui.Badge(this, P, "TELEGRAM", P.Telegram));
         }
 
-        if (node.DiscordOk == true)
+        if (node.DiscordOk == true && !DeviceProfile.IsTelevision)
         {
             services.AddView(Ui.Badge(this, P, "DISCORD", P.Discord));
         }
 
         if (node.UniversalOk == true)
         {
-            services.AddView(Ui.Badge(this, P, "УНИВЕРСАЛЬНЫЙ", P.Accent));
+            services.AddView(Ui.Badge(this, P,
+                DeviceProfile.IsTelevision ? "ZONA" : "УНИВЕРСАЛЬНЫЙ", P.Accent));
         }
 
         if (services.ChildCount == 0)

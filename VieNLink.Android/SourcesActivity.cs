@@ -71,15 +71,22 @@ public sealed class SourcesActivity : BaseActivity
             Ui.Add(page, blacklist, 8);
         }
 
-        var collectProxies = Ui.Pill(this, P, "Собрать Telegram-прокси", UiButtonKind.Secondary,
-            () => _ = RunMtProtoCollectAsync(), Resource.Drawable.ic_refresh);
-        Ui.Add(page, collectProxies, 8);
+        // На ТВ Telegram/MTProto не нужны: кнопка сбора прокси там лишняя.
+        if (!DeviceProfile.IsTelevision)
+        {
+            var collectProxies = Ui.Pill(this, P, "Собрать Telegram-прокси", UiButtonKind.Secondary,
+                () => _ = RunMtProtoCollectAsync(), Resource.Drawable.ic_refresh);
+            Ui.Add(page, collectProxies, 8);
+        }
 
         var hint = Ui.Banner(P, this, P.Accent, "Два разных списка",
-            "Источники серверов — подписки (base64, Clash/YAML, JSON) и открытые списки ссылок. " +
-            "Каналы Telegram — отдельный блок: из них собираются MTProto-прокси для Telegram, " +
-            "а не серверы. Ссылки подписок содержат токены и хранятся в sources.dat, " +
-            "зашифрованном ключом Keystore.");
+            DeviceProfile.IsTelevision
+                ? "Источники серверов — подписки (base64, Clash/YAML, JSON) и открытые списки ссылок. " +
+                  "Ссылки подписок содержат токены и хранятся в sources.dat, зашифрованном ключом Keystore."
+                : "Источники серверов — подписки (base64, Clash/YAML, JSON) и открытые списки ссылок. " +
+                  "Каналы Telegram — отдельный блок: из них собираются MTProto-прокси для Telegram, " +
+                  "а не серверы. Ссылки подписок содержат токены и хранятся в sources.dat, " +
+                  "зашифрованном ключом Keystore.");
         Ui.Add(page, hint, 12);
 
         _list = Ui.Column(this);
@@ -123,7 +130,9 @@ public sealed class SourcesActivity : BaseActivity
             .OrderBy(source => source.Name)
             .ToList();
 
-        _summary.Text = $"Серверы: {nodeSources.Count} · Telegram-прокси: {telegramSources.Count}";
+        _summary.Text = DeviceProfile.IsTelevision
+            ? $"Серверы: {nodeSources.Count}"
+            : $"Серверы: {nodeSources.Count} · Telegram-прокси: {telegramSources.Count}";
 
         _list.AddView(Ui.Section(this, "Источники серверов", P));
         if (nodeSources.Count == 0)
@@ -138,6 +147,13 @@ public sealed class SourcesActivity : BaseActivity
             {
                 AddSourceCard(source, workingBySource);
             }
+        }
+
+        // На ТВ Telegram-прокси (MTProto) не собираются — каналы не показываем.
+        if (DeviceProfile.IsTelevision)
+        {
+            _loaded = true;
+            return;
         }
 
         _list.AddView(Ui.Section(this, "Telegram-прокси (каналы и сайты)", P));
@@ -339,7 +355,9 @@ public sealed class SourcesActivity : BaseActivity
         var layout = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
         layout.SetPadding(Ui.Dp(this, 20), Ui.Dp(this, 10), Ui.Dp(this, 20), Ui.Dp(this, 10));
 
-        var url = Ui.Input(this, P, "https://…/sub, vless://… или https://t.me/канал");
+        var url = Ui.Input(this, P, DeviceProfile.IsTelevision
+            ? "https://…/sub или vless://…"
+            : "https://…/sub, vless://… или https://t.me/канал");
         var name = Ui.Input(this, P, "Название (необязательно)");
         var mine = new CheckBox(this) { Text = "Моя подписка" };
         mine.SetTextColor(P.TextSoft());
@@ -566,8 +584,11 @@ public sealed class SourcesActivity : BaseActivity
                 includeWeb: !DeviceProfile.IsTelevision);
             var added = await Task.Run(() => NodeStore.AddDiscovered(result));
             var mtproto = MtProtoStore.AddDiscovered(result.MtProto);
-            SetProgress($"Новых источников {added}, серверов {result.Nodes.Count}, MTProto {mtproto}." +
-                        (result.Error is null ? string.Empty : " Ошибка: " + result.Error));
+            SetProgress(DeviceProfile.IsTelevision
+                ? $"Новых источников {added}, серверов {result.Nodes.Count}." +
+                  (result.Error is null ? string.Empty : " Ошибка: " + result.Error)
+                : $"Новых источников {added}, серверов {result.Nodes.Count}, MTProto {mtproto}." +
+                  (result.Error is null ? string.Empty : " Ошибка: " + result.Error));
             Reload();
         }
         catch (Exception exception)
