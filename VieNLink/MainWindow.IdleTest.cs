@@ -365,13 +365,13 @@ public partial class MainWindow
                 }
 
                 await RepartitionAndSaveAsync();
-                AppendLog($"Фон: серверов проверено {summary.Total}, рабочих {summary.Working}, " +
-                          $"лучший открывает доменов {summary.BestDomains}");
+                AppendLog($"Фон: серверов проверено {summary.Total}, рабочих {summary.Working} " +
+                          $"(новых {summary.NewWorking}), лучший открывает доменов {summary.BestDomains}");
                 // Те же числа, что в шапке: партия отдельно, доступные серверы — по правилу
                 // щита. Раньше здесь было «свежих рабочих 13 (всего 52)»: 13 из партии
                 // читалось как общий итог и не сходилось со щитом.
                 ShowBackgroundDetail($"Фон: партия {summary.Total} · открыли адрес {summary.Working} " +
-                                     $"· доступных в шапке {HeaderWorkingCount()}");
+                                     $"(новых {summary.NewWorking}) · доступных в шапке {HeaderWorkingCount()}");
 
                 missing = MissingServiceQuota();
                 if (FreshWorkingCount() >= NodeLimits.MinWorkingNodes && missing.Count == 0)

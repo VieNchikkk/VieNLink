@@ -232,6 +232,7 @@ internal sealed class ProxyManager : IAsyncDisposable
             : new[] { telegramUrl };
 
         var working = 0;
+        var newWorking = 0;
         var youtubeOk = 0;
         var telegramOk = 0;
         var bestDomains = 0;
@@ -376,6 +377,13 @@ internal sealed class ProxyManager : IAsyncDisposable
                     {
                         Interlocked.Increment(ref workingSucceeded);
                     }
+                    else
+                    {
+                        // «Открыли адрес» включает и перепроверенных старых рабочих:
+                        // отдельно считаем новые, чтобы в итоге не казалось, что
+                        // найденные серверы не добавились.
+                        Interlocked.Increment(ref newWorking);
+                    }
 
                     Interlocked.Increment(ref working);
                 }
@@ -421,7 +429,8 @@ internal sealed class ProxyManager : IAsyncDisposable
                     // иначе строка читается как общий итог и спорит со щитом в шапке
                     // (там доступные серверы, а здесь — открывшие адрес в этой партии).
                     progress?.Report(
-                        $"Партия: {finished} из {nodes.Count} · открыли адрес {Volatile.Read(ref working)}");
+                        $"Партия: {finished} из {nodes.Count} · открыли адрес {Volatile.Read(ref working)} " +
+                        $"(новых {Volatile.Read(ref newWorking)})");
                 }
             }
         });
@@ -556,13 +565,13 @@ internal sealed class ProxyManager : IAsyncDisposable
             AppLog.Write("test",
                 $"Проверка серверов: рабочие разом не открылись, провалы не засчитаны, " +
                 $"рабочих {workingBefore + working} из {nodes.Count}");
-            return new TestSummary(nodes.Count, youtubeOk, telegramOk, workingBefore + working, bestDomains);
+            return new TestSummary(nodes.Count, youtubeOk, telegramOk, workingBefore + working, bestDomains, newWorking);
         }
 
         AppLog.Write("test",
             $"Проверка серверов: YouTube {youtubeOk}, Telegram {telegramOk}, " +
-            $"лучший открывает доменов {bestDomains}, рабочих {working} из {nodes.Count}");
-        return new TestSummary(nodes.Count, youtubeOk, telegramOk, working, bestDomains);
+            $"лучший открывает доменов {bestDomains}, рабочих {working} (новых {newWorking}) из {nodes.Count}");
+        return new TestSummary(nodes.Count, youtubeOk, telegramOk, working, bestDomains, newWorking);
     }
 
     /// <summary>
@@ -1529,4 +1538,4 @@ internal sealed class ProxyManager : IAsyncDisposable
 }
 
 internal readonly record struct TestSummary(
-    int Total, int YoutubeOk, int TelegramOk, int Working, int BestDomains = 0);
+    int Total, int YoutubeOk, int TelegramOk, int Working, int BestDomains = 0, int NewWorking = 0);

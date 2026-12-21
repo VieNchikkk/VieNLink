@@ -204,7 +204,8 @@ internal sealed class HiddenProbeService : IAsyncDisposable
                 summary.YoutubeOk,
                 summary.TelegramOk,
                 summary.Working,
-                summary.BestDomains);
+                summary.BestDomains,
+                summary.NewWorking);
         }
         finally
         {
