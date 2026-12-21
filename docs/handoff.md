@@ -276,6 +276,18 @@
   установлено: ПК `H:\VieNLink` 1.3.84.0 (`--minimized`), RMX5120 1.3.84 (`versionCode 10384`).
   Релизы: `v1.3.84-beta` (setup.exe `64A5E635…`, win-x64.zip `04248CE9…`),
   `v1.3.84-android` (phone.apk `6B4C866A…`), `v1.3.84-android-tv` (tv-arm32.apk `ADD5F53D…`).
+- **1.3.86 (Windows, Android, Android TV, 22.12.2026): работающий сервер не переключается.**
+  Убраны автоматический возврат на «выбранный сервис»/«лучший» после проверок
+  (ПК: `TryUpgradeToActiveServiceAsync` и вызов из `ApplyTestedNode`; Android/ТВ:
+  `TunnelService.MaybeReturnToActiveService`, `SwitchWarmAsync`, вызов из `ProbeClient.Apply`).
+  Health-check переключает только после **3 провалов подряд** (было 2): ПК
+  `ProxyManager.TickHealthAsync`, Android `TunnelService.HealthTickAsync`. Ручные «Сменить
+  сервер»/«Дальше» без изменений. Щит — все рабочие (стабильно, как 1.3.85), разбивка
+  «подтверждено / с провалом / не проверялись» — в «Серверах». (1.3.85 собрана, но не
+  публиковалась — заменена 1.3.86.) Установлено: ПК `H:\VieNLink` 1.3.86.0 (`--minimized`),
+  RMX5120 1.3.86 (`versionCode 10386`). Релизы: `v1.3.86-beta` (setup.exe `49A940A4…`,
+  win-x64.zip `5811D34C…`), `v1.3.86-android` (phone.apk `87842467…`),
+  `v1.3.86-android-tv` (tv-arm32.apk `19DAB414…`).
 - **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
   `seed.txt`/`sources-seed.json` (сразу рабочие с задержкой и проверенные источники);
   проверить «Отсев → Перепроверить всё» на доменных серверах (без `DNS query loopback`);
