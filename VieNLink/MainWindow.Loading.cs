@@ -500,9 +500,9 @@ public partial class MainWindow
         var discord = 0;
         var bestDomains = 0;
 
-        // Один проход без копии списка. «Подтверждено сейчас» — рабочий сервер без
-        // подтверждённого провала, успешно перепроверенный за последние 5 минут
-        // (окно свежести). Остальные записи в «Рабочих» — с провалом или старые.
+        // Один проход без копии списка. Щит и значки сервисов — ВСЕ рабочие серверы
+        // (статус «рабочий»), они не «тают» от перепроверки. «Подтверждено за N мин» —
+        // справочно: рабочие без провала, успешно перепроверенные за окно свежести.
         foreach (var row in AllRows)
         {
             var node = row.Node;
@@ -516,23 +516,6 @@ public partial class MainWindow
             if (node.FailCount > 0)
             {
                 failedWorking++;
-                continue;
-            }
-
-            if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
-            {
-                staleWorking++;
-                continue;
-            }
-
-            confirmed++;
-            if (NodeSpeedPolicy.IsFast(node))
-            {
-                confirmedFast++;
-            }
-            else
-            {
-                confirmedSlow++;
             }
 
             if (node.OpenDomains > bestDomains)
@@ -540,7 +523,7 @@ public partial class MainWindow
                 bestDomains = node.OpenDomains;
             }
 
-            // Значки сервисов — число ПОДТВЕРЖДЁННЫХ серверов с доступом к сервису
+            // Значки сервисов — число РАБОЧИХ серверов с доступом к сервису
             // (каждый значок самостоятельный: один сервер может открывать несколько
             // сервисов, значки не складываются).
             if (NodeAvailability.OpenedFor(node, "universal"))
@@ -562,6 +545,27 @@ public partial class MainWindow
             {
                 discord++;
             }
+
+            if (node.FailCount > 0)
+            {
+                continue;
+            }
+
+            if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
+            {
+                staleWorking++;
+                continue;
+            }
+
+            confirmed++;
+            if (NodeSpeedPolicy.IsFast(node))
+            {
+                confirmedFast++;
+            }
+            else
+            {
+                confirmedSlow++;
+            }
         }
 
         UniversalNodeCount = universal;
@@ -570,27 +574,27 @@ public partial class MainWindow
         DiscordNodeCount = discord;
 
         NodesSummaryText.Text = $"В списке: {total} серверов · рабочих: {working} · " +
-                                $"подтверждено сейчас: {confirmed} " +
+                                $"подтверждено за {recheckMinutes} мин: {confirmed} " +
                                 $"(быстрых {confirmedFast}, медленных {confirmedSlow}) · " +
                                 $"с провалом: {failedWorking} · не проверялись за {recheckMinutes} мин: {staleWorking}";
         if (NodesAccessText is not null)
         {
-            NodesAccessText.Text = $"Подтверждённые с доступом: универс. {universal}, YouTube {youtube} " +
+            NodesAccessText.Text = $"Рабочие с доступом: универс. {universal}, YouTube {youtube} " +
                                    $"Telegram {telegram}, Discord {discord} · " +
                                    $"лучший открывает доменов {bestDomains}";
         }
 
         // Постоянная строка в шапке: её не перетирают ход проверки и сообщения операций.
-        // Щит — сколько серверов подтверждено последней проверкой; значки сервисов —
-        // сколько из них открывают сервис.
+        // Щит — все рабочие серверы в списке (число стабильно, не скачет от перепроверки);
+        // значки сервисов — сколько из них открывают сервис.
         if (HeaderWorkingText is not null)
         {
-            HeaderWorkingText.Text = confirmed.ToString();
+            HeaderWorkingText.Text = working.ToString();
         }
 
         if (HeaderNodesText is not null)
         {
-            HeaderNodesText.Text = $"подтверждено из {total} серверов";
+            HeaderNodesText.Text = $"рабочих из {total} серверов";
         }
 
         if (HeaderYoutubeText is not null)

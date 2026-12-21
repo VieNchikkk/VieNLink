@@ -374,7 +374,7 @@ public partial class MainWindow
                 ShowBackgroundDetail($"Фон: партия {summary.Total} · открыли адрес {summary.Working} " +
                                      $"(новых {summary.NewWorking}, старых подтверждено " +
                                      $"{summary.Working - summary.NewWorking}) · " +
-                                     $"доступных в шапке {HeaderWorkingCount()}");
+                                     $"рабочих в шапке {HeaderWorkingCount()}");
 
                 missing = MissingServiceQuota();
                 if (FreshWorkingCount() >= NodeLimits.MinWorkingNodes && missing.Count == 0)
@@ -618,18 +618,13 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Сколько серверов показывает щит в шапке — по тому же правилу, что
-    /// <see cref="UpdateNodesSummary"/>: рабочие без подтверждённого провала,
-    /// проверенные за последние <see cref="NodeLimits.WorkingRecheckMinutes"/> минут.
-    /// Нужно, чтобы строка фоновой проверки не спорила со счётчиками шапки.
+    /// Сколько серверов показывает щит в шапке — все рабочие серверы в списке
+    /// (статус «рабочий»), по тому же правилу, что <see cref="UpdateNodesSummary"/>.
+    /// Число стабильно и не скачет от фоновой перепроверки.
     /// </summary>
     private int HeaderWorkingCount()
     {
-        var now = DateTime.UtcNow;
-        return AllRows.Count(row =>
-            row.Node.Status == NodeStatus.Working &&
-            row.Node.FailCount <= 0 &&
-            NodeAvailability.IsFresh(row.Node, NodeLimits.WorkingRecheckMinutes, now));
+        return AllRows.Count(row => row.Node.Status == NodeStatus.Working);
     }
 
     private static bool ServiceOpened(ProxyNode node, string service) => service switch

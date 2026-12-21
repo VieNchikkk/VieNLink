@@ -230,7 +230,7 @@ public sealed class NodesActivity : BaseActivity
 
         if (_summary is not null)
         {
-            _summary.Text = $"{summary.Total} серверов · подтверждено {summary.Confirmed} · рабочих {summary.Working}";
+            _summary.Text = $"{summary.Total} серверов · рабочих {summary.Working}";
         }
 
         if (_detail is not null)
@@ -245,14 +245,15 @@ public sealed class NodesActivity : BaseActivity
                   $"Telegram {summary.Telegram}, Discord {summary.Discord}\n";
             var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
             _detail.Text = accessLine +
-                           $"Подтверждено сейчас: {summary.Confirmed} (быстрых {summary.Fast}, " +
-                           $"медленных {summary.Slow}) · рабочих всего: {summary.Working} " +
-                           $"(с провалом {summary.Failed}, не проверялись за {recheckMinutes} мин: {summary.Stale})\n" +
-                           $"Мои подписки: {summary.Mine} · лимит {NodeStore.Settings.MaxTotalNodes} · " +
+                           $"Рабочих всего: {summary.Working} · подтверждено за {recheckMinutes} мин: " +
+                           $"{summary.Confirmed} (быстрых {summary.Fast}, медленных {summary.Slow})\n" +
+                           $"С провалом: {summary.Failed} · не проверялись за {recheckMinutes} мин: " +
+                           $"{summary.Stale} · мои подписки: {summary.Mine} · " +
+                           $"лимит {NodeStore.Settings.MaxTotalNodes} " +
                            (DeviceProfile.IsTelevision
                                ? string.Empty
-                               : $"макс. доменов {summary.BestDomains} · ") +
-                           checkedText;
+                               : $"· макс. доменов {summary.BestDomains} ") +
+                           $"· {checkedText}";
         }
     }
 

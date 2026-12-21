@@ -478,11 +478,12 @@ internal static class NodeStore
         return (snapshot.Length, working, universal, youtube, telegram, discord);
     }
 
-    /// <summary>Счётчики для шапки и экрана «Серверы»: «Подтверждено» — рабочие серверы
-    /// без подтверждённого провала, успешно перепроверенные за окно свежести
-    /// (<see cref="NetworkProfile.WorkingRecheckMinutes"/>: 5 мин Wi-Fi / 10 мин мобильная).
-    /// «Working» — все записи в «Рабочих» (включая с провалом и старые). Значки сервисов —
-    /// сколько ПОДТВЕРЖДЁННЫХ серверов открывают сервис (каждый значок самостоятельный).</summary>
+    /// <summary>Счётчики для шапки и экрана «Серверы»: «Working» — все рабочие серверы
+    /// в списке (статус «рабочий»; число стабильно и не скачет от перепроверки),
+    /// значки сервисов — сколько РАБОЧИХ серверов открывают сервис (каждый значок
+    /// самостоятельный). «Confirmed» — справочно: рабочие без подтверждённого провала,
+    /// успешно перепроверенные за окно свежести (<see cref="NetworkProfile.WorkingRecheckMinutes"/>:
+    /// 5 мин Wi-Fi / 10 мин мобильная).</summary>
     public readonly record struct HeaderCounts(
         int Total,
         int Working,
@@ -522,25 +523,9 @@ internal static class NodeStore
             if (node.FailCount > 0)
             {
                 failed++;
-                continue;
             }
 
-            if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
-            {
-                stale++;
-                continue;
-            }
-
-            confirmed++;
-            if (NodeSpeedPolicy.IsFast(node))
-            {
-                fast++;
-            }
-            else
-            {
-                slow++;
-            }
-
+            // Значки сервисов — по всем рабочим серверам (число стабильно).
             if (NodeAvailability.OpenedFor(node, "universal"))
             {
                 universal++;
@@ -559,6 +544,27 @@ internal static class NodeStore
             if (NodeAvailability.OpenedFor(node, "discord"))
             {
                 discord++;
+            }
+
+            if (node.FailCount > 0)
+            {
+                continue;
+            }
+
+            if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
+            {
+                stale++;
+                continue;
+            }
+
+            confirmed++;
+            if (NodeSpeedPolicy.IsFast(node))
+            {
+                fast++;
+            }
+            else
+            {
+                slow++;
             }
         }
 

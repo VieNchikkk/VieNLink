@@ -788,9 +788,9 @@ public sealed partial class MainActivity : BaseActivity
         _workingCount.SetPadding(Ui.Dp(this, 5), 0, 0, 0);
         servicesHeaderRow.AddView(_workingCount, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
-        // Подпись «подтверждено серверов», затем дельта — вплотную за подписью.
+        // Подпись «рабочих серверов», затем дельта — вплотную за подписью.
         // На узком экране подпись короче: иначе она выдавливала заголовок.
-        var workingLabel = Ui.Text(this, Ui.IsCompactLayout ? "подтверждено" : "подтверждено серверов",
+        var workingLabel = Ui.Text(this, Ui.IsCompactLayout ? "рабочих" : "рабочих серверов",
             10f, P.Positive, bold: true);
         workingLabel.SetSingleLine(true);
         workingLabel.SetPadding(Ui.Dp(this, 5), 0, 0, 0);
@@ -1397,7 +1397,7 @@ public sealed partial class MainActivity : BaseActivity
                 var loadingSummary = NodeStore.HeaderSummary();
                 if (loadingSummary.Total > 0)
                 {
-                    UpdateServiceCounters(loadingSummary, loadingSummary.Confirmed);
+                    UpdateServiceCounters(loadingSummary, loadingSummary.Working);
                 }
 
                 _connectionStatus.Text = _headerDetail is not null &&
@@ -1432,10 +1432,10 @@ public sealed partial class MainActivity : BaseActivity
             try
             {
                 var summary = NodeStore.HeaderSummary();
-                // Щит «подтверждено» — рабочие серверы без подтверждённого провала,
-                // проверенные за окно свежести (5/10 мин). Значки сервисов — сколько
-                // подтверждённых открывают сервис (каждый значок самостоятельный).
-                var workingServers = summary.Confirmed;
+                // Щит «рабочих серверов» — все рабочие серверы в списке (статус «рабочий»):
+                // число стабильно и не скачет от фоновой перепроверки. Значки сервисов —
+                // сколько рабочих открывают сервис (каждый значок самостоятельный).
+                var workingServers = summary.Working;
                 // Последнее изменение числа рабочих фиксируем и держим, пока оно не сменится.
                 if (_lastWorkingSeen < 0)
                 {
@@ -1722,7 +1722,7 @@ public sealed partial class MainActivity : BaseActivity
         UpdateProbeBadge();
         // Запоминаем, сколько рабочих было до прогона: в итоговой строке покажем
         // суммарное изменение за прогон.
-        _workingBaseline = NodeStore.HeaderSummary().Confirmed;
+        _workingBaseline = NodeStore.HeaderSummary().Working;
         var cts = new CancellationTokenSource();
         _findCts = cts;
         var first = $"Проверяю серверы: партия 1 из {ProbeClient.ManualBatches}…";
@@ -1797,7 +1797,7 @@ public sealed partial class MainActivity : BaseActivity
                 recheckedAlive = recheck.Working;
             }
 
-            var live = NodeStore.HeaderSummary().Confirmed;
+            var live = NodeStore.HeaderSummary().Working;
             var change = live - _workingBaseline;
             var changeText = change == 0
                 ? string.Empty
