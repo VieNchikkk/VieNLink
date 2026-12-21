@@ -292,6 +292,21 @@
   и их теги; на GitHub и локально остались только `v1.3.86-beta`, `v1.3.86-android`,
   `v1.3.86-android-tv` (последняя версия 1.3.86). Обновлятор Android и Windows видит
   только актуальную 1.3.86.
+- **1.3.87 (Windows, Android, Android TV, 22.12.2026): точнее проверка и оценка звёзд.**
+  `GooglevideoOk` и полный перебор доменов проверяют `https://redirector.googlevideo.com/generate_204`
+  вместо корневого `googlevideo.com` (ПК `ProbeUrlForDomain`; Android `BuildFullProbes`).
+  Повтор при полном провале — для любого сервера (ПК `TestWithApiAsync`, Android
+  `NodeTester.TestBatchAsync`/`TestAsync`), таймаут повтора ≥5 с; на ПК «тяжёлые» домены
+  (`googlevideo`, `discord`) перепроверяются с увеличенным таймаутом; Android
+  `CountOpenDomainsAsync` — ≥5 с. Health-check: ПК — `VerificationUrls` (Cloudflare +
+  сервис), Android — два адреса (Cloudflare и YouTube), жив при открытии любого; переключение
+  после 3 провалов подряд. Штраф YouTube за `GooglevideoOk == false` убран (321 мс → 3 звезды;
+  −1 только за измеренную задержку видео-CDN > 500 мс), в карточке ПК — `QualityNote`
+  (причина снижения). `SelfTest parsers` обновлён. Установлено: ПК `H:\VieNLink` 1.3.87.0
+  (`--minimized`), RMX5120 1.3.87 (`versionCode 10387`). Релизы: `v1.3.87-beta` (setup.exe
+  `71300858…`, win-x64.zip `C0071943…`), `v1.3.87-android` (phone.apk `54EE067E…`),
+  `v1.3.87-android-tv` (tv-arm32.apk `D7314289…`); старые релизы/теги 1.3.86 удалены
+  с GitHub (осталась только 1.3.87).
 - **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
   `seed.txt`/`sources-seed.json` (сразу рабочие с задержкой и проверенные источники);
   проверить «Отсев → Перепроверить всё» на доменных серверах (без `DNS query loopback`);
