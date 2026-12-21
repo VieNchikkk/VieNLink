@@ -491,6 +491,8 @@ public partial class MainWindow
         var total = 0;
         var working = 0;
         var countable = 0;
+        var slowCountable = 0;
+        var failedWorking = 0;
         var fresh = 0;
         var fastFresh = 0;
         var fastCountable = 0;
@@ -513,6 +515,10 @@ public partial class MainWindow
             if (node.Status == NodeStatus.Working)
             {
                 working++;
+                if (node.FailCount > 0)
+                {
+                    failedWorking++;
+                }
             }
 
             // Значки сервисов и щит считают по одному мягкому правилу
@@ -531,6 +537,10 @@ public partial class MainWindow
             if (fast)
             {
                 fastCountable++;
+            }
+            else
+            {
+                slowCountable++;
             }
 
             // «Свежие» считаем среди доступных же серверов: иначе строка «доступных 52,
@@ -607,8 +617,9 @@ public partial class MainWindow
         DiscordNodeCount = discord;
 
         NodesSummaryText.Text = $"В списке: {total} серверов · рабочих: {working} · " +
-                                (fastOnly ? $"быстрых доступно: {countable}" : $"доступно: {countable}") +
-                                $" · из них свежих: {fresh} " +
+                                (fastOnly ? $"доступно быстрых: {countable}" : $"доступно: {countable}") +
+                                $" · медленных: {slowCountable} · с провалом: {failedWorking} · " +
+                                $"из них свежих: {fresh} " +
                                 $"(проверены за {recheckMinutes} мин)";
         if (NodesAccessText is not null)
         {

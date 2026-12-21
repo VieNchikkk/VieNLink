@@ -239,8 +239,14 @@ public partial class MainWindow
             {
                 _operation!.Token.ThrowIfCancellationRequested();
                 var batch = all.Skip(index).Take(batchSize).ToList();
+                // Состав партии виден сразу в заголовке: «новых N, рабочих M» — чтобы
+                // «открыли адрес 40, новых 0» не выглядело как потерянные серверы.
+                var batchWorking = batch.Count(n => n.Status == NodeStatus.Working);
+                var batchNew = batch.Count - batchWorking;
                 _lastTestSummary = null;
-                await RunTestAsync(batch, $"Проверка всех серверов ({tested + batch.Count} из {all.Count})");
+                await RunTestAsync(batch,
+                    $"Проверка всех серверов ({tested + batch.Count} из {all.Count}: " +
+                    $"новых {batchNew}, рабочих {batchWorking})");
                 tested += batch.Count;
                 newTotal += _lastTestSummary?.NewWorking ?? 0;
                 var removedSoFar = Math.Max(0, before - NodeCount);
