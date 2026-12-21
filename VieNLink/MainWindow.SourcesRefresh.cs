@@ -246,19 +246,20 @@ public partial class MainWindow
                 _lastTestSummary = null;
                 await RunTestAsync(batch,
                     $"Проверка всех серверов ({tested + batch.Count} из {all.Count}: " +
-                    $"новых {batchNew}, рабочих {batchWorking})");
+                    $"в партии новых {batchNew}, старых {batchWorking})");
                 tested += batch.Count;
                 newTotal += _lastTestSummary?.NewWorking ?? 0;
                 var removedSoFar = Math.Max(0, before - NodeCount);
                 SetStatus("Проверка серверов",
                     $"Идёт проверка: {tested} из {all.Count} · новых рабочих {newTotal} · " +
-                    $"удалено {removedSoFar} · рабочих в списке {_workingRows.Count}");
+                    $"удалено {removedSoFar} · рабочих в списке {_workingRows.Count} " +
+                    $"(доступно {HeaderWorkingCount()})");
             }
 
             var removed = Math.Max(0, before - NodeCount);
             SetStatus("Проверка завершена",
                 $"Проверено {tested} из {all.Count} серверов · новых рабочих {newTotal} · удалено {removed} · " +
-                $"рабочих в списке {_workingRows.Count}");
+                $"рабочих в списке {_workingRows.Count} (доступно {HeaderWorkingCount()})");
         }
         catch (OperationCanceledException)
         {

@@ -94,7 +94,7 @@
                                 <Border Background="{DynamicResource YouTubeSurfaceBrush}"
                                         BorderBrush="{DynamicResource YouTubeBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Рабочие серверы с доступом к YouTube">
+                                        ToolTip="Рабочие серверы с доступом к YouTube (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
                                     <StackPanel Orientation="Horizontal">
                                         <Viewbox Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center">
                                             <Canvas Width="24" Height="24">
@@ -111,7 +111,7 @@
                                 <Border Background="{DynamicResource DiscordSurfaceBrush}"
                                         BorderBrush="{DynamicResource DiscordBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Рабочие серверы с доступом к Discord">
+                                        ToolTip="Рабочие серверы с доступом к Discord (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"
                                               Fill="{DynamicResource DiscordBrush}" Margin="0,0,3,0"
@@ -124,7 +124,7 @@
                                 <Border Background="{DynamicResource TelegramSurfaceBrush}"
                                         BorderBrush="{DynamicResource TelegramBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Рабочие серверы с доступом к Telegram">
+                                        ToolTip="Рабочие серверы с доступом к Telegram (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"
                                               Fill="{DynamicResource TelegramBrush}" Margin="0,0,3,0"
@@ -137,7 +137,7 @@
                                 <Border Background="{DynamicResource UniversalSurfaceBrush}"
                                         BorderBrush="{DynamicResource UniversalBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2"
-                                        ToolTip="Рабочие серверы с универсальным доступом">
+                                        ToolTip="Рабочие серверы с универсальным доступом (быстрые и без подтверждённого провала). Один сервер может входить в несколько значков — они не складываются">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"
                                               Fill="{DynamicResource UniversalBrush}" Margin="0,0,3,0"
