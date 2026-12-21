@@ -25,7 +25,10 @@ param(
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$NoSign,
     # Не собирать портативный ZIP: для релиза нужен только setup.exe (быстрее).
-    [switch]$NoPortable
+    [switch]$NoPortable,
+    # Разрешить сборку, даже если установленный VieNLink.exe запущен (сборка идёт
+    # в release\, запущенный exe не трогается).
+    [switch]$AllowRunning
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +51,7 @@ $publishArgs = @{}
 if ($Version) { $publishArgs.Version = $Version }
 if ($WithoutCore) { $publishArgs.WithoutCore = $true }
 if ($NoPortable) { $publishArgs.NoZip = $true }
+if ($AllowRunning) { $publishArgs.AllowRunning = $true }
 & (Join-Path $PSScriptRoot 'publish-release.ps1') @publishArgs
 
 $outDir = Join-Path $root "release\VieNLink-$Version-win-x64"
@@ -84,19 +88,20 @@ if (-not (Test-Path -LiteralPath $setupPath)) { throw "Не найден $setupP
 
 # ---------- Подпись установщика ----------
 if (-not $NoSign) {
-    if (-not $Thumbprint) {
-        $thumbprintFile = Join-Path $PSScriptRoot 'signing.thumbprint'
-        if (Test-Path -LiteralPath $thumbprintFile) {
-            $candidate = (Get-Content -LiteralPath $thumbprintFile -Raw).Trim()
-            if ($candidate) { $Thumbprint = $candidate }
-        }
-    }
-
     $certificate = $null
     if ($Thumbprint) {
         $certificate = Get-ChildItem Cert:\CurrentUser\My |
             Where-Object { $_.Thumbprint -eq ($Thumbprint -replace '\s', '') } |
             Select-Object -First 1
+        if (-not $certificate) {
+            Write-Warning "Сертификат с отпечатком $Thumbprint не найден в CurrentUser\My — установщик будет без подписи."
+        }
+    }
+    else {
+        # Сертификат CN=VieN: из CurrentUser\My, build\signing.thumbprint или
+        # автоматически из приватного бэкапа ключей (build\windows-signing.ps1).
+        . (Join-Path $PSScriptRoot 'windows-signing.ps1')
+        $certificate = Get-VieNLinkWindowsSigningCertificate -Root $root
     }
 
     if ($certificate) {
@@ -108,7 +113,7 @@ if (-not $NoSign) {
         }
     }
     else {
-        Write-Host 'Сертификат не задан: установщик собран без цифровой подписи.' -ForegroundColor Yellow
+        Write-Host 'Сертификат не найден: установщик собран без цифровой подписи.' -ForegroundColor Yellow
     }
 }
 

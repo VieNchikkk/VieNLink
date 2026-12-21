@@ -94,54 +94,7 @@ $explicitKeystore = -not [string]::IsNullOrWhiteSpace($Keystore)
 $signingDir = Join-Path $env:LOCALAPPDATA 'VieNLink\signing'
 $backupDir = Join-Path (Split-Path -Parent $root) 'VieNLink-signing-backup'
 $backupRepo = 'VieNchikkk/VieNLink-signing-backup'
-
-function Get-GitHubSigningBackup {
-    param([string]$Destination)
-    $temp = Join-Path $env:TEMP ('vienlink-signing-' + [guid]::NewGuid().ToString('N'))
-    $cloneDir = Join-Path $temp 'repo'
-    try {
-        New-Item -ItemType Directory -Path $temp -Force | Out-Null
-        $ok = $false
-        $gh = Get-Command gh -ErrorAction SilentlyContinue
-        if ($gh) {
-            & $gh.Source auth status *> $null
-            if ($LASTEXITCODE -eq 0) {
-                & $gh.Source repo clone $backupRepo $cloneDir -- --depth 1 --quiet *> $null
-                if ($LASTEXITCODE -eq 0) { $ok = $true }
-            }
-        }
-        if (-not $ok) {
-            $git = Get-Command git -ErrorAction SilentlyContinue
-            if ($git) {
-                $oldPrompt = $env:GIT_TERMINAL_PROMPT
-                $oldGcm = $env:GCM_INTERACTIVE
-                try {
-                    $env:GIT_TERMINAL_PROMPT = '0'
-                    $env:GCM_INTERACTIVE = 'never'
-                    & $git.Source clone --depth 1 --quiet ("https://github.com/$backupRepo.git") $cloneDir *> $null
-                    if ($LASTEXITCODE -eq 0) { $ok = $true }
-                }
-                finally {
-                    $env:GIT_TERMINAL_PROMPT = $oldPrompt
-                    $env:GCM_INTERACTIVE = $oldGcm
-                }
-            }
-        }
-        $srcJks = Join-Path $cloneDir 'vienlink-android.jks'
-        $srcPass = Join-Path $cloneDir 'android-signing.pass'
-        if (-not $ok -or -not (Test-Path -LiteralPath $srcJks) -or
-            -not (Test-Path -LiteralPath $srcPass)) {
-            return $false
-        }
-        New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-        Copy-Item -LiteralPath $srcJks -Destination (Join-Path $Destination 'vienlink-android.jks') -Force
-        Copy-Item -LiteralPath $srcPass -Destination (Join-Path $Destination 'android-signing.pass') -Force
-        return $true
-    }
-    finally {
-        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
+. (Join-Path $PSScriptRoot 'signing-backup.ps1')
 
 if (-not $explicitKeystore) {
     $Keystore = Join-Path $signingDir 'vienlink-android.jks'
@@ -156,7 +109,7 @@ if (-not $explicitKeystore) {
     }
     if (-not (Test-Path -LiteralPath $Keystore)) {
         Write-Host "Ключа подписи нет локально — скачиваю из $backupRepo..." -ForegroundColor Cyan
-        if (Get-GitHubSigningBackup -Destination $signingDir) {
+        if (Get-VieNLinkSigningBackup -Destination $signingDir -Files @('vienlink-android.jks', 'android-signing.pass')) {
             Write-Host "Ключ подписи скачан из GitHub: $Keystore" -ForegroundColor Cyan
         }
     }

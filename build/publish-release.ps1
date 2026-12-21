@@ -58,8 +58,12 @@ if (Test-Path -LiteralPath $outDir) {
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
 Write-Host "Сборка VieNLink $Version ($runtime, self-contained)..." -ForegroundColor Cyan
+# SDK .NET 10 может лежать в %LOCALAPPDATA%\dotnet (установка без админа) — он
+# приоритетнее dotnet из PATH, где бывает только runtime без SDK.
+$dotnetExe = Join-Path $env:LOCALAPPDATA 'dotnet\dotnet.exe'
+if (-not (Test-Path -LiteralPath $dotnetExe)) { $dotnetExe = 'dotnet' }
 $fileVersion = "$Version.0"
-dotnet publish $project `
+& $dotnetExe publish $project `
     -c Release `
     -r $runtime `
     --self-contained true `
@@ -137,25 +141,6 @@ if (Test-Path -LiteralPath $seedSourcesPath) {
 Get-ChildItem -LiteralPath $outDir -Recurse -File | Unblock-File
 
 $certificate = $null
-if (-not $Thumbprint -and -not $PfxPath) {
-    $thumbprintFile = Join-Path $PSScriptRoot 'signing.thumbprint'
-    if (Test-Path -LiteralPath $thumbprintFile) {
-        $candidate = (Get-Content -LiteralPath $thumbprintFile -Raw).Trim()
-        if ($candidate) {
-            $existing = Get-ChildItem Cert:\CurrentUser\My |
-                Where-Object { $_.Thumbprint -eq ($candidate -replace '\s', '') } |
-                Select-Object -First 1
-            if ($existing) {
-                $Thumbprint = $candidate
-                Write-Host "Подпись: сохранённый сертификат $($existing.Subject)" -ForegroundColor Cyan
-            }
-            else {
-                Write-Host 'Сертификат из build\signing.thumbprint не найден: exe будет без подписи.' -ForegroundColor Yellow
-            }
-        }
-    }
-}
-
 if ($Thumbprint) {
     $certificate = Get-ChildItem Cert:\CurrentUser\My |
         Where-Object { $_.Thumbprint -eq ($Thumbprint -replace '\s', '') } |
@@ -168,6 +153,12 @@ elseif ($PfxPath) {
         $resolvedPfx,
         $PfxPassword,
         [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+}
+else {
+    # Сертификат CN=VieN: из CurrentUser\My, build\signing.thumbprint или
+    # автоматически из приватного бэкапа ключей (build\windows-signing.ps1).
+    . (Join-Path $PSScriptRoot 'windows-signing.ps1')
+    $certificate = Get-VieNLinkWindowsSigningCertificate -Root $root
 }
 
 if ($certificate) {
