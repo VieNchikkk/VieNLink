@@ -453,6 +453,13 @@ public sealed class TelegramActivity : BaseActivity
                 NodeStore.QuickService.Telegram, null, progress, cts.Token);
             if (node is null)
             {
+                // Счётчик Telegram мог показывать рабочие серверы (не свежие/с провалом):
+                // берём лучший рабочий с доступом к Telegram, а не отказываем «не проверено».
+                node = NodeStore.PickAnyForService(NodeStore.QuickService.Telegram);
+            }
+
+            if (node is null)
+            {
                 Ui.Toast(this, "Нет живых серверов с доступом к Telegram");
                 SetStatus("Нет живых серверов с доступом к Telegram");
                 return;

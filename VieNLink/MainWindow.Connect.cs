@@ -141,6 +141,21 @@ public partial class MainWindow
 
         if (node is null)
         {
+            // Последний шанс: счётчик сервиса показывает рабочие серверы — берём любой
+            // рабочий с доступом к сервису как есть (health-check/проверка обновят статус).
+            node = AllRows
+                .Select(row => row.Node)
+                .Where(n => n.Status == NodeStatus.Working &&
+                            (avoidId is null || n.Id != avoidId) &&
+                            NodeAvailability.OpenedFor(n, service) &&
+                            (!_settings.ConnectOnlyMine || n.IsMine))
+                .OrderByDescending(n => NodeRanking.ServiceQualityStars(n, service))
+                .ThenBy(n => n.DelayMs ?? int.MaxValue)
+                .FirstOrDefault();
+        }
+
+        if (node is null)
+        {
             MessageBox.Show(this,
                 $"Сейчас нет серверов с подтверждённым доступом: {ServiceDisplayName(service)}.\n\n" +
                 "Проверенные ранее серверы не отвечают. Фоновая проверка продолжает искать замену — " +
@@ -335,9 +350,14 @@ public partial class MainWindow
                 // продолжают показывать, поэтому кнопка не должна отвечать «нет серверов»:
                 // берём лучшего из них и пробуем подключиться (health-check переключит).
                 return candidates
-                    .Where(node => NodeAvailability.IsCountable(node, _settings.ConnectOnlyMine, DateTime.UtcNow))
-                    .OrderBy(node => node.DelayMs ?? int.MaxValue)
-                    .FirstOrDefault();
+                           .Where(node => NodeAvailability.IsCountable(node, _settings.ConnectOnlyMine, DateTime.UtcNow))
+                           .OrderBy(node => node.DelayMs ?? int.MaxValue)
+                           .FirstOrDefault()
+                       ?? candidates
+                           .Where(node => node.Status == NodeStatus.Working)
+                           .OrderBy(node => node.DelayMs ?? int.MaxValue)
+                           .FirstOrDefault()
+                       ?? candidates.FirstOrDefault();
             }
 
             AppendLog($"Поиск сервера: проверено {summary.Total}, рабочих {summary.Working}");

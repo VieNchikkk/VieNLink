@@ -1406,6 +1406,24 @@ internal static class NodeStore
         _ => null,
     };
 
+    /// <summary>Любой рабочий сервер с доступом к сервису (без требования свежести):
+    /// нужен, когда счётчик сервиса показывает серверы, а проверка занята — кнопка
+    /// должна подключаться, а не отвечать «не проверенные».</summary>
+    public static ProxyNode? PickAnyForService(QuickService service, string? avoidId = null)
+    {
+        var serviceKey = ServiceKey(service);
+        return _snapshot
+            .Where(node => node.Status == NodeStatus.Working &&
+                           OpenedFor(node, service) &&
+                           (avoidId is null || !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)) &&
+                           (!Settings.ConnectOnlyMine || node.IsMine))
+            .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, serviceKey))
+            .ThenBy(node => node.DelayMs ?? int.MaxValue)
+            .ThenByDescending(node => node.OpenDomains)
+            .ThenByDescending(node => node.IsMine)
+            .FirstOrDefault();
+    }
+
     /// <summary>Есть ли у сервера подтверждённый доступ к сервису.</summary>
     public static bool OpenedFor(ProxyNode node, QuickService service) =>
         NodeAvailability.OpenedFor(node, ServiceKey(service) ?? "universal");
@@ -1474,7 +1492,15 @@ internal static class NodeStore
 
         if (unique.Count == 0)
         {
-            return null;
+            // Счётчик сервиса мог показывать серверы, но среди «свежих» кандидатов
+            // никого не оказалось: берём любой рабочий с доступом к сервису.
+            var any = service is { } wantedAny ? PickAnyForService(wantedAny, avoidId) : null;
+            if (any is not null)
+            {
+                Select(any);
+            }
+
+            return any;
         }
 
         if (TunnelService.IsBypassMode)
@@ -1489,10 +1515,11 @@ internal static class NodeStore
         if (summary.Error is not null && summary.Tested == 0)
         {
             // Проверка занята фоновой партией или процесс не поднялся: кнопка не должна
-            // отвечать «сервера нет», если сервер со свежей проверкой уже есть. Берём его как
-            // есть — фоновая перепроверка всё равно обновит статус в ближайшую минуту.
+            // отвечать «сервера нет», если счётчик сервиса показывает рабочие серверы.
+            // Берём свежий/доступный, иначе — любой рабочий с доступом к сервису как есть
+            // (фоновая проверка и health-check всё равно обновят статус).
             var fallback = service is { } wantedFallback
-                ? PickForService(wantedFallback, avoidId)
+                ? PickForService(wantedFallback, avoidId) ?? PickAnyForService(wantedFallback, avoidId)
                 : Selected;
             if (fallback is not null)
             {

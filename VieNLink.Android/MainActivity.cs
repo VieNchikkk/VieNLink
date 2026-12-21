@@ -2094,6 +2094,13 @@ public sealed partial class MainActivity : BaseActivity
 
             if (node is null)
             {
+                // Последний шанс: счётчик сервиса показывает рабочие серверы — берём лучший
+                // из них как есть, а не отвечаем «не проверенные».
+                node = NodeStore.PickAnyForService(service, avoidId);
+            }
+
+            if (node is null)
+            {
                 ReportConnect(cts.IsCancellationRequested
                     ? "Поиск сервера отменён"
                     : $"Рабочий сервер для «{name}» не нашёлся");
@@ -2190,7 +2197,7 @@ public sealed partial class MainActivity : BaseActivity
             // они появятся в NodeStore и могут сразу дать сервер для сервиса.
             if (ProbeClient.IsRunning)
             {
-                var ready = NodeStore.PickForService(service);
+                var ready = NodeStore.PickForService(service) ?? NodeStore.PickAnyForService(service);
                 if (ready is not null)
                 {
                     return ready;
@@ -2210,7 +2217,14 @@ public sealed partial class MainActivity : BaseActivity
 
             if (batch.Error == ProbeClient.BusyError)
             {
-                // Параллельная проверка (фоновая) — подождём её и продолжим.
+                // Параллельная проверка (фоновая): если счётчик сервиса показывает рабочие
+                // серверы — берём лучший из них как есть, а не ждём 90 секунд.
+                var busyReady = NodeStore.PickForService(service) ?? NodeStore.PickAnyForService(service);
+                if (busyReady is not null)
+                {
+                    return busyReady;
+                }
+
                 await Task.Delay(1500, cancellationToken);
                 continue;
             }
