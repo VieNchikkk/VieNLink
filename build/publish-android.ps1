@@ -86,8 +86,23 @@ if (-not (Test-Path -LiteralPath $zipalign) -or -not (Test-Path -LiteralPath $ap
 
 # ---------- Долговременный ключ подписи ----------
 $signingDir = Join-Path $env:LOCALAPPDATA 'VieNLink\signing'
-if (-not $Keystore) { $Keystore = Join-Path $signingDir 'vienlink-android.jks' }
+# На новом ПК ключа в LOCALAPPDATA ещё нет: берём его из соседней папки-бэкапа
+# (приватный репозиторий VieNLink-signing-backup, склонированный рядом с проектом).
+# Так сборки на разных ПК подписываются одним ключом и ставятся поверх друг друга.
+$backupDir = Join-Path (Split-Path -Parent $root) 'VieNLink-signing-backup'
+if (-not $Keystore) {
+    $Keystore = Join-Path $signingDir 'vienlink-android.jks'
+    if (-not (Test-Path -LiteralPath $Keystore) -and
+        (Test-Path -LiteralPath (Join-Path $backupDir 'vienlink-android.jks'))) {
+        $Keystore = Join-Path $backupDir 'vienlink-android.jks'
+        Write-Host "Ключ подписи взят из бэкапа: $Keystore" -ForegroundColor Cyan
+    }
+}
 $passFile = Join-Path $signingDir 'android-signing.pass'
+if (-not (Test-Path -LiteralPath $passFile)) {
+    $backupPass = Join-Path $backupDir 'android-signing.pass'
+    if (Test-Path -LiteralPath $backupPass) { $passFile = $backupPass }
+}
 if (-not $StorePass) {
     $StorePass = $env:VIENLINK_ANDROID_KEYSTORE_PASSWORD
 }

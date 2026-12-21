@@ -148,9 +148,11 @@
   экрана. `versionCode 10377`.
 - **Ключ подписи Android сохранён (21.12.2026):** `%LOCALAPPDATA%\VieNLink\signing\`
   (`vienlink-android.jks`, alias `vienlink`, + `android-signing.pass`, SHA-256
-  `BD:E4:8B:2F:…:24:63:C7`) продублирован вне репозитория в
-  `C:\Users\cobra\Projects\VieNLink-signing-backup\` вместе с `README.txt` (как перенести
-  на другой ПК и проверить отпечаток). Секреты в git не попадают. Релизный ключ
+  `BD:E4:8B:2F:…:24:63:C7`) продублирован в **приватном** репозитории GitHub
+  `VieNchikkk/VieNLink-signing-backup` (секреты в публичный `VieNLink` не попадают).
+  `publish-android.ps1` берёт ключ из `%LOCALAPPDATA%\VieNLink\signing\`, а если его там
+  нет (новый ПК) — из соседней папки `..\VieNLink-signing-backup\` (достаточно
+  `gh repo clone VieNchikkk/VieNLink-signing-backup` рядом с проектом). Релизный ключ
   `2EFDB85C…` на этом ПК отсутствует; с этим бэкапом сборки ставятся поверх 1.3.70+
   (включая 1.3.75–1.3.77), но не поверх старых релизов с GitHub.
 - **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
