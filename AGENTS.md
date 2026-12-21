@@ -45,7 +45,8 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
 `CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`.
 
 **Сборка:** `build/Version.props`, `version.ps1`, `publish-release.ps1`, `publish-installer.ps1`,
-`publish-android.ps1` (APK), `installer.iss`, `VieNLink.Android/TvManifest.xml`, `tv-restore.ps1`
+`publish-android.ps1` (APK), `signing-backup.ps1` + `windows-signing.ps1` (ключи подписи из
+приватного репозитория), `installer.iss`, `VieNLink.Android/TvManifest.xml`, `tv-restore.ps1`
 (возврат почищенного ТВ Xiaomi).
 **Браузер (отдельное приложение):** `VieNLink.Browser/` — `BrowserWindow` (вкладки, панель VPN,
 поиск по странице, история, загрузки, стартовая страница с плитками), `BrowserSettings`,
@@ -234,10 +235,12 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   остальное `SmallButton`.
 
 ## Релизы
-- Перед сборкой закрыть `VieNLink.exe`.
+- Перед сборкой закрыть `VieNLink.exe` (для `publish-installer.ps1` есть `-AllowRunning` —
+  собирает, не трогая запущенный установленный exe).
 - Windows: `build\publish-installer.ps1` → портативный ZIP + `setup.exe` (подпись `CN=VieN`).
   Быстрый вариант для релиза: `build\publish-installer.ps1 -NoPortable` — только `setup.exe`,
-  без ZIP и без ожидания упаковки.
+  без ZIP и без ожидания упаковки. `publish-release.ps1` сам берёт SDK из
+  `%LOCALAPPDATA%\dotnet\dotnet.exe` (в PATH бывает только runtime без SDK).
 - **Не собирать лишнее.** Для локальной проверки/обновления телефона — только phone APK
   (`publish-android.ps1`; при необходимости `-NoAot`). Windows и ТВ — только к общему релизу
   пачкой, не «на всякий случай»: это минуты сборки и мегабайты мусора в `release\`.
@@ -255,6 +258,27 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
 - Android-обновление: `releases?per_page=30` (не `latest`), выбор максимальной версии с APK,
   проверка SHA-256, установка через `PackageInstaller`. Кэш APK переиспользуется по маркеру.
 - Play Protect предупреждает о сайдлоаде — ожидаемо (VPN + установка пакетов), инструкция в README.
+
+## Новый ПК и ключи подписи
+- **Окружение (поставить один раз):** .NET 10 SDK (`%LOCALAPPDATA%\dotnet\dotnet.exe` или из PATH),
+  Android SDK + JDK 17 (для Android-сборок; `%LOCALAPPDATA%\android-sdk`, `%LOCALAPPDATA%\jdk17`),
+  Inno Setup 6 (для `setup.exe`).
+- **Ключи подписи** — только в приватном репозитории `VieNchikkk/VieNLink-signing-backup`
+  (в публичный `VieNLink` не попадают): Android `vienlink-android.jks` (alias `vienlink`) +
+  `android-signing.pass`; Windows `vienlink-windows.pfx` + `windows-signing.pass`. Локальная копия —
+  `%LOCALAPPDATA%\VieNLink\signing\`, отпечаток Windows — `build\signing.thumbprint`.
+- **На новом ПК один раз:** `gh auth login` (либо заранее
+  `gh repo clone VieNchikkk/VieNLink-signing-backup` рядом с проектом). Дальше всё само:
+  `build\signing-backup.ps1` скачивает ключи через `gh` (или `git` с сохранённым входом),
+  `publish-android.ps1` подписывает APK, `build\windows-signing.ps1` импортирует PFX в
+  `Cert:\CurrentUser\My` и подписывает `VieNLink.exe`/`setup.exe`. Новые ключи молча не создаются.
+  Без входа в GitHub Android-сборка остановится с подсказкой, Windows соберётся без подписи с
+  предупреждением.
+- Текущие ключи: Android — SHA-256 `BD:E4:8B:2F:…:24:63:C7`, до 2054; Windows — `CN=VieN`, SHA-1
+  `BCA07B1E83B0B6D18F9EB59F19FE41453045425A`, самоподписанный, до 21.12.2036 (статус
+  `Get-AuthenticodeSignature` — `UnknownError`, как у старых релизов). Старый сертификат
+  `CN=VieN` (`2EFDB85C…`, старые APK и setup 1.3.69) утрачен; для Android-сборок поверх старых
+  релизов с GitHub нужна переустановка.
 
 ## Грабли
 - sing-box не понимает BOM; `xhttp/splithttp` не поддерживается (нужен второй движок).
