@@ -232,17 +232,27 @@ public partial class MainWindow
             }
 
             var batchSize = Math.Max(50, _settings.MaxNodesInConfig);
+            var before = NodeCount;
             var tested = 0;
+            var newTotal = 0;
             for (var index = 0; index < all.Count; index += batchSize)
             {
                 _operation!.Token.ThrowIfCancellationRequested();
                 var batch = all.Skip(index).Take(batchSize).ToList();
+                _lastTestSummary = null;
                 await RunTestAsync(batch, $"Проверка всех серверов ({tested + batch.Count} из {all.Count})");
                 tested += batch.Count;
-                var working = AllRows.Count(row => NodeAvailability.IsUsable(
-                    row.Node, NodeLimits.WorkingRecheckMinutes, _settings.ConnectOnlyMine, DateTime.UtcNow));
-                SetStatus("Проверка серверов", $"Готово {tested} из {all.Count}, рабочих {working}");
+                newTotal += _lastTestSummary?.NewWorking ?? 0;
+                var removedSoFar = Math.Max(0, before - NodeCount);
+                SetStatus("Проверка серверов",
+                    $"Идёт проверка: {tested} из {all.Count} · новых рабочих {newTotal} · " +
+                    $"удалено {removedSoFar} · рабочих в списке {_workingRows.Count}");
             }
+
+            var removed = Math.Max(0, before - NodeCount);
+            SetStatus("Проверка завершена",
+                $"Проверено {tested} из {all.Count} серверов · новых рабочих {newTotal} · удалено {removed} · " +
+                $"рабочих в списке {_workingRows.Count}");
         }
         catch (OperationCanceledException)
         {
@@ -375,11 +385,18 @@ public partial class MainWindow
             }
         }
 
-        var working = summary.Working;
-        // Только итоги последней партии: общие счётчики сервисов уже показаны
-        // иконками в шапке, и дублировать их нулями из одной партии нельзя.
-        StatusDetail.Text = $"Последняя партия: проверено {summary.Total} · рабочих {working} " +
-                            $"(новых {summary.NewWorking}) · лучший открывает доменов {summary.BestDomains}";
+        // Понятный итог партии: сколько было, сколько отсеяно по TCP, сколько реально
+        // проверено и сколько из открывших адрес — новые, а сколько старых подтверждено.
+        _lastTestSummary = summary;
+        var oldConfirmed = Math.Max(0, summary.Working - summary.NewWorking);
+        var testedCount = summary.Tested > 0 ? summary.Tested : summary.Total;
+        var skipped = Math.Max(0, summary.Total - testedCount);
+        var testedText = skipped > 0
+            ? $"из {summary.Total} серверов проверено {testedCount} ({skipped} отсеяно по TCP)"
+            : $"проверено {summary.Total}";
+        StatusDetail.Text = $"Итог партии: {testedText} · открыли адрес {summary.Working} " +
+                            $"(новых рабочих {summary.NewWorking}, старых подтверждено {oldConfirmed})" +
+                            $" · лучший открывает доменов {summary.BestDomains}";
 
         // В нижней строке — общий счётчик доступных, как щит в шапке. Число рабочих
         // последней партии (например, 13) рядом со щитом (12) читалось как ошибка счёта.

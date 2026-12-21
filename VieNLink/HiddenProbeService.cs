@@ -111,7 +111,8 @@ internal sealed class HiddenProbeService : IAsyncDisposable
 
                     NodeNegativeCache.Flush();
                     progress?.Report(
-                        $"TCP-отсев: {originalCount - alive.Count} из {originalCount} не отвечают");
+                        $"TCP-отсев: проверено {originalCount - alive.Count} из {originalCount} не отвечают, " +
+                        $"дальше проверяются {alive.Count}");
                     ordered = alive;
                     if (ordered.Count == 0)
                     {
@@ -205,7 +206,8 @@ internal sealed class HiddenProbeService : IAsyncDisposable
                 summary.TelegramOk,
                 summary.Working,
                 summary.BestDomains,
-                summary.NewWorking);
+                summary.NewWorking,
+                summary.Tested);
         }
         finally
         {

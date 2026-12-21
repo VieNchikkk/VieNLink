@@ -429,8 +429,9 @@ internal sealed class ProxyManager : IAsyncDisposable
                     // иначе строка читается как общий итог и спорит со щитом в шапке
                     // (там доступные серверы, а здесь — открывшие адрес в этой партии).
                     progress?.Report(
-                        $"Партия: {finished} из {nodes.Count} · открыли адрес {Volatile.Read(ref working)} " +
-                        $"(новых {Volatile.Read(ref newWorking)})");
+                        $"Партия: проверено {finished} из {nodes.Count} · открыли адрес {Volatile.Read(ref working)} " +
+                        $"(новых {Volatile.Read(ref newWorking)}, старых подтверждено " +
+                        $"{Volatile.Read(ref working) - Volatile.Read(ref newWorking)})");
                 }
             }
         });
@@ -565,13 +566,16 @@ internal sealed class ProxyManager : IAsyncDisposable
             AppLog.Write("test",
                 $"Проверка серверов: рабочие разом не открылись, провалы не засчитаны, " +
                 $"рабочих {workingBefore + working} из {nodes.Count}");
-            return new TestSummary(nodes.Count, youtubeOk, telegramOk, workingBefore + working, bestDomains, newWorking);
+            return new TestSummary(
+                nodes.Count, youtubeOk, telegramOk, workingBefore + working, bestDomains, newWorking, nodes.Count);
         }
 
         AppLog.Write("test",
             $"Проверка серверов: YouTube {youtubeOk}, Telegram {telegramOk}, " +
-            $"лучший открывает доменов {bestDomains}, рабочих {working} (новых {newWorking}) из {nodes.Count}");
-        return new TestSummary(nodes.Count, youtubeOk, telegramOk, working, bestDomains, newWorking);
+            $"лучший открывает доменов {bestDomains}, открыли адрес {working} " +
+            $"(новых {newWorking}, старых подтверждено {working - newWorking}) из {nodes.Count}");
+        return new TestSummary(
+            nodes.Count, youtubeOk, telegramOk, working, bestDomains, newWorking, nodes.Count);
     }
 
     /// <summary>
@@ -1538,4 +1542,5 @@ internal sealed class ProxyManager : IAsyncDisposable
 }
 
 internal readonly record struct TestSummary(
-    int Total, int YoutubeOk, int TelegramOk, int Working, int BestDomains = 0, int NewWorking = 0);
+    int Total, int YoutubeOk, int TelegramOk, int Working, int BestDomains = 0, int NewWorking = 0,
+    int Tested = 0);

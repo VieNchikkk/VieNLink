@@ -77,6 +77,8 @@ public partial class MainWindow : Window
 
     /// <summary>Убранные из таблицы серверы: нужны, чтобы откат проверки вернул их обратно.</summary>
     private readonly List<ProxyNode> _droppedNodes = new();
+    /// <summary>Итог последней партии проверки (для общего итога «Проверка всех серверов»).</summary>
+    private TestSummary? _lastTestSummary;
     private Task _initialLoad = Task.CompletedTask;
     private DateTime _lastTestedSummaryUtc;
     private int _failoverCount;

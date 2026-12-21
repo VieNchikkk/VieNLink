@@ -76,7 +76,7 @@
                                 <Border Background="{DynamicResource AccentSurfaceBrush}"
                                         BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Доступные серверы: рабочие, чья последняя удачная проверка прошла не позже часа назад и по которым нет подтверждённого провала. Пока быстрых (до 2000 мс) хватает квоты, медленные сюда и в значки сервисов не входят. По этому числу считаются значки сервисов; если свежих нет, эти же серверы проверяются для подключения">
+                                        ToolTip="Доступно для подключения сейчас: рабочие, чья последняя удачная проверка прошла не позже часа назад и по которым нет подтверждённого провала. Если быстрых (до 2000 мс) не меньше 20, показываются только быстрые; медленные остаются в списке. По этому числу считаются значки сервисов; если свежих нет, эти же серверы проверяются для подключения">
                                     <StackPanel Orientation="Horizontal">
                                         <Viewbox Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center">
                                             <Path Width="24" Height="24" Stretch="Uniform"
@@ -88,8 +88,8 @@
                                     </StackPanel>
                                 </Border>
                                 <TextBlock x:Name="HeaderNodesText" Style="{StaticResource HintText}"
-                                           Text="из 0 в списке" VerticalAlignment="Center" Margin="0,0,10,0"
-                                           ToolTip="Всего серверов в списке — включая непроверенные и давно не проверявшиеся. Щит показывает, сколько из них доступно" />
+                                           Text="доступно из 0 серверов" VerticalAlignment="Center" Margin="0,0,10,0"
+                                           ToolTip="Всего серверов в списке: рабочие + непроверенные. Щит слева показывает, сколько из них доступно для подключения сейчас: быстрые с проверкой не старше часа; если быстрых меньше 20 — все доступные" />
 
                                 <Border Background="{DynamicResource YouTubeSurfaceBrush}"
                                         BorderBrush="{DynamicResource YouTubeBorderBrush}" BorderThickness="1"

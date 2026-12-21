@@ -590,7 +590,8 @@ public partial class MainWindow
         // Медленные серверы (задержка выше порога) в значки не берём, пока быстрых
         // хватает квоты: иначе значок обещает сервер, с которым всё открывается
         // за 3–5 секунд. Сами серверы остаются в списке и участвуют в подключении.
-        if (fastCountable >= NodeLimits.MinWorkingNodes)
+        var fastOnly = fastCountable >= NodeLimits.MinWorkingNodes;
+        if (fastOnly)
         {
             countable = fastCountable;
             fresh = fastFresh;
@@ -606,11 +607,12 @@ public partial class MainWindow
         DiscordNodeCount = discord;
 
         NodesSummaryText.Text = $"В списке: {total} серверов · рабочих: {working} · " +
-                                $"доступных: {countable} · из них свежих: {fresh} " +
+                                (fastOnly ? $"быстрых доступно: {countable}" : $"доступно: {countable}") +
+                                $" · из них свежих: {fresh} " +
                                 $"(проверены за {recheckMinutes} мин)";
         if (NodesAccessText is not null)
         {
-            NodesAccessText.Text = $"Доступ: универс. {universal}, YouTube {youtube}, " +
+            NodesAccessText.Text = $"Доступ: универс. {universal}, YouTube {youtube} " +
                                    $"Telegram {telegram}, Discord {discord} · " +
                                    $"лучший открывает доменов {bestDomains}";
         }
@@ -624,8 +626,9 @@ public partial class MainWindow
 
         if (HeaderNodesText is not null)
         {
-            // «из N в списке» рядом со щитом: щит показывает доступные, а не все записи.
-            HeaderNodesText.Text = $"из {total} в списке";
+            // «доступно из N серверов» рядом со щитом: щит показывает число доступных
+            // для подключения сейчас (чаще всего быстрых), а не все записи в списке.
+            HeaderNodesText.Text = $"доступно из {total} серверов";
         }
 
         if (HeaderYoutubeText is not null)

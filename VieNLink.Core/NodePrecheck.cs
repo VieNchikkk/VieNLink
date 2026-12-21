@@ -94,7 +94,7 @@ internal static class NodePrecheck
                 if (progress is not null && (finished % 100 == 0 || finished == endpoints.Count))
                 {
                     progress.Report(
-                        $"TCP: проверено {finished} из {endpoints.Count}, живых {Volatile.Read(ref aliveCount)}");
+                        $"TCP-отсев (проверка портов): {finished} из {endpoints.Count}, отвечают {Volatile.Read(ref aliveCount)}");
                 }
             }
         }).ToArray();
