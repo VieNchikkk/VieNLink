@@ -2614,8 +2614,8 @@ internal static class Program
             "универсальный: прежняя общая оценка");
         Check(NodeRanking.ServiceQualityStars(
                   new ProxyNode { YoutubeOk = true, YoutubeDelayMs = 100, GooglevideoOk = false },
-                  "youtube") == 2,
-            "качество YouTube: без видео-CDN оценка снижается");
+                  "youtube") == 3,
+            "качество YouTube: без видео-CDN оценка снижается на 1 звезду");
 
         Check(LinkParser.Parse("not a link", "test") is null, "мусор отбрасывается");
         Check(LinkParser.Parse("vmess://" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(

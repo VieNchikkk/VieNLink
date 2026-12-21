@@ -198,7 +198,8 @@ public partial class MainWindow
         }
 
         details.Add("Домен: " + domain);
-        details.Add($"Пинг: {ping} · Скорость: {speed} · Качество: {rating}");
+        var qualityNote = QualityNote(node, _activeService);
+        details.Add($"Пинг: {ping} · Скорость: {speed} · Качество: {rating}{qualityNote}");
         if (!string.IsNullOrWhiteSpace(HeaderExitText.Text))
         {
             details.Add(HeaderExitText.Text);
@@ -218,7 +219,7 @@ public partial class MainWindow
             title,
             subtitle,
             $"Пинг: {ping} · Скорость: {speed}",
-            $"Качество: {rating}",
+            $"Качество: {rating}{QualityNote(node, _activeService)}",
             brushKey,
             string.Join(Environment.NewLine, details));
         UpdateHeaderServices(node, connecting);
@@ -627,6 +628,33 @@ public partial class MainWindow
         };
         var brush = stars >= 4 ? "AccentBrush" : stars == 3 ? "WarningBrush" : "DangerBrush";
         return (stars, label, brush);
+    }
+
+    /// <summary>Короткое пояснение, почему оценка снижена (чтобы одна звезда не удивляла).</summary>
+    private static string QualityNote(ProxyNode node, string? service)
+    {
+        var key = service?.Trim().ToLowerInvariant();
+        if (key == "youtube" && node.GooglevideoOk == false)
+        {
+            return " · видео-CDN YouTube не открылся";
+        }
+
+        if ((key is null or "universal") && node.OpenDomains < 2)
+        {
+            return $" · открыто проверочных доменов: {node.OpenDomains}";
+        }
+
+        if (node.AllowInsecure)
+        {
+            return " · отключена проверка сертификата";
+        }
+
+        if (node.SpeedMbps is { } speed && speed < 5)
+        {
+            return $" · скорость {speed:0.#} Мбит/с";
+        }
+
+        return string.Empty;
     }
 
     /// <summary>Оценка обхода по измеренной скорости канала.</summary>

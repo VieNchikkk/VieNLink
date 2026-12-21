@@ -134,8 +134,9 @@ internal static class NodeRanking
         {
             if (node.GooglevideoOk == false)
             {
-                // Страница открылась, а видео-CDН нет — для YouTube это слабый сервер.
-                stars -= 2;
+                // Страница открылась, а видео-CDН нет — для YouTube это слабее,
+                // но не повод обнулять оценку до одной звезды (штраф −1, а не −2).
+                stars--;
             }
             else if (node.GooglevideoDelayMs is { } videoPing && videoPing > 500)
             {
