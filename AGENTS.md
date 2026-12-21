@@ -253,6 +253,15 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
 - **Не собирать лишнее.** Для локальной проверки/обновления телефона — только phone APK
   (`publish-android.ps1`; при необходимости `-NoAot`). Windows и ТВ — только к общему релизу
   пачкой, не «на всякий случай»: это минуты сборки и мегабайты мусора в `release\`.
+- **После любых изменений — обновлять сборку на GitHub.** Владелец ждёт, что каждое
+  изменение (код, проверки, UI, оценки) сразу выпускается новой версией: поднять
+  `build/Version.props` (+1 patch, versionCode +1), обновить `CHANGELOG.md`, собрать
+  Windows (`publish-installer.ps1`), phone APK (`publish-android.ps1`) и ТВ
+  (`publish-android.ps1 -TvBuild -NoAot -Abi armeabi-v7a`), установить на ПК
+  (`H:\VieNLink`, тихий setup с `/DIR="H:\VieNLink"` + запуск `--minimized`) и на телефон
+  (`adb install -r`), опубликовать три pre-release (`v<версия>-beta`, `v<версия>-android`,
+  `v<версия>-android-tv`) с ассетами, обновить `docs/handoff.md` и `docs/plan-2026.md`,
+  запушить `main` и теги, лишние старые релизы/теги удалить (5 версий, Windows — 3).
 - Браузер — **отдельное приложение** `VieNLink.Browser` со своей версией
   (`build/BrowserVersion.props`) и своим установщиком: `build\publish-browser.ps1` →
   `release\VieNLink-Browser-<версия>-setup.exe` + ZIP (`build\browser-installer.iss`).
