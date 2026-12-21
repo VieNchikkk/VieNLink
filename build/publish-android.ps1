@@ -85,23 +85,93 @@ if (-not (Test-Path -LiteralPath $zipalign) -or -not (Test-Path -LiteralPath $ap
 }
 
 # ---------- Долговременный ключ подписи ----------
+# Ключ один на все ПК: сборки подписываются одним сертификатом и ставятся поверх
+# друг друга (adb install -r). Лежит в приватном репозитории GitHub; на новом ПК
+# скрипт сам забирает его оттуда (через gh или git с сохранённым входом) и кладёт
+# в %LOCALAPPDATA%\VieNLink\signing. Новый ключ молча не создаётся — иначе вышел бы
+# конфликт подписей.
+$explicitKeystore = -not [string]::IsNullOrWhiteSpace($Keystore)
 $signingDir = Join-Path $env:LOCALAPPDATA 'VieNLink\signing'
-# На новом ПК ключа в LOCALAPPDATA ещё нет: берём его из соседней папки-бэкапа
-# (приватный репозиторий VieNLink-signing-backup, склонированный рядом с проектом).
-# Так сборки на разных ПК подписываются одним ключом и ставятся поверх друг друга.
 $backupDir = Join-Path (Split-Path -Parent $root) 'VieNLink-signing-backup'
-if (-not $Keystore) {
-    $Keystore = Join-Path $signingDir 'vienlink-android.jks'
-    if (-not (Test-Path -LiteralPath $Keystore) -and
-        (Test-Path -LiteralPath (Join-Path $backupDir 'vienlink-android.jks'))) {
-        $Keystore = Join-Path $backupDir 'vienlink-android.jks'
-        Write-Host "Ключ подписи взят из бэкапа: $Keystore" -ForegroundColor Cyan
+$backupRepo = 'VieNchikkk/VieNLink-signing-backup'
+
+function Get-GitHubSigningBackup {
+    param([string]$Destination)
+    $temp = Join-Path $env:TEMP ('vienlink-signing-' + [guid]::NewGuid().ToString('N'))
+    $cloneDir = Join-Path $temp 'repo'
+    try {
+        New-Item -ItemType Directory -Path $temp -Force | Out-Null
+        $ok = $false
+        $gh = Get-Command gh -ErrorAction SilentlyContinue
+        if ($gh) {
+            & $gh.Source auth status *> $null
+            if ($LASTEXITCODE -eq 0) {
+                & $gh.Source repo clone $backupRepo $cloneDir -- --depth 1 --quiet *> $null
+                if ($LASTEXITCODE -eq 0) { $ok = $true }
+            }
+        }
+        if (-not $ok) {
+            $git = Get-Command git -ErrorAction SilentlyContinue
+            if ($git) {
+                $oldPrompt = $env:GIT_TERMINAL_PROMPT
+                $oldGcm = $env:GCM_INTERACTIVE
+                try {
+                    $env:GIT_TERMINAL_PROMPT = '0'
+                    $env:GCM_INTERACTIVE = 'never'
+                    & $git.Source clone --depth 1 --quiet ("https://github.com/$backupRepo.git") $cloneDir *> $null
+                    if ($LASTEXITCODE -eq 0) { $ok = $true }
+                }
+                finally {
+                    $env:GIT_TERMINAL_PROMPT = $oldPrompt
+                    $env:GCM_INTERACTIVE = $oldGcm
+                }
+            }
+        }
+        $srcJks = Join-Path $cloneDir 'vienlink-android.jks'
+        $srcPass = Join-Path $cloneDir 'android-signing.pass'
+        if (-not $ok -or -not (Test-Path -LiteralPath $srcJks) -or
+            -not (Test-Path -LiteralPath $srcPass)) {
+            return $false
+        }
+        New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+        Copy-Item -LiteralPath $srcJks -Destination (Join-Path $Destination 'vienlink-android.jks') -Force
+        Copy-Item -LiteralPath $srcPass -Destination (Join-Path $Destination 'android-signing.pass') -Force
+        return $true
+    }
+    finally {
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+if (-not $explicitKeystore) {
+    $Keystore = Join-Path $signingDir 'vienlink-android.jks'
+    if (-not (Test-Path -LiteralPath $Keystore) -and
+        (Test-Path -LiteralPath (Join-Path $backupDir 'vienlink-android.jks')) -and
+        (Test-Path -LiteralPath (Join-Path $backupDir 'android-signing.pass'))) {
+        # Рядом с проектом лежит клон приватного репозитория с ключом — копируем к себе.
+        New-Item -ItemType Directory -Path $signingDir -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $backupDir 'vienlink-android.jks') -Destination $Keystore -Force
+        Copy-Item -LiteralPath (Join-Path $backupDir 'android-signing.pass') -Destination (Join-Path $signingDir 'android-signing.pass') -Force
+        Write-Host "Ключ подписи взят из бэкапа: $backupDir" -ForegroundColor Cyan
+    }
+    if (-not (Test-Path -LiteralPath $Keystore)) {
+        Write-Host "Ключа подписи нет локально — скачиваю из $backupRepo..." -ForegroundColor Cyan
+        if (Get-GitHubSigningBackup -Destination $signingDir) {
+            Write-Host "Ключ подписи скачан из GitHub: $Keystore" -ForegroundColor Cyan
+        }
+    }
+    if (-not (Test-Path -LiteralPath $Keystore)) {
+        throw ("Не найден ключ подписи Android ($Keystore). Он хранится в приватном репозитории " +
+            "${backupRepo}: один раз выполните 'gh auth login' (или войдите в GitHub через git) " +
+            "и повторите сборку. Новый ключ не создаётся, чтобы сборки ставились поверх старых. " +
+            "При необходимости укажите -Keystore и -StorePass.")
+    }
+}
+
 $passFile = Join-Path $signingDir 'android-signing.pass'
-if (-not (Test-Path -LiteralPath $passFile)) {
-    $backupPass = Join-Path $backupDir 'android-signing.pass'
-    if (Test-Path -LiteralPath $backupPass) { $passFile = $backupPass }
+if (-not (Test-Path -LiteralPath $passFile) -and -not $explicitKeystore) {
+    $nearPass = Join-Path (Split-Path -Parent $Keystore) 'android-signing.pass'
+    if (Test-Path -LiteralPath $nearPass) { $passFile = $nearPass }
 }
 if (-not $StorePass) {
     $StorePass = $env:VIENLINK_ANDROID_KEYSTORE_PASSWORD
@@ -110,6 +180,10 @@ if (-not $StorePass -and (Test-Path -LiteralPath $passFile)) {
     $StorePass = (Get-Content -LiteralPath $passFile -Raw).Trim()
 }
 if (-not $StorePass) {
+    if (-not $explicitKeystore) {
+        throw ("Не найден пароль ключа подписи Android ($passFile). Восстановите его из приватного " +
+            "репозитория ${backupRepo} или задайте переменную VIENLINK_ANDROID_KEYSTORE_PASSWORD.")
+    }
     $bytes = New-Object byte[] 24
     $rng = New-Object System.Security.Cryptography.RNGCryptoServiceProvider
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }

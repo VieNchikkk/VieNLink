@@ -146,15 +146,21 @@
   и останавливает службу с уведомлением; `LastError` теперь
   переживает `StopTunnel` (сброс в `StartCore` и `ActionStop`) и виден в шапке главного
   экрана. `versionCode 10377`.
-- **Ключ подписи Android сохранён (21.12.2026):** `%LOCALAPPDATA%\VieNLink\signing\`
-  (`vienlink-android.jks`, alias `vienlink`, + `android-signing.pass`, SHA-256
-  `BD:E4:8B:2F:…:24:63:C7`) продублирован в **приватном** репозитории GitHub
-  `VieNchikkk/VieNLink-signing-backup` (секреты в публичный `VieNLink` не попадают).
-  `publish-android.ps1` берёт ключ из `%LOCALAPPDATA%\VieNLink\signing\`, а если его там
-  нет (новый ПК) — из соседней папки `..\VieNLink-signing-backup\` (достаточно
-  `gh repo clone VieNchikkk/VieNLink-signing-backup` рядом с проектом). Релизный ключ
-  `2EFDB85C…` на этом ПК отсутствует; с этим бэкапом сборки ставятся поверх 1.3.70+
-  (включая 1.3.75–1.3.77), но не поверх старых релизов с GitHub.
+- **Ключ подписи Android сохранён и подтягивается сам (21.12.2026):**
+  `%LOCALAPPDATA%\VieNLink\signing\` (`vienlink-android.jks`, alias `vienlink`, +
+  `android-signing.pass`, SHA-256 `BD:E4:8B:2F:…:24:63:C7`) продублирован в
+  **приватном** репозитории GitHub `VieNchikkk/VieNLink-signing-backup` (секреты в
+  публичный `VieNLink` не попадают). `publish-android.ps1` берёт ключ из
+  `%LOCALAPPDATA%\VieNLink\signing\`; если его там нет — из соседней папки
+  `..\VieNLink-signing-backup\`, а если нет и её — сам скачивает из приватного
+  репозитория через `gh` (или `git` с сохранённым входом) и кладёт в
+  `%LOCALAPPDATA%\VieNLink\signing\`. Новый ключ молча не создаётся (только при явном
+  `-Keystore`). На новом ПК пользователю нужно один раз выполнить `gh auth login`
+  (или заранее клонировать бэкап рядом) — дальше `publish-android.ps1` работает сам.
+  Проверено: без локального ключа и без соседнего клона сборка скачивает ключ из
+  GitHub, хэши файлов совпадают, подпись `bde48b2f…`. Релизный ключ `2EFDB85C…` на
+  этом ПК отсутствует; с этим бэкапом сборки ставятся поверх 1.3.70+ (включая
+  1.3.75–1.3.77), но не поверх старых релизов с GitHub.
 - **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
   `seed.txt`/`sources-seed.json` (сразу рабочие с задержкой и проверенные источники);
   проверить «Отсев → Перепроверить всё» на доменных серверах (без `DNS query loopback`);
