@@ -230,7 +230,7 @@ public sealed class NodesActivity : BaseActivity
 
         if (_summary is not null)
         {
-            _summary.Text = $"{summary.Total} серверов · доступных {summary.Available}";
+            _summary.Text = $"{summary.Total} серверов · подтверждено {summary.Confirmed} · рабочих {summary.Working}";
         }
 
         if (_detail is not null)
@@ -243,9 +243,12 @@ public sealed class NodesActivity : BaseActivity
                 ? $"Доступ: Zona {summary.Universal}, YouTube {summary.Youtube}\n"
                 : $"Доступ: универсальный {summary.Universal}, YouTube {summary.Youtube}, " +
                   $"Telegram {summary.Telegram}, Discord {summary.Discord}\n";
+            var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
             _detail.Text = accessLine +
-                           $"Всего рабочих: {summary.Working} · доступных: {summary.Available} · мои подписки: {summary.Mine} · " +
-                           $"лимит {NodeStore.Settings.MaxTotalNodes} · " +
+                           $"Подтверждено сейчас: {summary.Confirmed} (быстрых {summary.Fast}, " +
+                           $"медленных {summary.Slow}) · рабочих всего: {summary.Working} " +
+                           $"(с провалом {summary.Failed}, не проверялись за {recheckMinutes} мин: {summary.Stale})\n" +
+                           $"Мои подписки: {summary.Mine} · лимит {NodeStore.Settings.MaxTotalNodes} · " +
                            (DeviceProfile.IsTelevision
                                ? string.Empty
                                : $"макс. доменов {summary.BestDomains} · ") +

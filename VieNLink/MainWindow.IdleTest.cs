@@ -619,15 +619,17 @@ public partial class MainWindow
 
     /// <summary>
     /// Сколько серверов показывает щит в шапке — по тому же правилу, что
-    /// <see cref="UpdateNodesSummary"/> (мягкое IsCountable + быстрые, пока их хватает).
+    /// <see cref="UpdateNodesSummary"/>: рабочие без подтверждённого провала,
+    /// проверенные за последние <see cref="NodeLimits.WorkingRecheckMinutes"/> минут.
     /// Нужно, чтобы строка фоновой проверки не спорила со счётчиками шапки.
     /// </summary>
     private int HeaderWorkingCount()
     {
-        return NodeAvailability.CountableForDisplay(
-            AllRows.Select(row => row.Node),
-            _settings.ConnectOnlyMine,
-            DateTime.UtcNow).Count;
+        var now = DateTime.UtcNow;
+        return AllRows.Count(row =>
+            row.Node.Status == NodeStatus.Working &&
+            row.Node.FailCount <= 0 &&
+            NodeAvailability.IsFresh(row.Node, NodeLimits.WorkingRecheckMinutes, now));
     }
 
     private static bool ServiceOpened(ProxyNode node, string service) => service switch

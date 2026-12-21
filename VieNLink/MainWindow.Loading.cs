@@ -487,139 +487,110 @@ public partial class MainWindow
 
         var now = DateTime.UtcNow;
         var recheckMinutes = NodeLimits.WorkingRecheckMinutes;
-        var onlyMine = _settings.ConnectOnlyMine;
         var total = 0;
         var working = 0;
-        var slowCountable = 0;
+        var confirmed = 0;
+        var confirmedFast = 0;
+        var confirmedSlow = 0;
         var failedWorking = 0;
-        var fresh = 0;
-        var fastFresh = 0;
-        var fastCountable = 0;
-        var countable = 0;
+        var staleWorking = 0;
         var universal = 0;
         var youtube = 0;
         var telegram = 0;
         var discord = 0;
         var bestDomains = 0;
 
-        // Один проход без копии списка: сводка обновляется каждые 250 мс во время
-        // проверки 200+ серверов, и аллокация List на 12 000 строк была лишней.
+        // Один проход без копии списка. «Подтверждено сейчас» — рабочий сервер без
+        // подтверждённого провала, успешно перепроверенный за последние 5 минут
+        // (окно свежести). Остальные записи в «Рабочих» — с провалом или старые.
         foreach (var row in AllRows)
         {
             var node = row.Node;
             total++;
-            if (node.Status == NodeStatus.Working)
-            {
-                working++;
-                if (node.FailCount > 0)
-                {
-                    failedWorking++;
-                }
-
-                // Значки сервисов — это число РАБОЧИХ серверов с доступом к сервису
-                // (каждый значок самостоятельный: один сервер может открывать
-                // несколько сервисов, поэтому значки не складываются).
-                if (NodeAvailability.OpenedFor(node, "universal"))
-                {
-                    universal++;
-                }
-
-                if (NodeAvailability.OpenedFor(node, "youtube"))
-                {
-                    youtube++;
-                }
-
-                if (NodeAvailability.OpenedFor(node, "telegram"))
-                {
-                    telegram++;
-                }
-
-                if (NodeAvailability.OpenedFor(node, "discord"))
-                {
-                    discord++;
-                }
-            }
-
-            // Значки сервисов и щит считают по одному мягкому правилу
-            // NodeAvailability.IsCountable: последняя удачная проверка не стирается
-            // по таймеру 5 минут (партия перепроверки занимает минуты, и значки иначе
-            // обнулялись бы на ровном месте), а уменьшают их подтверждённый провал
-            // и давность больше часа. Подключение предпочитает свежие, а если их нет —
-            // проверяет этих же серверов скрытым ядром на месте.
-            if (!NodeAvailability.IsCountable(node, onlyMine, now))
+            if (node.Status != NodeStatus.Working)
             {
                 continue;
             }
 
-            countable++;
-            var fast = NodeSpeedPolicy.IsFast(node);
-            if (fast)
+            working++;
+            if (node.FailCount > 0)
             {
-                fastCountable++;
+                failedWorking++;
+                continue;
+            }
+
+            if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
+            {
+                staleWorking++;
+                continue;
+            }
+
+            confirmed++;
+            if (NodeSpeedPolicy.IsFast(node))
+            {
+                confirmedFast++;
             }
             else
             {
-                slowCountable++;
-            }
-
-            // «Свежие» считаем среди доступных же серверов: иначе строка «доступных 52,
-            // свежих 60» выглядела как ошибка (в свежие попадали медленные и ждущие
-            // повтора после провала).
-            if (NodeAvailability.IsFresh(node, recheckMinutes, now))
-            {
-                fresh++;
-                if (fast)
-                {
-                    fastFresh++;
-                }
+                confirmedSlow++;
             }
 
             if (node.OpenDomains > bestDomains)
             {
                 bestDomains = node.OpenDomains;
             }
+
+            // Значки сервисов — число ПОДТВЕРЖДЁННЫХ серверов с доступом к сервису
+            // (каждый значок самостоятельный: один сервер может открывать несколько
+            // сервисов, значки не складываются).
+            if (NodeAvailability.OpenedFor(node, "universal"))
+            {
+                universal++;
+            }
+
+            if (NodeAvailability.OpenedFor(node, "youtube"))
+            {
+                youtube++;
+            }
+
+            if (NodeAvailability.OpenedFor(node, "telegram"))
+            {
+                telegram++;
+            }
+
+            if (NodeAvailability.OpenedFor(node, "discord"))
+            {
+                discord++;
+            }
         }
 
-        // «Доступно» для подключения сейчас — быстрые рабочие без подтверждённого
-        // провала (если быстрых меньше квоты — все доступные). Медленные остаются
-        // в списке и могут подключаться, но в это число не входят.
-        var fastOnly = fastCountable >= NodeLimits.MinWorkingNodes;
-        if (fastOnly)
-        {
-            countable = fastCountable;
-            fresh = fastFresh;
-        }
-
-        // Значки сервисов — число рабочих серверов с доступом к сервису (каждый значок
-        // самостоятельный; один сервер может открывать несколько сервисов).
         UniversalNodeCount = universal;
         YoutubeNodeCount = youtube;
         TelegramNodeCount = telegram;
         DiscordNodeCount = discord;
 
         NodesSummaryText.Text = $"В списке: {total} серверов · рабочих: {working} · " +
-                                (fastOnly ? $"доступно быстрых: {countable}" : $"доступно: {countable}") +
-                                $" · медленных: {slowCountable} · с провалом: {failedWorking} · " +
-                                $"из них свежих: {fresh} " +
-                                $"(проверены за {recheckMinutes} мин)";
+                                $"подтверждено сейчас: {confirmed} " +
+                                $"(быстрых {confirmedFast}, медленных {confirmedSlow}) · " +
+                                $"с провалом: {failedWorking} · не проверялись за {recheckMinutes} мин: {staleWorking}";
         if (NodesAccessText is not null)
         {
-            NodesAccessText.Text = $"Рабочие с доступом: универс. {universal}, YouTube {youtube} " +
+            NodesAccessText.Text = $"Подтверждённые с доступом: универс. {universal}, YouTube {youtube} " +
                                    $"Telegram {telegram}, Discord {discord} · " +
                                    $"лучший открывает доменов {bestDomains}";
         }
 
         // Постоянная строка в шапке: её не перетирают ход проверки и сообщения операций.
-        // Щит — сколько рабочих серверов в списке; значки сервисов — сколько из них
-        // открывают сервис.
+        // Щит — сколько серверов подтверждено последней проверкой; значки сервисов —
+        // сколько из них открывают сервис.
         if (HeaderWorkingText is not null)
         {
-            HeaderWorkingText.Text = working.ToString();
+            HeaderWorkingText.Text = confirmed.ToString();
         }
 
         if (HeaderNodesText is not null)
         {
-            HeaderNodesText.Text = $"рабочих из {total} серверов";
+            HeaderNodesText.Text = $"подтверждено из {total} серверов";
         }
 
         if (HeaderYoutubeText is not null)

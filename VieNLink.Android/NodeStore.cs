@@ -478,11 +478,103 @@ internal static class NodeStore
         return (snapshot.Length, working, universal, youtube, telegram, discord);
     }
 
+    /// <summary>Счётчики для шапки и экрана «Серверы»: «Подтверждено» — рабочие серверы
+    /// без подтверждённого провала, успешно перепроверенные за окно свежести
+    /// (<see cref="NetworkProfile.WorkingRecheckMinutes"/>: 5 мин Wi-Fi / 10 мин мобильная).
+    /// «Working» — все записи в «Рабочих» (включая с провалом и старые). Значки сервисов —
+    /// сколько ПОДТВЕРЖДЁННЫХ серверов открывают сервис (каждый значок самостоятельный).</summary>
+    public readonly record struct HeaderCounts(
+        int Total,
+        int Working,
+        int Confirmed,
+        int Fast,
+        int Slow,
+        int Failed,
+        int Stale,
+        int Universal,
+        int Youtube,
+        int Telegram,
+        int Discord);
+
+    public static HeaderCounts HeaderSummary()
+    {
+        var snapshot = _snapshot;
+        var now = DateTime.UtcNow;
+        var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
+        var working = 0;
+        var confirmed = 0;
+        var fast = 0;
+        var slow = 0;
+        var failed = 0;
+        var stale = 0;
+        var universal = 0;
+        var youtube = 0;
+        var telegram = 0;
+        var discord = 0;
+        foreach (var node in snapshot)
+        {
+            if (node.Status != NodeStatus.Working)
+            {
+                continue;
+            }
+
+            working++;
+            if (node.FailCount > 0)
+            {
+                failed++;
+                continue;
+            }
+
+            if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
+            {
+                stale++;
+                continue;
+            }
+
+            confirmed++;
+            if (NodeSpeedPolicy.IsFast(node))
+            {
+                fast++;
+            }
+            else
+            {
+                slow++;
+            }
+
+            if (NodeAvailability.OpenedFor(node, "universal"))
+            {
+                universal++;
+            }
+
+            if (NodeAvailability.OpenedFor(node, "youtube"))
+            {
+                youtube++;
+            }
+
+            if (NodeAvailability.OpenedFor(node, "telegram"))
+            {
+                telegram++;
+            }
+
+            if (NodeAvailability.OpenedFor(node, "discord"))
+            {
+                discord++;
+            }
+        }
+
+        return new HeaderCounts(snapshot.Length, working, confirmed, fast, slow, failed, stale,
+            universal, youtube, telegram, discord);
+    }
+
     /// <summary>Подробная сводка для экрана «Серверы» — один проход без копии списка.</summary>
     public readonly record struct NodeSummary(
         int Total,
         int Working,
-        int Available,
+        int Confirmed,
+        int Fast,
+        int Slow,
+        int Failed,
+        int Stale,
         int Universal,
         int Youtube,
         int Telegram,
@@ -493,12 +585,11 @@ internal static class NodeStore
 
     public static NodeSummary DetailedSummary()
     {
+        var counts = HeaderSummary();
         var snapshot = _snapshot;
-        var now = DateTime.UtcNow;
-        var onlyMine = Settings.ConnectOnlyMine;
-        var working = 0;
         var mine = 0;
         DateTime? lastChecked = null;
+        var bestDomains = 0;
         foreach (var node in snapshot)
         {
             if (node.IsMine)
@@ -512,28 +603,16 @@ internal static class NodeStore
                 lastChecked = checkedAt;
             }
 
-            if (node.Status == NodeStatus.Working)
+            if (node.Status == NodeStatus.Working && node.OpenDomains > bestDomains)
             {
-                working++;
+                bestDomains = node.OpenDomains;
             }
         }
 
-        // Те же серверы, что и в счётчиках шапки, но без медленных: задержка выше
-        // NodeSpeedPolicy.SlowDelayMs не попадает в значки, пока быстрых хватает.
-        var shown = CountableForDisplay(snapshot, onlyMine, now);
-        var available = shown.Count;
-        var bestDomains = 0;
-        foreach (var node in shown)
-        {
-            bestDomains = Math.Max(bestDomains, node.OpenDomains);
-        }
-
-        var universal = shown.Count(node => NodeAvailability.OpenedFor(node, "universal"));
-        var youtube = shown.Count(node => NodeAvailability.OpenedFor(node, "youtube"));
-        var telegram = shown.Count(node => NodeAvailability.OpenedFor(node, "telegram"));
-        var discord = shown.Count(node => NodeAvailability.OpenedFor(node, "discord"));
-
-        return new NodeSummary(snapshot.Length, working, available, universal, youtube, telegram, discord,
+        return new NodeSummary(
+            counts.Total, counts.Working, counts.Confirmed, counts.Fast, counts.Slow,
+            counts.Failed, counts.Stale,
+            counts.Universal, counts.Youtube, counts.Telegram, counts.Discord,
             mine, bestDomains, lastChecked);
     }
 

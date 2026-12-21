@@ -575,11 +575,10 @@ public sealed partial class MainActivity
     internal static string DescribeTestResult(NodeTestSummary summary) => summary.Error is not null
         ? summary.Error
         : DeviceProfile.IsTelevision
-            ? $"Проверено {summary.Tested}: рабочих {summary.Working} " +
-              $"(Zona {summary.Universal}, YouTube {summary.Youtube}), " +
-              $"удалено {summary.Removed}"
-            : $"Проверено {summary.Tested}: рабочих {summary.Working} " +
-              $"(универс. {summary.Universal}, YouTube {summary.Youtube}, " +
+            ? $"Проверено {summary.Tested}: рабочих {summary.Working} (новых {summary.NewWorking}; " +
+              $"Zona {summary.Universal}, YouTube {summary.Youtube}), удалено {summary.Removed}"
+            : $"Проверено {summary.Tested}: рабочих {summary.Working} (новых {summary.NewWorking}; " +
+              $"универс. {summary.Universal}, YouTube {summary.Youtube}, " +
               $"Telegram {summary.Telegram}, Discord {summary.Discord}), " +
               $"лучший открывает доменов {summary.BestDomains}, удалено {summary.Removed}";
 
