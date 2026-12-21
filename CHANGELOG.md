@@ -1,5 +1,24 @@
 ﻿# История изменений
 
+## 1.3.78 — Windows и Android, 21.12.2026
+
+- **Лимит списка серверов уменьшен до 1000** (`NodeLimits.DefaultMaxTotal`, было 5000) —
+  и на ПК, и на Android (на ТВ тоже 1000 вместо 1500). Схема настроек поднята до 5:
+  `SettingsUpgrade` при миграции срезает `MaxTotalNodes` до 1000, кэш при старте
+  подрезается `NodeLimits.Trim`. При переполнении остаются личные, рабочие/проверенные,
+  не из медленных источников, с большим `OpenDomains`, затем самые свежие по `LastSeenUtc` —
+  старые непроверенные вытесняются, при следующей загрузке источников берутся более свежие.
+- **Подпись Windows берётся из приватного бэкапа автоматически.** Новый самоподписанный
+  сертификат `CN=VieN` (RSA 4096, Code Signing, до 21.12.2036, SHA-1
+  `BCA07B1E83B0B6D18F9EB59F19FE41453045425A`) и Android-ключ (`vienlink-android.jks`) лежат
+  в приватном `VieNchikkk/VieNLink-signing-backup`; `build\signing-backup.ps1` и
+  `build\windows-signing.ps1` сами скачивают их на новом ПК (через `gh`/`git`), импортируют
+  PFX в `Cert:\CurrentUser\My` и пишут `build\signing.thumbprint`. Новый ключ молча не создаётся.
+- `publish-release.ps1` берёт .NET SDK из `%LOCALAPPDATA%\dotnet\dotnet.exe` (в PATH бывает
+  только runtime без SDK); у `publish-installer.ps1` появился `-AllowRunning`.
+- Android: `publish-android.ps1` использует общий `build\signing-backup.ps1`; в AGENTS.md
+  добавлен раздел «Новый ПК и ключи подписи» (окружение, `gh auth login`, ключи).
+
 ## 1.3.77 — Android, 21.12.2026
 
 - **Нет конфликта с другим VPN (Happ и т.п.).** Android разрешает один `VpnService` на
