@@ -113,6 +113,14 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   а перепроверка без подключения — по-прежнему только кнопкой «Вернуть». При загрузке кэша
   из отсева убираются «фантомы» — записи, чей сервер уже в рабочем списке, и записи старше
   суток (`RejectedNodeStore.RetentionHours` = 24).
+- **Подтверждение подключения (1.3.96, Android):** после Clash-API delay-проверки
+  `HealthTickAsync` требует реальные байты через mixed-порт
+  (`NetworkProbe.HasRealTrafficAsync`, ≥256 байт тела, таймаут 5 с на адрес;
+  для `ActiveService=YouTube` — `www.youtube.com/`, иначе Cloudflare trace/YouTube/
+  jsDelivr). До подтверждения один провал → переключение; после подтверждения
+  провал health-check повторяется через 8 с (3 провала → переключение), а провал
+  автоматического замера скорости вызывает `RequestHealthCheck()` сразу. Так
+  отсеиваются узлы, которые отвечают на `/generate_204`, но зависают на теле ответа.
 - **TUN и QUIC (1.3.95):** в TUN-режиме `BuildRouteRules` добавляет правило
   `network=udp, port=443, action=reject` (после `ip_is_private`): VLESS с
   `flow=xtls-rprx-vision` и большинство публичных узлов не пропускают UDP/443,

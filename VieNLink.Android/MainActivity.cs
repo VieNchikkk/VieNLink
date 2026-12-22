@@ -1649,6 +1649,12 @@ public sealed partial class MainActivity : BaseActivity
                 {
                     RunOnUiThread(RefreshHeader);
                 }
+                else
+                {
+                    // Ни один адрес не отдал данные через сервер — проверяем туннель
+                    // сразу, не дожидаясь планового health-check через 90 секунд.
+                    TunnelService.RequestHealthCheck();
+                }
             }
         }
         finally

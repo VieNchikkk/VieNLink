@@ -599,6 +599,19 @@ public sealed class TunnelService : VpnService
     }
 
     /// <summary>
+    /// Внешняя проверка заметила, что через туннель не идут данные (например, замер
+    /// скорости не получил ни байта). Запускаем health-check сразу, не дожидаясь
+    /// 90-секундного такта: он проверит реальные байты и при провале переключит сервер.
+    /// </summary>
+    internal static void RequestHealthCheck()
+    {
+        if (State == TunnelState.Running && !IsBypassMode && !_testTunnel && CoreRuntime.IsRunning)
+        {
+            ScheduleHealthTick(TimeSpan.Zero);
+        }
+    }
+
+    /// <summary>
     /// Обновляет уведомление и виджет, когда стал известен выходной IP/страна.
     /// Не сбрасывает NetworkProbe, в отличие от <see cref="UpdateNodeLabel"/>.
     /// </summary>
@@ -971,24 +984,24 @@ public sealed class TunnelService : VpnService
             // Пока подключение не подтверждено, проверяем быстрее и переключаемся после
             // первого же провала: «Подключено» не должно гореть на мёртвом сервере минутами.
             var timeoutMs = _confirmed ? 5000 : 3000;
+            var route = SettingsStore.Current;
+            var probeUrl = "https://cp.cloudflare.com/generate_204";
+            if (route.SiteRouteMode == SiteRouteMode.OnlyListed)
+            {
+                var site = route.SiteList
+                    .Split(new[] { '\r', '\n', ';', ',' }, StringSplitOptions.RemoveEmptyEntries |
+                                                              StringSplitOptions.TrimEntries)
+                    .FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(site))
+                {
+                    probeUrl = site.Contains("://", StringComparison.Ordinal)
+                        ? site
+                        : "https://" + site.Trim('/') + "/";
+                }
+            }
+
             using (var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret))
             {
-                var route = SettingsStore.Current;
-                var probeUrl = "https://cp.cloudflare.com/generate_204";
-                if (route.SiteRouteMode == SiteRouteMode.OnlyListed)
-                {
-                    var site = route.SiteList
-                        .Split(new[] { '\r', '\n', ';', ',' }, StringSplitOptions.RemoveEmptyEntries |
-                                                                  StringSplitOptions.TrimEntries)
-                        .FirstOrDefault();
-                    if (!string.IsNullOrWhiteSpace(site))
-                    {
-                        probeUrl = site.Contains("://", StringComparison.Ordinal)
-                            ? site
-                            : "https://" + site.Trim('/') + "/";
-                    }
-                }
-
                 delay = await api.TestDelayAsync(selected.Tag, timeoutMs, CancellationToken.None,
                     probeUrl).ConfigureAwait(false);
                 if (delay is null && route.SiteRouteMode != SiteRouteMode.OnlyListed)
@@ -997,6 +1010,30 @@ public sealed class TunnelService : VpnService
                     // не должен считаться смертью сервера. Жив, если открылся хоть один.
                     delay = await api.TestDelayAsync(selected.Tag, timeoutMs, CancellationToken.None,
                         "https://www.youtube.com/generate_204").ConfigureAwait(false);
+                }
+            }
+
+            // Лёгкий /generate_204 проходит даже у перегруженного узла, который отдаёт
+            // заголовки и зависает на теле ответа (YouTube тогда показывает ленту без
+            // картинок и вечное буферизуется, хотя горит «Подключено»). Требуем реальные
+            // байты через mixed-порт: для кнопки YouTube — со страницы YouTube, иначе
+            // Cloudflare trace/YouTube. До подтверждения одного провала достаточно.
+            if (delay is not null && State == TunnelState.Running && !_testTunnel && CoreRuntime.IsRunning)
+            {
+                var preferYouTube = string.Equals(
+                    NodeStore.ServiceKey(ActiveService), "youtube", StringComparison.Ordinal);
+                var preferred = route.SiteRouteMode == SiteRouteMode.OnlyListed ? probeUrl : null;
+                if (!await NetworkProbe.HasRealTrafficAsync(
+                        CancellationToken.None, preferYouTube, preferred).ConfigureAwait(false))
+                {
+                    if (NodeStore.Selected?.Id != selected.Id)
+                    {
+                        return;
+                    }
+
+                    delay = null;
+                    AppLog.Write("health",
+                        $"«{NodeDisplay.Name(selected)}»: заголовки приходят, но данные не идут");
                 }
             }
 
@@ -1038,6 +1075,9 @@ public sealed class TunnelService : VpnService
             AppLog.Write("health", $"Сервер не ответил ({_healthFailures}/{threshold})");
             if (_healthFailures < threshold)
             {
+                // После подтверждения не ждём 90-секундного такта: три быстрых провала
+                // подряд (с паузой 8 с) меняют залипший сервер за десятки секунд.
+                ScheduleHealthTick(TimeSpan.FromSeconds(8));
                 return;
             }
 

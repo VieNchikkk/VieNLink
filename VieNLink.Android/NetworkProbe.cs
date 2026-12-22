@@ -244,6 +244,85 @@ internal static class NetworkProbe
         }
     }
 
+    /// <summary>
+    /// Реальные данные через сервер: мало открыть заголовки — нужно получить хотя бы
+    /// несколько сотен байт тела. Перегруженный публичный узел может отвечать на
+    /// лёгкий /generate_204 (поэтому health-check через Clash API проходит), но
+    /// зависать на отдаче страницы/видео; без этой проверки приложение показывало
+    /// «Подключено» и держало такой сервер минутами.
+    /// </summary>
+    public static async Task<bool> HasRealTrafficAsync(
+        CancellationToken cancellationToken,
+        bool preferYouTube = false,
+        string? preferredUrl = null)
+    {
+        if (!CoreRuntime.IsRunning)
+        {
+            return false;
+        }
+
+        var urls = new List<string>();
+        if (!string.IsNullOrWhiteSpace(preferredUrl))
+        {
+            urls.Add(preferredUrl);
+        }
+
+        if (preferYouTube)
+        {
+            urls.Add("https://www.youtube.com/");
+            urls.Add("https://cp.cloudflare.com/cdn-cgi/trace");
+        }
+        else
+        {
+            urls.Add("https://cp.cloudflare.com/cdn-cgi/trace");
+            urls.Add("https://www.youtube.com/");
+        }
+
+        urls.Add("https://cdn.jsdelivr.net/npm/three@0.160.0/package.json");
+
+        foreach (var url in urls)
+        {
+            try
+            {
+                var client = Client(throughTunnel: true);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                limit.CancelAfter(TimeSpan.FromSeconds(5));
+                using var response = await client.GetAsync(
+                    url, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    continue;
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+                var buffer = new byte[4096];
+                long total = 0;
+                while (total < 1024)
+                {
+                    var read = await stream.ReadAsync(buffer, 0, buffer.Length, limit.Token).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    total += read;
+                    if (total >= 256)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
+                                                  or OperationCanceledException or ObjectDisposedException
+                                                  or System.IO.IOException)
+            {
+                // Этот адрес не отдал данные — пробуем следующий.
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Замер скорости через сервер, Мбит/с. Результат сохраняется в сервере.</summary>
     public static async Task<double?> MeasureSpeedAsync(CancellationToken cancellationToken)
     {

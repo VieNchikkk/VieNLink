@@ -3,6 +3,15 @@
 Обновлено: 22.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **Подтверждение подключения реальными байтами (1.3.96, 22.12.2026).**
+  `NetworkProbe.HasRealTrafficAsync` читает ≥256 байт тела через mixed-порт (таймаут 5 с
+  на адрес; для `ActiveService=YouTube` первым идёт `www.youtube.com/`, иначе Cloudflare
+  trace/YouTube/jsDelivr). `TunnelService.HealthTickAsync` вызывает её после
+  Clash-API delay-проверки; до подтверждения один провал → переключение. После
+  подтверждения при провале health-check повтор через 8 с (3 провала → переключение);
+  провал автоматического замера скорости вызывает `RequestHealthCheck()` сразу.
+  Проверено на RMX5120 (1.3.96): проблемный узел «Испания #1», отдававший только
+  заголовки, не подтверждается; рабочий узел подключается, видео YouTube играет.
 - **YouTube через прокси: QUIC/UDP/443 и VLESS Vision (1.3.95, 22.12.2026).**
   В TUN-режиме `SingBoxConfigBuilder.BuildRouteRules` теперь добавляет
   `network=udp, port=443, action=reject`: VLESS с `flow=xtls-rprx-vision` (и
