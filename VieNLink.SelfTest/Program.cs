@@ -2679,6 +2679,11 @@ internal static class Program
         var (tunRules, _) = SingBoxConfigBuilder.BuildRouteRules(new AppSettings { TunnelMode = TunnelMode.Tun }, tunEnabled: true);
         Check(tunRules[0]!["action"]!.GetValue<string>() == "sniff", "TUN: первое правило — определение домена");
         Check(tunRules[1]!["action"]!.GetValue<string>() == "hijack-dns", "TUN: перехват DNS");
+        Check(tunRules.OfType<JsonObject>().Any(rule =>
+                rule["action"]?.GetValue<string>() == "reject" &&
+                rule["network"]?.GetValue<string>() == "udp" &&
+                rule["port"]?.GetValue<int>() == 443),
+            "TUN: QUIC (UDP/443) отклоняется, чтобы YouTube шёл по TCP");
 
         var tunConfig = SingBoxConfigBuilder.Build(
             new[] { vless! }, vless!.Tag, 20800, 20801, "s",

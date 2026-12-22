@@ -428,6 +428,21 @@ internal static class SingBoxConfigBuilder
             ["outbound"] = DirectTag,
         });
 
+        if (tunEnabled)
+        {
+            // QUIC (UDP/443) через прокси-узел не работает надёжно: VLESS с flow
+            // xtls-rprx-vision (и большинство публичных серверов) не пропускает UDP/443,
+            // пакеты уходят в никуда, и YouTube-приложение зависает на буферизации,
+            // хотя страница и проверочный запрос открываются. Отклоняем QUIC сразу,
+            // чтобы приложение/браузер перешли на TCP — он идёт через тот же сервер.
+            rules.Add(new JsonObject
+            {
+                ["network"] = "udp",
+                ["port"] = 443,
+                ["action"] = "reject",
+            });
+        }
+
         var apps = ParseAppNames(settings.AppList);
         var sites = ParseDomains(settings.SiteList);
         var appMode = settings.AppRouteMode;

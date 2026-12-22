@@ -113,6 +113,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   а перепроверка без подключения — по-прежнему только кнопкой «Вернуть». При загрузке кэша
   из отсева убираются «фантомы» — записи, чей сервер уже в рабочем списке, и записи старше
   суток (`RejectedNodeStore.RetentionHours` = 24).
+- **TUN и QUIC (1.3.95):** в TUN-режиме `BuildRouteRules` добавляет правило
+  `network=udp, port=443, action=reject` (после `ip_is_private`): VLESS с
+  `flow=xtls-rprx-vision` и большинство публичных узлов не пропускают UDP/443,
+  без reject видео YouTube зависает на буферизации, хотя проверка и health-check
+  проходят по TCP. С reject YouTube/браузер переходят на TCP через тот же сервер.
 - Проверки идут во **вспомогательном** ядре (`HiddenProbeService`, порты 22000+ на Windows;
   процесс `:probe`, порты 21800+ на Android) — текущее подключение и TUN не перезапускаются.
   При активном TUN проверяются только уже загруженные серверы; при TUN-обходе проверка запрещена.
