@@ -324,6 +324,18 @@ public sealed partial class MainActivity
             return;
         }
 
+        if (BypassAutotune.IsRunning)
+        {
+            Ui.Toast(this, "Подбор уже идёт");
+            if (_bypassTuneStatus is not null)
+            {
+                _bypassTuneStatus.Visibility = ViewStates.Visible;
+                _bypassTuneStatus.Text = "Подбор уже идёт — дождитесь окончания или остановите его.";
+            }
+
+            return;
+        }
+
         // Фоновая проверка отсева поднимает настоящий VPN-сервер: на время подбора
         // TUN-обхода останавливаем её, чтобы сервер не включился посреди перебора.
         if (RejectedBootCheckService.IsRunning)

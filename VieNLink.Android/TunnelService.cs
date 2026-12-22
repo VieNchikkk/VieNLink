@@ -1808,6 +1808,14 @@ public sealed class TunnelService : VpnService
                 return;
             }
 
+            if (BypassAutotune.IsRunning)
+            {
+                // Ручной подбор мог быть только что отменён запуском обхода:
+                // не запускаем второй подбор параллельно и не перезаписываем пресеты.
+                AppLog.Write("tun-bypass", "Автоподбор отложен: идёт ручной подбор стратегии");
+                return;
+            }
+
             var port = ForwarderHost.Port;
             if (port <= 0)
             {
@@ -1915,9 +1923,12 @@ public sealed class TunnelService : VpnService
                 NetworkPresets.SetPreview(this, preview.Strategy.Mode.ToString());
             }
 
-            if (video.Strategy is not null)
+            // Видео-пресет — только если поток видео реально скачался: SNI-only и
+            // «только звук» не должны затирать рабочую видео-стратегию.
+            var realVideo = video.Strategy is not null && !video.SniOnly && !video.AudioOnly;
+            if (realVideo)
             {
-                NetworkPresets.SetVideo(this, video.Strategy.Mode.ToString());
+                NetworkPresets.SetVideo(this, video.Strategy!.Mode.ToString());
             }
 
             NetworkPresets.SetPage(this, pageStrategy.Mode.ToString());
@@ -1943,14 +1954,10 @@ public sealed class TunnelService : VpnService
                     this,
                     pageStrategy.Mode.ToString(),
                     preview.Strategy!.Mode.ToString(),
-                    video.Strategy?.Mode.ToString() ?? NetworkPresets.GetVideo(this),
+                    realVideo ? video.Strategy!.Mode.ToString() : NetworkPresets.GetVideo(this),
                     NetworkPresets.GetBlockQuic(this),
-                    transport: video.Strategy is not null && !video.SniOnly && !video.AudioOnly
-                        ? "tcp"
-                        : string.Empty,
-                    videoKbps: video.Strategy is not null && !video.SniOnly && !video.AudioOnly
-                        ? video.SpeedKbps
-                        : 0);
+                    transport: realVideo ? "tcp" : string.Empty,
+                    videoKbps: realVideo ? video.SpeedKbps : 0);
             }
 
             AppLog.Write("tun-bypass",
@@ -1968,7 +1975,7 @@ public sealed class TunnelService : VpnService
             RefreshNotification();
 
             var previewChanged = preview.Strategy is not null && preview.Strategy.Mode != ForwarderHost.PreviewMode;
-            var videoChanged = video.Strategy is not null && video.Strategy.Mode != ForwarderHost.VideoMode;
+            var videoChanged = realVideo && video.Strategy!.Mode != ForwarderHost.VideoMode;
             var strategyChanged = pageStrategy.Mode != ForwarderHost.Mode || previewChanged || videoChanged;
 
             // Не применяем заведомо слабый результат: если что-то не улучшилось и ни один

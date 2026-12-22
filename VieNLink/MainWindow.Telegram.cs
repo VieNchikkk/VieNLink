@@ -263,6 +263,9 @@ public partial class MainWindow
                 proxy.CheckedAtUtc ??= existing.CheckedAtUtc;
                 proxy.Status = existing.Status;
                 proxy.DeadAtUtc = existing.DeadAtUtc;
+                // Счётчик провалов — часть решения о частоте перепроверки: без него
+                // мёртвый прокси с FailCount=5 снова проверялся бы каждые 20 минут.
+                proxy.FailCount = existing.FailCount;
             }
 
             map[proxy.Id] = proxy;

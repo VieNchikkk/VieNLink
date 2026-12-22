@@ -399,6 +399,9 @@ internal static class MtProtoService
                 limiter.Release();
             }
 
+            // Отмена — не провал: не меняем статус/счётчик прокси и не трогаем его задержку.
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (result.Alive)
             {
                 await pingLimiter.WaitAsync(cancellationToken);
@@ -418,6 +421,8 @@ internal static class MtProtoService
             {
                 proxy.DelayMs = null;
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (result.Alive)
             {

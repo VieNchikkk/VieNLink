@@ -1158,6 +1158,8 @@
                                    Text="Работает только для трафика через прокси-сервер и применяется при следующем подключении. Свой обход DPI — в «Обход блокировок → Свой обход DPI», TUN-обход — в «Обход блокировок → TUN-обход»." />
                         </StackPanel>
                                     <TextBlock Style="{StaticResource SectionTitle}" Text="Выбор сервера" Margin="0,20,0,8" />
+                        <CheckBox x:Name="LanSyncCheck" Content="Обмен серверами в локальной сети (ПК, телефон, ТВ)" Style="{StaticResource AppCheckBox}" Margin="0,4"
+                                  ToolTip="Устройства VieNLink в одной Wi-Fi сети видят друг друга, обмениваются рабочими серверами и проверяют полученные в приоритете" />
                         <CheckBox x:Name="AutoFailoverCheck" Content="Автопереключение при сбое сервера (другой камуфляж)" Style="{StaticResource AppCheckBox}" Margin="0,4"
                                   ToolTip="Если сервер перестал открывать сайт, приложение само переключится на запасной другого камуфляжа — без перезапуска и диалогов" />
                         <CheckBox x:Name="OnlyVerifiedConnectCheck" Content="Подключаться только к проверенным серверам (с задержкой)" Style="{StaticResource AppCheckBox}" Margin="0,4"

@@ -435,23 +435,27 @@ public sealed class SourcesActivity : BaseActivity
 
     private void ConfirmRemove(SourceDefinition source)
     {
-        var blockNote = source.IsAutoDiscovered && !source.IsMine
-            ? " Автопоиск больше не будет его добавлять (чёрный список)."
+        var blockNote = !source.IsMine
+            ? " Источник больше не будет добавляться автоматически (чёрный список)."
             : string.Empty;
         using var dialog = new AlertDialog.Builder(this)
             .SetMessage("Удалить источник «" + source.Name + "»?" + blockNote +
                         " Серверы из него останутся в кэше до чистки.")
             .SetPositiveButton("Удалить", (_, _) =>
             {
-                if (source.IsAutoDiscovered && !source.IsMine)
+                if (!source.IsMine)
                 {
-                    SourceBlacklist.BlockManual(source, "удалён на Android");
+                    // Встроенные источники тоже заносим в чёрный список (по URL — чтобы
+                    // не задеть другие списки того же репозитория), иначе LoadSources
+                    // вернёт их при следующем запуске. Автопоиск блокируем по репозиторию.
+                    SourceBlacklist.BlockManual(source, "удалён на Android",
+                        repositoryScope: source.IsAutoDiscovered);
                 }
 
                 NodeStore.RemoveSource(source);
                 Reload();
                 SetProgress("Источник удалён: " + source.Name +
-                            (source.IsAutoDiscovered ? " (в чёрном списке)" : string.Empty));
+                            (!source.IsMine ? " (в чёрном списке)" : string.Empty));
             })
             .SetNegativeButton("Отмена", (_, _) => { })
             .Create();

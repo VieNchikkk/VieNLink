@@ -276,6 +276,10 @@ public partial class MainWindow
             {
                 node.DelayMs ??= existing.DelayMs;
                 node.CheckedAtUtc ??= existing.CheckedAtUtc;
+                // Личный сервер и LAN-приоритет не теряем, если тот же узел пришёл
+                // из публичного источника или от соседа по сети.
+                node.IsMine |= existing.IsMine;
+                node.IsLanShared |= existing.IsLanShared;
 
                 // Свежий разбор не знает результатов проверок — переносим их из кэша
                 // по стабильному Id (тот же outbound целиком).
@@ -420,17 +424,21 @@ public partial class MainWindow
             return;
         }
 
-        var blockNote = row.Source.IsAutoDiscovered && !row.Source.IsMine
-            ? "\n\nАвтопоиск больше не будет его добавлять (чёрный список)."
+        var blockNote = !row.Source.IsMine
+            ? "\n\nИсточник больше не будет добавляться автоматически (чёрный список)."
             : string.Empty;
         if (MessageBox.Show(this, "Удалить источник «" + row.Name + "»?" + blockNote, "VieNLink", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
         {
             return;
         }
 
-        if (row.Source.IsAutoDiscovered && !row.Source.IsMine)
+        if (!row.Source.IsMine)
         {
-            SourceBlacklist.BlockManual(row.Source, "удалён на ПК");
+            // Блокируем и встроенные источники, иначе LoadSources вернёт их при
+            // следующем запуске. Встроенные — только по URL, чтобы не задеть
+            // другие источники того же репозитория; автопоиск — по репозиторию.
+            SourceBlacklist.BlockManual(row.Source, "удалён на ПК",
+                repositoryScope: row.Source.IsAutoDiscovered);
         }
 
         _sources.Remove(row.Source);

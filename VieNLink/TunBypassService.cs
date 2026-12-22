@@ -251,11 +251,18 @@ internal sealed class TunBypassService : IAsyncDisposable
     {
         var results = new List<DesyncProbeResult>();
         var strategies = TlsFragmentForwarder.Strategies;
-        for (var index = 0; index < strategies.Count; index++)
+        // Перебираем только стратегии, реально работающие на этой платформе:
+        // на Windows Fake-SNI (vmsplice/TCP MD5) — пустышка, и автотюн не должен
+        // засчитывать и сохранять её как «рабочую».
+        var supported = Enumerable.Range(0, strategies.Count)
+            .Where(position => TlsFragmentForwarder.IsStrategySupported(strategies[position].Mode))
+            .ToList();
+        for (var supportedIndex = 0; supportedIndex < supported.Count; supportedIndex++)
         {
+            var index = supported[supportedIndex];
             var strategy = strategies[index];
             cancellationToken.ThrowIfCancellationRequested();
-            progress?.Report($"Стратегия {index + 1}/{strategies.Count}: «{strategy.Name}»…");
+            progress?.Report($"Стратегия {supportedIndex + 1}/{supported.Count}: «{strategy.Name}»…");
             try
             {
                 await StartAsync(strategy.Mode, settings, progress, cancellationToken, onlyProcess);

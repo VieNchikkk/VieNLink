@@ -110,11 +110,20 @@ internal sealed class BypassPreset
     /// <summary>Стратегия страниц (имя <see cref="StreamFragmentMode"/>).</summary>
     public string Page { get; set; } = string.Empty;
 
-    /// <summary>Стратегия превью/картинок; пусто — как для страниц.</summary>
+    /// <summary>Стратегия превью/картинок; пусто — как для страниц (если поле выбрано явно).</summary>
     public string Preview { get; set; } = string.Empty;
 
-    /// <summary>Стратегия видео-CDN; пусто — как для страниц.</summary>
+    /// <summary>
+    /// Превью выбрано явно (в том числе пустое «как для страниц»). False у старых
+    /// частичных пресетов: пустое поле тогда ещё не означает выбор, и работает база оператора.
+    /// </summary>
+    public bool PreviewSet { get; set; }
+
+    /// <summary>Стратегия видео-CDN; пусто — как для страниц (если поле выбрано явно).</summary>
     public string Video { get; set; } = string.Empty;
+
+    /// <summary>Видео выбрано явно (в том числе пустое «как для страниц»).</summary>
+    public bool VideoSet { get; set; }
 
     /// <summary>Блокировать ли QUIC на этой сети; null — не задано, берём из базы/общих настроек.</summary>
     public bool? BlockQuic { get; set; }

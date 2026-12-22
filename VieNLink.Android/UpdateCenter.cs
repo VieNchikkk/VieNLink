@@ -20,6 +20,10 @@ internal static class UpdateCenter
     private static readonly TimeSpan SkipInterval = TimeSpan.FromHours(12);
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    // Сериализация загрузок APK: автопроверка при запуске и ручная проверка из
+    // настроек могли качать один файл одновременно, делить .part и гасить
+    // уведомление/удалять временный файл друг друга.
+    private static readonly SemaphoreSlim DownloadGate = new(1, 1);
     private static int _launchCheckStarted;
 
     /// <summary>Проверка при открытии главного экрана. force — из уведомления или adb.</summary>
@@ -181,6 +185,22 @@ internal static class UpdateCenter
     }
 
     private static async Task<string?> DownloadAsync(
+        Activity activity,
+        AndroidUpdate.Release release,
+        Action<string>? status)
+    {
+        await DownloadGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await DownloadCoreAsync(activity, release, status).ConfigureAwait(false);
+        }
+        finally
+        {
+            DownloadGate.Release();
+        }
+    }
+
+    private static async Task<string?> DownloadCoreAsync(
         Activity activity,
         AndroidUpdate.Release release,
         Action<string>? status)

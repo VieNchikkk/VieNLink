@@ -214,7 +214,10 @@ internal static class ForwarderHost
                 return;
             }
 
-            if (uplink < 50 || !blocked || VideoBytes > 0 ||
+            // Сюда попадает только ассоциация, реально дошедшая до релея, то есть
+            // при снятой блокировке QUIC (blocked == false). Именно её молчание
+            // (пакеты вверх есть, ответов нет) и должно включать блокировку.
+            if (uplink < 50 || blocked || VideoBytes > 0 ||
                 DateTime.UtcNow - _lastQuicPresetUtc < TimeSpan.FromMinutes(5))
             {
                 return;

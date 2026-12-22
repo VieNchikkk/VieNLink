@@ -324,6 +324,7 @@ public partial class MainWindow
         _mtprotoCollectCts?.Cancel();
         _mtprotoCheckCts?.Cancel();
         _probe.StopNow();
+        StopLanSync();
         _zapretWidget?.Close();
         _tray?.Dispose();
         // Синхронно: прокси, ядро и обход DPI должны быть сняты до выхода из приложения.

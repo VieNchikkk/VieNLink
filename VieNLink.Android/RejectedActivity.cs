@@ -57,6 +57,10 @@ public sealed class RejectedActivity : BaseActivity
     private bool _resumed;
     private string? _autoReturnedNodeId;
     private bool _connectedReturned;
+    // Привязка доказательства «трафик пошёл» к конкретному запуску туннеля из этого
+    // экрана: трафик другого сеанса/обхода не должен возвращать сервер из отсева.
+    private bool _startingSession;
+    private DateTime? _connectedSessionStart;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -266,6 +270,33 @@ public sealed class RejectedActivity : BaseActivity
         var starting = state == TunnelState.Starting;
         var bypass = TunnelService.IsBypassMode;
         var error = TunnelService.LastError;
+
+        if (starting || running)
+        {
+            _startingSession = false;
+            if (!bypass && _connectedNode is not null && _connectedSessionStart is null &&
+                TunnelService.StartedAtUtc is { } sessionStarted)
+            {
+                // Запоминаем старт именно той сессии, которую запустили с этого экрана.
+                _connectedSessionStart = sessionStarted;
+            }
+        }
+
+        // Сессия из отсева закончилась (отключение, сбой, переключение на TUN-обход):
+        // устаревшая привязка к серверу и накопленный трафик больше не доказательство.
+        var leftServerSession = state == TunnelState.Stopped && !_startingSession &&
+                                (_lastConnState == TunnelState.Starting ||
+                                 _lastConnState == TunnelState.Running);
+        if (leftServerSession || bypass)
+        {
+            _connectedNode = null;
+            _connectedSessionStart = null;
+            _autoReturnedNodeId = null;
+            _connectedReturned = false;
+            _downBytes = 0;
+            _upBytes = 0;
+        }
+
         var node = NodeStore.Selected ?? _connectedNode;
         var showTraffic = NodeStore.Settings.ShowTraffic;
         var showExit = NodeStore.Settings.ShowExitInfo;
@@ -432,9 +463,16 @@ public sealed class RejectedActivity : BaseActivity
         // лучшее доказательство, что он рабочий. Одного TunnelState.Running мало:
         // TUN поднимается и на мёртвом сервере. Возвращаем один раз на сервер.
         var hasTraffic = _downBytes + _upBytes > 0;
-        if (running && hasTraffic && _connectedNode is { } connected &&
+        var selected = NodeStore.Selected;
+        if (running && !bypass && !TunnelService.IsTestTunnel && hasTraffic &&
+            _connectedNode is { } connected &&
+            _connectedSessionStart is { } boundStart &&
+            TunnelService.StartedAtUtc == boundStart &&
+            selected is not null &&
+            selected.Id.Equals(connected.Id, StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(_autoReturnedNodeId, connected.Id, StringComparison.OrdinalIgnoreCase))
         {
+            // Трафик идёт именно через этот сервер в сессии, начатой с этого экрана.
             _autoReturnedNodeId = connected.Id;
             var stillRejected = RejectedNodeStore.Load()
                 .Any(item => item.Node.Id.Equals(connected.Id, StringComparison.OrdinalIgnoreCase));
@@ -927,7 +965,9 @@ public sealed class RejectedActivity : BaseActivity
         }
 
         var config = _pendingConfig;
+        _startingSession = true;
         _connectedNode = _pendingNode;
+        _connectedSessionStart = null;
         _downBytes = 0;
         _upBytes = 0;
         _autoReturnedNodeId = null;

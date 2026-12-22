@@ -82,6 +82,12 @@ internal static class ProbeScheduler
 
         try
         {
+            if (!IsProbeProcess())
+            {
+                // Реагируем на переключатель LAN-обмена и паузу автоматики.
+                LanSyncHost.SyncState(context);
+            }
+
             if (IsProbeProcess() || ProbeClient.IsRunning || TunnelService.IsBypassMode ||
                 ProbeClient.IsPaused || ProbeClient.IsManualRun || SettingsStore.Current.AutomationPaused)
             {

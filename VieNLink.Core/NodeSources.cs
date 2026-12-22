@@ -888,8 +888,12 @@ internal static class NodeSourceService
                     continue;
                 }
 
-                // Дубликат из другого источника: оставляем первый, но помним, что сервер популярен.
+                // Дубликат из другого источника: оставляем первый, но помним, что сервер
+                // популярен, и не теряем личную/приоритетную принадлежность, если она
+                // пришла из «моей» подписки (публичный источник в списке обычно раньше).
                 var existing = unique[node.Id];
+                existing.IsMine |= node.IsMine;
+                existing.IsLanShared |= node.IsLanShared;
                 NodeDedup.MergeSource(existing, node.SourceName);
             }
 
@@ -1413,6 +1417,7 @@ internal static class NodeSourceService
                 TriedAtUtc = n.TriedAtUtc,
                 LastSeenUtc = n.LastSeenUtc ?? now,
                 IsMine = n.IsMine,
+                IsLanShared = n.IsLanShared,
                 SpeedMbps = n.SpeedMbps,
                 AllowInsecure = n.AllowInsecure,
                 YoutubeOk = n.YoutubeOk,
@@ -1561,6 +1566,7 @@ internal static class NodeSourceService
             node.TriedAtUtc = item.TriedAtUtc;
             node.LastSeenUtc = lastSeen;
             node.IsMine = item.IsMine;
+            node.IsLanShared = item.IsLanShared;
             node.SpeedMbps = item.SpeedMbps;
             node.AllowInsecure = item.AllowInsecure || node.AllowInsecure;
             node.YoutubeOk = item.YoutubeOk;

@@ -21,6 +21,10 @@ public sealed class BootReceiver : BroadcastReceiver
 
         Maintenance.EnsureScheduled(context);
 
+        // LAN-обмен запускаем при каждом включении устройства (если он не выключен
+        // пользователем и автоматика не на паузе), независимо от автоподключения VPN.
+        LanSyncHost.OnDeviceBoot(context);
+
         if (!AndroidSettingsStore.Current.AutoConnectOnBoot)
         {
             return;

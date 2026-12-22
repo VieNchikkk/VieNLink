@@ -14,6 +14,9 @@ Hysteria2) из открытых списков, подписок и Telegram-к
 - Лицензия GPL-3.0 на весь репозиторий (Android линкует `libbox`, GPL). Репозиторий публичный.
 - Версия одна на ПК и Android: `build/Version.props` (`VieNLinkVersion`, `VieNLinkVersionCode`,
   `VieNLinkIsBeta`). `versionCode` = major*10000 + minor*100 + patch, только растёт (1.3.3 → 10303).
+  Исключение с 22.12.2026: 1.4.3 (после отмены тестовой 1.5.1) получила versionCode **10502**, чтобы
+  Android обновил телефон владельца без удаления данных (понижение 10403 → 10501 запрещено).
+  Дальше versionCode только растёт от 10502 (1.4.4 → 10503 и т.д.), versionName остаётся 1.4.x.
 
 ## Требование владельца (22.12.2026)
 - При жалобе на ошибку или по просьбе проверить программу проводить **полный аудит**
@@ -21,6 +24,44 @@ Hysteria2) из открытых списков, подписок и Telegram-к
   точечное место. Исправлять все подтверждённые дефекты, собирать и публиковать
   новую версию, ставить её на ПК и телефон, не останавливаться на первом найденном
   баге. После любых изменений — `CHANGELOG.md`, `docs/plan-2026.md`, `docs/handoff.md`.
+- Версии — только патчи (1.4.2 → 1.4.3 → 1.4.4 …); не прыгать на 1.5.x ради новой функции
+  (решение владельца 22.12.2026, 1.5.x не публиковались).
+
+## LAN-обмен между устройствами (22.12.2026)
+- Все устройства VieNLink в одной сети обмениваются **напрямую, каждый с каждым**
+  (телефон ↔ телефон, телефон ↔ ТВ, ТВ ↔ ТВ, ПК ↔ любое устройство). Главного
+  устройства/ПК-посредника нет: каждое рассылает UDP-hello на 45879, отвечает на чужие
+  hello и опрашивает всех найденных соседей по HTTP (45880+). Код: `LanPeerService`
+  (Core), `LanSyncHost` (Android), `MainWindow.LanSync` (Windows).
+- Частота (обновлено 22.12.2026 по просьбе владельца — реже, с паузами): UDP-hello
+  раз в **2 минуты** (метаданные + отпечаток состава, без списка); полный список по
+  HTTP не чаще раза в **10 минут** (сразу только у нового соседа/при смене
+  адреса-порта); изменение состава — по `Fingerprint` (SHA-256 отсортированных
+  RawLink), а не по числу серверов; при совпадении отпечатка HTTP-запрос не
+  выполняется, одинаковый состав не применяется повторно. Списки не рассылаются
+  push-ом — только по запросу.
+- Событийный запуск: при старте приложения, включении устройства
+  (`BOOT_COMPLETED` → `LanSyncHost.OnDeviceBoot`), подключении Wi-Fi/Ethernet
+  (`NetworkCallback` с транспортами Wifi/Ethernet → перезапуск сокетов/LAN) и
+  периодическом обслуживании (~30 мин). ПК: LAN-обмен стартует при запуске
+  приложения (при включённом автозапуске — при входе в систему).
+- Передаются только рабочие серверы (`Status == Working`, `FailCount <= 0`). Получатель
+  **сначала проверяет дубликаты**: уже имеющийся локально сервер (тот же Id) пропускается
+  без сброса статуса/результатов/`TriedAtUtc`/`FailCount` и без повторной проверки.
+  Новый сервер не считается проверенным: результаты соседа отбрасываются, он добавляется
+  как `Unknown` с `IsLanShared` и проверяется в приоритете; в рабочие попадает только
+  после успешной проверки на этом устройстве/в сети (требование владельца 22.12.2026).
+  После импорта новых запускается приоритетная проверка (`RequestSearchNow` на Android,
+  `RunIdleTestAsync(searchNew: true)` на ПК). Недавно провалившиеся локально серверы от
+  соседей не добавляются заново (`NodeNegativeCache`).
+- Android: `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `ACCESS_LOCAL_NETWORK`
+  (Android 16+; это runtime-разрешение — `MainActivity.EnsureStartupPermissions` запрашивает
+  его при старте, при выдаче `LanSyncHost` перезапускается; без него система молча блокирует
+  LAN-сокеты), `WifiManager.MulticastLock`. ТВ-пакет — `com.vienlink.app.tv`.
+- **Осторожно с `NodeLimits.Trim(Nodes, max)`:** при списке не больше лимита Trim
+  возвращает **тот же экземпляр** `Nodes`; `Nodes.Clear(); Nodes.AddRange(trimmed)` в этом
+  случае очищает весь пул. Очищать/заполнять только при `trimmed`-count > 0 (см.
+  `MergeLanNodes` в Android и `EnsureLoaded`).
 
 ## Стек и ограничения
 - .NET 10, Windows: WPF, `net10.0-windows10.0.26100.0`. Android: `net10.0-android` без MAUI.
@@ -34,11 +75,11 @@ Hysteria2) из открытых списков, подписок и Telegram-к
 `NodeAvailability`, `NodeFailover`, `NodeDedup`/`NodeHealth`/`NodeLimits` (в `NodeRanking`/`Models`), `ShareLink`,
 `SingBoxConfigBuilder`, `ClashApiClient`, `TlsHello`, `TlsFragmentForwarder`, `MtProtoService`,
 `MtProtoProbe`, `SourceDiscoveryService`, `JsonFileStore`, `AppLog`, `AppPaths`, `SecretProtector`,
-`BypassProfiles`.
+`BypassProfiles`, `LanPeerService` (LAN-обмен), `SignedFileVerifier` (Authenticode-подпись Windows-сборок).
 
 **Windows (`VieNLink/`):** `MainWindow.xaml(.cs)` + partial-классы `MainWindow.*.cs` (Loading,
 SourcesRefresh, IdleTest, Connect, Zapret, Desync, TunBypass, Telegram, Nodes, Settings, SourceList,
-CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `SingBoxCore`, `SingBoxRunner`,
+CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); сервисы `SingBoxCore`, `SingBoxRunner`,
 `HiddenProbeService`, `ProxyManager`, `SystemProxy`, `ZapretService`, `DesyncService`,
 `TunBypassService`, `TrayIconService`, `ZapretWidget`, `AppDialog`/`MessageBox`, `UpdateCenter`
 через `AppUpdateService`, `AutostartService`, `TaskbarIdentity`, `SecretStore` (DPAPI).
@@ -49,7 +90,7 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
 `ForwarderHost`, `TunnelWidget`, `Maintenance`(+`Receiver`), `MtProtoScheduler`, `ProbeService`
 (процесс `:probe`), `ProbeClient`, `ProbeScheduler`, `ProbeModels`, `NodeStore`, `NodeTester`,
 `AndroidSettings`, `SettingsStore`, `Automation`, `UpdateCenter`/`AndroidUpdate`/`ApkInstaller`,
-`CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`.
+`CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`, `LanSyncHost` (LAN-обмен).
 
 **Сборка:** `build/Version.props`, `version.ps1`, `publish-release.ps1`, `publish-installer.ps1`,
 `publish-android.ps1` (APK), `signing-backup.ps1` + `windows-signing.ps1` (ключи подписи из
@@ -91,9 +132,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   «Сменить сервер». Новый сервер выбранного сервиса встаёт первым; если работаем на запасном
   из другого сервиса, приложение плавно возвращается на него (тёплое переключение, если он
   уже в конфиге).
-- Квоты: `NodeLimits.MinWorkingNodes` (20), `MinWorkingPerService` (20) для YouTube/Telegram/
-  Discord/универсального; при дефиците поиск идёт несколькими партиями подряд, фокус сервиса
-  меняется по кругу.
+- Квоты: `NodeLimits.MinWorkingNodes` (50), `MinWorkingPerService` (50) для YouTube/Telegram/
+  Discord/универсального на ПК и телефоне (поднято с 20 по просьбе владельца 22.12.2026);
+  на Android TV — `TvMinWorkingNodes`/`TvMinWorkingPerService` (20), `ProbeProfile` выбирает
+  их по `DeviceProfile.IsTelevision`; при дефиците поиск идёт несколькими партиями подряд,
+  фокус сервиса меняется по кругу.
 - Провалы: у рабочего сервера `FailCount` растёт и он остаётся в «Рабочих» без задержки; после
   `NodeLimits.RemoveAfterFailures` (5) — `Dead` и удаление, но только если с последнего
   успеха прошло `NodeLimits.WorkingDeadAfterMinutes` (60): «моргающий» VLESS/Reality-сервер,

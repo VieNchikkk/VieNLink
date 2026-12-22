@@ -269,6 +269,12 @@ internal static class MtProtoProbe
                 HandshakeMs = handshakeMs,
             };
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Отмена проверки вызывающим (кнопка «Остановить», уход с экрана) — не провал
+            // прокси: пробрасываем её, чтобы вызывающий не пометил прокси мёртвым.
+            throw;
+        }
         catch (Exception exception) when (
             exception is SocketException or IOException or EndOfStreamException or
                 OperationCanceledException or CryptographicException or ObjectDisposedException)
@@ -334,6 +340,11 @@ internal static class MtProtoProbe
             using var client = new TcpClient { NoDelay = true };
             await client.ConnectAsync(address, port, token).ConfigureAwait(false);
             return (int)watch.ElapsedMilliseconds;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Отмена вызывающим — не «нет пинга»: пробрасываем, чтобы тест не засчитал провал.
+            throw;
         }
         catch (Exception exception) when (
             exception is SocketException or IOException or OperationCanceledException or ObjectDisposedException)

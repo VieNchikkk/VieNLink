@@ -206,17 +206,29 @@ internal static class SourceBlacklist
         return Upsert(entry, replaceManual: false);
     }
 
-    /// <summary>Ручная блокировка: навсегда, пока пользователь не разблокирует.</summary>
-    public static SourceBlacklistEntry BlockManual(SourceDefinition source, string? note = null)
+    /// <summary>
+    /// Ручная блокировка: навсегда, пока пользователь не разблокирует.
+    /// <paramref name="repositoryScope"/> = false блокирует только этот URL, не
+    /// затрагивая другие списки/файлы того же репозитория (нужно для встроенных
+    /// источников по умолчанию: в одном репозитории их бывает несколько).
+    /// </summary>
+    public static SourceBlacklistEntry BlockManual(
+        SourceDefinition source,
+        string? note = null,
+        bool repositoryScope = true)
     {
         var url = CanonicalUrl(source.Url);
-        var repository = RepositoryKey(url);
+        var repository = repositoryScope ? RepositoryKey(url) : null;
+        var family = FamilyKey(url);
+        var scope = repository is not null ? "repo" : family is not null ? "family" : "url";
+        var key = repository ?? family ?? url;
         var entry = new SourceBlacklistEntry
         {
-            Key = repository ?? url,
-            Scope = repository is not null ? "repo" : "url",
+            Key = key,
+            Scope = scope,
             Url = string.IsNullOrEmpty(url) ? null : url,
             Repository = repository,
+            Family = repository is null ? family : null,
             Reason = "manual",
             Note = note ?? "удалён вручную",
             Manual = true,

@@ -174,7 +174,12 @@ internal static class VpnClient
         {
             using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            // Опрос состояния и открытие окна отвечают мгновенно, а команды (connect/
+            // disconnect/switch/zapret/desync) сервер выполняет до ответа: подключение
+            // может идти десятки секунд. Короткий таймаут обрывал ожидание раньше
+            // сервера, и браузер показывал ошибку, хотя VPN продолжал подключаться.
+            var isQuick = command is "state" or "open";
+            timeout.CancelAfter(isQuick ? TimeSpan.FromSeconds(3) : TimeSpan.FromSeconds(120));
             await client.ConnectAsync(800, timeout.Token);
 
             var request = JsonSerializer.Serialize(new { cmd = command });

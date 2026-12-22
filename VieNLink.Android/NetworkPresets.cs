@@ -199,7 +199,11 @@ internal static class NetworkPresets
         var key = Key(context);
         if (key.Length > 0)
         {
-            Preset(settings, key).Preview = mode;
+            var preset = Preset(settings, key);
+            preset.Preview = mode;
+            // Даже пустое значение здесь — осознанный выбор «как для страниц»,
+            // который должен перекрывать базу оператора для этого слота.
+            preset.PreviewSet = true;
         }
 
         var (wifi, _) = Detect(context);
@@ -223,7 +227,10 @@ internal static class NetworkPresets
         var key = Key(context);
         if (key.Length > 0)
         {
-            Preset(settings, key).Video = mode;
+            var preset = Preset(settings, key);
+            preset.Video = mode;
+            // Явный выбор видео (включая «как для страниц») перекрывает базу оператора.
+            preset.VideoSet = true;
         }
 
         var (wifi, _) = Detect(context);
@@ -291,9 +298,13 @@ internal static class NetworkPresets
     private static (string Value, string Source) ResolvePreview(
         AndroidSettings settings, string key, bool? wifi)
     {
-        // Пустое значение — осознанное «как для страниц», без отката к другим слотам.
+        // Пустое поле — осознанное «как для страниц» только если оно выбрано явно
+        // (PreviewSet) или было заполнено в старой версии. Иначе локальный пресет
+        // частичный (например, выставлен только QUIC/страница) и не должен затенять
+        // превью из базы оператора.
         var localPreview = FindPreset(settings, key);
-        if (localPreview is not null)
+        if (localPreview is not null &&
+            (localPreview.PreviewSet || !string.IsNullOrWhiteSpace(localPreview.Preview)))
         {
             return (localPreview.Preview, "локальный пресет сети");
         }
@@ -313,10 +324,12 @@ internal static class NetworkPresets
     private static (string Value, string Source) ResolveVideo(
         AndroidSettings settings, string key, bool? wifi)
     {
-        // Пустое значение в пресете сети — осознанное «как для страниц», поэтому без записи
-        // в пресет сети к запасным вариантам не откатываемся.
+        // Пустое поле — «как для страниц» только при явном выборе (VideoSet) или
+        // непустом старом значении; иначе частичный локальный пресет не затеняет
+        // видео-стратегию из базы оператора.
         var localVideo = FindPreset(settings, key);
-        if (localVideo is not null)
+        if (localVideo is not null &&
+            (localVideo.VideoSet || !string.IsNullOrWhiteSpace(localVideo.Video)))
         {
             return (localVideo.Video, "локальный пресет сети");
         }

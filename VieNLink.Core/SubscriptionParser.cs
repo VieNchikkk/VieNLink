@@ -95,6 +95,10 @@ internal static class SubscriptionParser
             return null;
         }
 
+        // Верхняя граница Unix-времени, при которой дата ещё представима в DateTimeOffset
+        // (с запасом на часовой пояс). Значение больше — просто не показываем дату.
+        const long MaxExpireUnixSeconds = 253402214400L;
+
         long? upload = null, download = null, total = null, expire = null;
         foreach (var part in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -126,11 +130,22 @@ internal static class SubscriptionParser
             return null;
         }
 
-        var used = (upload ?? 0) + (download ?? 0);
+        // Некорректные значения от провайдера (отрицательные, переполнение long, огромный
+        // expire) не должны ронять получение всей подписки — насыщаем/пропускаем их.
+        var first = Math.Max(0, upload ?? 0);
+        var second = Math.Max(0, download ?? 0);
+        var used = first > long.MaxValue - second ? long.MaxValue : first + second;
         var text = $"{FormatBytes(used)} из {FormatBytes(total.Value)}";
-        if (expire is > 0)
+        if (expire is > 0 and <= MaxExpireUnixSeconds)
         {
-            text += " · до " + DateTimeOffset.FromUnixTimeSeconds(expire.Value).ToLocalTime().ToString("dd.MM.yyyy");
+            try
+            {
+                text += " · до " + DateTimeOffset.FromUnixTimeSeconds(expire.Value).ToLocalTime().ToString("dd.MM.yyyy");
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // Дата вне представимого диапазона — показываем только трафик.
+            }
         }
 
         return text;
@@ -186,6 +201,23 @@ internal static class SubscriptionParser
         return nodes.Count > 0;
     }
 
+    /// <summary>
+    /// Порт из JSON: число или числовая строка. Нечисловое значение (объект, массив,
+    /// null, дробное) не должно бросать InvalidOperationException и обрывать разбор
+    /// всего списка — просто пропускаем такой outbound.
+    /// </summary>
+    private static bool TryReadJsonPort(JsonElement element, out int port)
+    {
+        port = 0;
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            return element.TryGetInt32(out port);
+        }
+
+        return element.ValueKind == JsonValueKind.String &&
+               int.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out port);
+    }
+
     private static ProxyNode? FromJsonOutbound(JsonElement element, string sourceName)
     {
         if (element.ValueKind != JsonValueKind.Object)
@@ -199,16 +231,13 @@ internal static class SubscriptionParser
             var type = typeElement.GetString() ?? string.Empty;
             if (AllowedSchemes.Contains(type, StringComparer.OrdinalIgnoreCase) &&
                 element.TryGetProperty("server", out var server) &&
-                element.TryGetProperty("server_port", out var serverPort))
+                server.ValueKind == JsonValueKind.String &&
+                element.TryGetProperty("server_port", out var serverPort) &&
+                TryReadJsonPort(serverPort, out var port))
             {
                 using var copy = JsonDocument.Parse(element.GetRawText());
                 var clone = System.Text.Json.Nodes.JsonNode.Parse(copy.RootElement.GetRawText()) as System.Text.Json.Nodes.JsonObject;
                 if (clone is null)
-                {
-                    return null;
-                }
-
-                if (!serverPort.TryGetInt32(out var port))
                 {
                     return null;
                 }

@@ -106,7 +106,7 @@ public partial class MainWindow
             .Select(item => item.position)
             .DefaultIfEmpty(best.StrategyIndex)
             .First();
-        tunIndex = Math.Clamp(tunIndex, 0, TlsFragmentForwarder.Strategies.Count - 1);
+        tunIndex = NormalizeTunBypassStrategy(tunIndex);
         _settings.TunBypassStrategy = tunIndex;
         _settings.TunBypassBlockQuic = best.BlockQuic;
         SelectTunBypassStrategyRadio(tunIndex);

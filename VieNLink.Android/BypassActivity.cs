@@ -55,6 +55,12 @@ public sealed class BypassActivity : BaseActivity
     private bool _previewSpinnerReady;
     private Spinner? _videoSpinner;
     private bool _videoSpinnerReady;
+    // Программная установка выбора счётчика и первичные события Android не должны
+    // считаться ручным выбором пользователя (иначе пресет помечается manual и
+    // перестаёт обновляться автоподбором).
+    private bool _syncingSpinners;
+    private bool _previewUserChange;
+    private bool _videoUserChange;
     private int _selected;
     private string _lastNetworkKey = string.Empty;
     private Handler? _handler;
@@ -232,15 +238,31 @@ public sealed class BypassActivity : BaseActivity
         var savedPreviewIndex = _strategies.FindIndex(
             strategy => strategy.Mode.ToString().Equals(savedPreview, StringComparison.OrdinalIgnoreCase));
         _previewSpinner.SetSelection(savedPreviewIndex >= 0 ? savedPreviewIndex + 1 : 0, false);
+        _previewSpinner.Touch += (_, _) => _previewUserChange = true;
+        _previewSpinner.KeyPress += (_, _) => _previewUserChange = true;
+        _previewSpinner.Click += (_, _) => _previewUserChange = true;
         _previewSpinner.ItemSelected += (_, args) =>
         {
-            if (!_previewSpinnerReady)
+            if (!_previewSpinnerReady || _syncingSpinners || !_previewUserChange)
+            {
+                // Первичное событие Spinner после layout и программный SetSelection —
+                // не выбор пользователя: не помечаем пресет как manual.
+                return;
+            }
+
+            _previewUserChange = false;
+            var position = (int)args.Position;
+            if (position < 0 || position > _strategies.Count)
             {
                 return;
             }
 
-            var position = (int)args.Position;
             var mode = position <= 0 ? string.Empty : _strategies[position - 1].Mode.ToString();
+            if (string.Equals(mode, NetworkPresets.GetPreview(this), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             NetworkPresets.SetPreview(this, mode);
             NetworkPresets.RememberChoice(
                 this,
@@ -252,7 +274,7 @@ public sealed class BypassActivity : BaseActivity
                 $"Стратегия превью для «{NetworkPresets.Label(this)}»: " +
                 (string.IsNullOrEmpty(mode) ? "как для страниц" : mode));
         };
-        _previewSpinnerReady = true;
+        _previewSpinner.Post(() => _previewSpinnerReady = true);
         previewCard.AddView(_previewSpinner);
         Ui.Add(page, previewCard, 10);
 
@@ -272,15 +294,31 @@ public sealed class BypassActivity : BaseActivity
         var savedVideoIndex = _strategies.FindIndex(
             strategy => strategy.Mode.ToString().Equals(savedVideo, StringComparison.OrdinalIgnoreCase));
         _videoSpinner.SetSelection(savedVideoIndex >= 0 ? savedVideoIndex + 1 : 0, false);
+        _videoSpinner.Touch += (_, _) => _videoUserChange = true;
+        _videoSpinner.KeyPress += (_, _) => _videoUserChange = true;
+        _videoSpinner.Click += (_, _) => _videoUserChange = true;
         _videoSpinner.ItemSelected += (_, args) =>
         {
-            if (!_videoSpinnerReady)
+            if (!_videoSpinnerReady || _syncingSpinners || !_videoUserChange)
+            {
+                // Первичное событие Spinner после layout и программный SetSelection —
+                // не выбор пользователя: не помечаем пресет как manual.
+                return;
+            }
+
+            _videoUserChange = false;
+            var position = (int)args.Position;
+            if (position < 0 || position > _strategies.Count)
             {
                 return;
             }
 
-            var position = (int)args.Position;
             var mode = position <= 0 ? string.Empty : _strategies[position - 1].Mode.ToString();
+            if (string.Equals(mode, NetworkPresets.GetVideo(this), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             NetworkPresets.SetVideo(this, mode);
             NetworkPresets.RememberChoice(
                 this,
@@ -292,7 +330,7 @@ public sealed class BypassActivity : BaseActivity
                 $"Видео-стратегия для «{NetworkPresets.Label(this)}»: " +
                 (string.IsNullOrEmpty(mode) ? "как для страниц" : mode));
         };
-        _videoSpinnerReady = true;
+        _videoSpinner.Post(() => _videoSpinnerReady = true);
         videoCard.AddView(_videoSpinner);
         Ui.Add(page, videoCard, 10);
 
@@ -552,6 +590,17 @@ public sealed class BypassActivity : BaseActivity
             return;
         }
 
+        if (BypassAutotune.IsRunning)
+        {
+            Ui.Toast(this, "Подбор уже идёт");
+            if (_autotuneStatus is not null)
+            {
+                _autotuneStatus.Text = "Подбор уже идёт — дождитесь окончания или остановите его.";
+            }
+
+            return;
+        }
+
         // Если прямо сейчас фоновая проверка отсева поднимает свой тестовый VPN,
         // останавливаем её: иначе она включает сервер посреди подбора TUN.
         if (RejectedBootCheckService.IsRunning)
@@ -722,17 +771,11 @@ public sealed class BypassActivity : BaseActivity
             }
         }
 
-        if (outcome.Preview?.Strategy is not null && _previewSpinner is not null)
-        {
-            var index = _strategies.FindIndex(item => item.Mode == outcome.Preview.Strategy.Mode);
-            _previewSpinner.SetSelection(index >= 0 ? index + 1 : 0, false);
-        }
-
-        if (outcome.Video?.Strategy is not null && _videoSpinner is not null)
-        {
-            var index = _strategies.FindIndex(item => item.Mode == outcome.Video.Strategy.Mode);
-            _videoSpinner.SetSelection(index >= 0 ? index + 1 : 0, false);
-        }
+        // Счётчики показывают то, что реально сохранено в пресете. Для видео BypassAutotune
+        // сохраняет стратегию только при реальном видеопотоке; при SNI-only/только звук
+        // остаётся прежняя видео-стратегия, и счётчик не должен вводить в заблуждение.
+        SyncPreviewSpinner(NetworkPresets.GetPreview(this));
+        SyncVideoSpinner(NetworkPresets.GetVideo(this));
 
         var summary = outcome.Summary(NetworkPresets.Label(this));
         _lastPageResult = outcome.PageDetail;
@@ -819,6 +862,52 @@ public sealed class BypassActivity : BaseActivity
         AndroidSettingsStore.RecordAutotune(summary, _lastQuicResult);
     }
 
+    /// <summary>
+    /// Программно выставляет счётчик превью на сохранённую стратегию, не считая это
+    /// ручным выбором пользователя (флаг сбрасывается и до, и после SetSelection).
+    /// </summary>
+    private void SyncPreviewSpinner(string mode)
+    {
+        if (_previewSpinner is null)
+        {
+            return;
+        }
+
+        var index = _strategies.FindIndex(strategy => strategy.Mode.ToString()
+            .Equals(mode, StringComparison.OrdinalIgnoreCase));
+        _previewUserChange = false;
+        _syncingSpinners = true;
+        try
+        {
+            _previewSpinner.SetSelection(index >= 0 ? index + 1 : 0, false);
+        }
+        finally
+        {
+            _syncingSpinners = false;
+        }
+    }
+
+    private void SyncVideoSpinner(string mode)
+    {
+        if (_videoSpinner is null)
+        {
+            return;
+        }
+
+        var index = _strategies.FindIndex(strategy => strategy.Mode.ToString()
+            .Equals(mode, StringComparison.OrdinalIgnoreCase));
+        _videoUserChange = false;
+        _syncingSpinners = true;
+        try
+        {
+            _videoSpinner.SetSelection(index >= 0 ? index + 1 : 0, false);
+        }
+        finally
+        {
+            _syncingSpinners = false;
+        }
+    }
+
     private void SetAutotuneRunning(bool running, AutotuneMode mode = AutotuneMode.Quick)    {
         if (_autotuneQuick is null || _autotuneBest is null)
         {
@@ -886,19 +975,8 @@ public sealed class BypassActivity : BaseActivity
                 RenderStrategies();
             }
 
-            if (_previewSpinner is not null)
-            {
-                var previewIndex = _strategies.FindIndex(strategy => strategy.Mode.ToString()
-                    .Equals(snapshot.Preview, StringComparison.OrdinalIgnoreCase));
-                _previewSpinner.SetSelection(previewIndex >= 0 ? previewIndex + 1 : 0, false);
-            }
-
-            if (_videoSpinner is not null)
-            {
-                var videoIndex = _strategies.FindIndex(strategy => strategy.Mode.ToString()
-                    .Equals(snapshot.Video, StringComparison.OrdinalIgnoreCase));
-                _videoSpinner.SetSelection(videoIndex >= 0 ? videoIndex + 1 : 0, false);
-            }
+            SyncPreviewSpinner(snapshot.Preview);
+            SyncVideoSpinner(snapshot.Video);
 
             AppLog.Write("tun-bypass", "Сеть: " + snapshot.Describe);
         }

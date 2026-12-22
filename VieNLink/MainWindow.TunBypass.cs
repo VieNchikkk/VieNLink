@@ -20,6 +20,13 @@ public partial class MainWindow
         for (var index = 0; index < TlsFragmentForwarder.Strategies.Count; index++)
         {
             var strategy = TlsFragmentForwarder.Strategies[index];
+            // На Windows Fake-SNI (vmsplice/TCP MD5) недоступен — не показываем
+            // пустышные стратегии, чтобы пользователь и автотюн не выбирали no-op.
+            if (!TlsFragmentForwarder.IsStrategySupported(strategy.Mode))
+            {
+                continue;
+            }
+
             var radio = new RadioButton
             {
                 Content = strategy.Name,
@@ -37,8 +44,34 @@ public partial class MainWindow
         SelectTunBypassStrategyRadio(_settings.TunBypassStrategy);
     }
 
+    /// <summary>
+    /// Приводит индекс стратегии TUN-обхода к поддерживаемой на этой платформе:
+    /// на Windows неподдерживаемый Fake-SNI заменяется первой рабочей стратегией
+    /// (обычно «Мультиперестановка (TTL 1)»), чтобы не включить пустышку.
+    /// </summary>
+    private static int NormalizeTunBypassStrategy(int index)
+    {
+        var strategies = TlsFragmentForwarder.Strategies;
+        if (index >= 0 && index < strategies.Count &&
+            TlsFragmentForwarder.IsStrategySupported(strategies[index].Mode))
+        {
+            return index;
+        }
+
+        for (var position = 0; position < strategies.Count; position++)
+        {
+            if (TlsFragmentForwarder.IsStrategySupported(strategies[position].Mode))
+            {
+                return position;
+            }
+        }
+
+        return Math.Clamp(index, 0, Math.Max(0, strategies.Count - 1));
+    }
+
     private void SelectTunBypassStrategyRadio(int index)
     {
+        index = NormalizeTunBypassStrategy(index);
         var green = (Brush)FindResource("AccentBrush");
         foreach (var radio in TunBypassStrategyPanel.Children.OfType<RadioButton>())
         {
@@ -71,9 +104,10 @@ public partial class MainWindow
         var running = _tunBypass.IsRunning;
         var desyncActive = !running && _tunBypassStartedDesync && _desync.IsRunning;
         var admin = IsAdministrator();
-        var selected = _settings.TunBypassStrategy >= 0 &&
-                       _settings.TunBypassStrategy < TlsFragmentForwarder.Strategies.Count
-            ? TlsFragmentForwarder.Strategies[_settings.TunBypassStrategy]
+        var selectedIndex = NormalizeTunBypassStrategy(_settings.TunBypassStrategy);
+        var selected = selectedIndex >= 0 &&
+                       selectedIndex < TlsFragmentForwarder.Strategies.Count
+            ? TlsFragmentForwarder.Strategies[selectedIndex]
             : null;
 
         // Стратегия, сохранённая именно для этой сети: её обход пробует первой.
@@ -185,7 +219,7 @@ public partial class MainWindow
 
             _tunBypassStartedDesync = false;
 
-            var index = Math.Clamp(_settings.TunBypassStrategy, 0, TlsFragmentForwarder.Strategies.Count - 1);
+            var index = NormalizeTunBypassStrategy(_settings.TunBypassStrategy);
             var progress = new Progress<string>(line =>
             {
                 StatusDetail.Text = line;
@@ -211,6 +245,10 @@ public partial class MainWindow
                     UpdateTunBypassUi();
                     return;
                 }
+
+                // Сохранённый профиль TUN-форвардера мог изменить стратегию:
+                // запускаем именно её, а не индекс, вычисленный до применения профиля.
+                index = NormalizeTunBypassStrategy(_settings.TunBypassStrategy);
             }
 
             if (forceTune)

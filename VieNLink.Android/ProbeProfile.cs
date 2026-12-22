@@ -10,11 +10,13 @@ namespace VieNLink.Mobile;
 /// </summary>
 internal static class ProbeProfile
 {
-    /// <summary>Сколько «свежих» рабочих серверов держать наготове.</summary>
-    public static int MinWorking => NodeLimits.MinWorkingNodes;
+    /// <summary>Сколько «свежих» рабочих серверов держать наготове: 50 на телефоне, 20 на ТВ.</summary>
+    public static int MinWorking =>
+        DeviceProfile.IsTelevision ? NodeLimits.TvMinWorkingNodes : NodeLimits.MinWorkingNodes;
 
-    /// <summary>Сколько рабочих серверов нужно на каждый сервис.</summary>
-    public static int MinWorkingPerService => NodeLimits.MinWorkingPerService;
+    /// <summary>Сколько рабочих серверов нужно на каждый сервис: 50 на телефоне, 20 на ТВ.</summary>
+    public static int MinWorkingPerService =>
+        DeviceProfile.IsTelevision ? NodeLimits.TvMinWorkingPerService : NodeLimits.MinWorkingPerService;
 
     /// <summary>Партия фоновой перепроверки рабочих серверов.</summary>
     public static int RecheckBatch => 20;

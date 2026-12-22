@@ -163,6 +163,16 @@ public sealed class SettingsActivity : BaseActivity
                 android.AutoMtProto,
                 value => android.AutoMtProto = value);
         }
+        AddAutomationToggle(page, "Обмен серверами в локальной сети",
+            "Устройства VieNLink в одной Wi-Fi сети видят друг друга, обмениваются рабочими " +
+            "серверами и проверяют полученные в приоритете. Телевизор получает серверы с " +
+            "телефонов и ПК, телефон — с ПК и других устройств.",
+            settings.LanSyncEnabled,
+            value =>
+            {
+                settings.LanSyncEnabled = value;
+                LanSyncHost.SyncState(this);
+            });
         AddAutomationToggle(page, "Автопереключение при сбое сервера",
             "Переключаться на запасной сервер, если текущий перестал открывать сайт.",
             settings.AutoFailover,

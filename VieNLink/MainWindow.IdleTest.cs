@@ -276,6 +276,9 @@ public partial class MainWindow
                         // их смерть важнее, чем поиск среди ещё не проверенных. Иначе
                         // «рабочие» из кэша висят часами и кнопки ведут в пустоту.
                         .OrderBy(node => node.Status == NodeStatus.Working ? 0 : 1)
+                        // Серверы из локальной сети (с телефона/ТВ/другого ПК) — первыми,
+                        // пока они не провалили проверку.
+                        .ThenByDescending(node => node.IsLanShared && node.FailCount == 0)
                         .ThenByDescending(node => serviceScores is not null
                             ? NodeFailover.BestSourceScore(serviceScores, node.SourceName)
                             : 0)
@@ -292,6 +295,11 @@ public partial class MainWindow
                     // источник с подтверждённым доступом к нужному сервису — до 10.
                     int SourceCap(ProxyNode node)
                     {
+                        if (node.IsLanShared && node.FailCount == 0)
+                        {
+                            return Math.Max(batchSize, 50);
+                        }
+
                         var score = serviceScores is null
                             ? 0
                             : NodeFailover.BestSourceScore(serviceScores, node.SourceName);

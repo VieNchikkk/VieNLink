@@ -60,6 +60,10 @@ public sealed class VieNLinkApp : Application
         if (!ProbeScheduler.IsProbeProcess())
         {
             Maintenance.EnsureScheduled(this);
+            // Обмен рабочими серверами между устройствами в одной локальной сети.
+            // Подписка на Wi-Fi/Ethernet — до старта, чтобы поймать подключение сети.
+            LanSyncHost.EnsureNetworkCallback(this);
+            LanSyncHost.SyncState(this);
         }
     }
 

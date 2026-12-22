@@ -374,7 +374,9 @@ internal static class AndroidUpdate
         var directory = Path.GetDirectoryName(fullPath)
                         ?? throw new InvalidOperationException("Не удалось определить папку для APK.");
         Directory.CreateDirectory(directory);
-        var tempPath = fullPath + ".part";
+        // У каждой попытки свой временный файл: сбой/удаление одного зеркала или
+        // параллельной попытки не может задеть уже скачанный другим .part.
+        var tempPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".part";
 
         try
         {

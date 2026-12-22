@@ -364,6 +364,9 @@ public sealed class MaintenanceReceiver : BroadcastReceiver
                 // долгой проверки, цепочка обслуживания продолжится.
                 Maintenance.EnsureScheduled(appContext);
                 await Maintenance.RunAsync(appContext).ConfigureAwait(false);
+                // Периодический будильник (раз в ~30 минут) заодно возобновляет LAN-обмен,
+                // если процесс после загрузки/смены сети уже успели выгрузить.
+                LanSyncHost.SyncState(appContext);
             }
             catch (Exception exception)
             {

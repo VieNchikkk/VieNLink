@@ -468,7 +468,7 @@ internal static class NodeStore
         // сервер, с которым всё открывается за 3–5 с. Если быстрых меньше квоты, берём
         // все, чтобы значки не падали в ноль и приложение не искало серверы впустую.
         var fast = eligible.Where(NodeSpeedPolicy.IsFast).ToList();
-        var shown = fast.Count >= NodeLimits.MinWorkingNodes ? fast : eligible;
+        var shown = fast.Count >= ProbeProfile.MinWorking ? fast : eligible;
         var working = shown.Count;
         var universal = shown.Count(node => NodeAvailability.OpenedFor(node, "universal"));
         var youtube = shown.Count(node => NodeAvailability.OpenedFor(node, "youtube"));
@@ -635,7 +635,7 @@ internal static class NodeStore
         }
 
         var fast = countable.Where(NodeSpeedPolicy.IsFast).ToList();
-        return fast.Count >= NodeLimits.MinWorkingNodes ? fast : countable;
+        return fast.Count >= ProbeProfile.MinWorking ? fast : countable;
     }
 
     public static List<SourceDefinition> SnapshotSources()
@@ -986,6 +986,10 @@ internal static class NodeStore
                     node.DelayMs ??= existing.DelayMs;
                     node.CheckedAtUtc ??= existing.CheckedAtUtc;
                     node.TriedAtUtc ??= existing.TriedAtUtc;
+                    // Пользовательские и LAN-приоритетные признаки не теряем, если тот же
+                    // сервер пришёл из публичного источника.
+                    node.IsMine |= existing.IsMine;
+                    node.IsLanShared |= existing.IsLanShared;
 
                     if (node.Status == NodeStatus.Unknown)
                     {
@@ -1027,6 +1031,151 @@ internal static class NodeStore
         // Сериализация и запись кэша — вне блокировки: UI не должен ждать диск,
         // когда открывает шапку или экран «Серверы» сразу после фоновой работы.
         SaveNodes(force: true);
+    }
+
+    /// <summary>
+    /// Добавляет серверы, полученные от устройства в локальной сети. Результаты соседа
+    /// не считаются доверенными: новые серверы добавляются как непроверенные с флагом
+    /// <see cref="ProxyNode.IsLanShared"/> и проверяются в приоритете. Возвращает число
+    /// новых серверов.
+    /// </summary>
+    public static int MergeLanNodes(IReadOnlyList<LanSharedNode> shared, string peerName)
+    {
+        if (shared.Count == 0)
+        {
+            return 0;
+        }
+
+        EnsureLoaded();
+        var source = "LAN · " + (string.IsNullOrWhiteSpace(peerName) ? "устройство" : peerName.Trim());
+        var incoming = new List<ProxyNode>();
+        var suppressed = 0;
+        foreach (var item in shared)
+        {
+            var raw = item.RawLink?.Trim();
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            ProxyNode? node;
+            try
+            {
+                node = LinkParser.Parse(raw, source)
+                       ?? SubscriptionParser.Parse(raw, source).FirstOrDefault();
+            }
+            catch (Exception)
+            {
+                node = null;
+            }
+
+            if (node is null)
+            {
+                continue;
+            }
+
+            // Сервер уже не прошёл проверку на этом устройстве недавно (например,
+            // в другой сети он не работает): не добавляем его заново от соседа
+            // каждые 30 секунд, иначе мёртвый LAN-узел вечно занимает партию.
+            if (NodeNegativeCache.IsBlocked(node))
+            {
+                suppressed++;
+                continue;
+            }
+
+            // Новый (не дубликат) сервер от соседа не доверяем: результаты соседа
+            // отбрасываем, добавляем как непроверенный и ставим в приоритетную
+            // проверку. В рабочие он попадёт только после успешной проверки на этом
+            // устройстве/в этой сети (требование владельца 22.12.2026).
+            node.SourceName = source;
+            node.IsLanShared = true;
+            node.IsMine = false;
+            node.Status = NodeStatus.Unknown;
+            node.DelayMs = null;
+            node.SpeedMbps = null;
+            node.CheckedAtUtc = null;
+            node.TriedAtUtc = null;
+            node.LastSeenUtc = DateTime.UtcNow;
+            node.FailCount = 0;
+            node.YoutubeOk = null;
+            node.TelegramOk = null;
+            node.UniversalOk = null;
+            node.DiscordOk = null;
+            node.GooglevideoOk = null;
+            node.YoutubeDelayMs = null;
+            node.TelegramDelayMs = null;
+            node.DiscordDelayMs = null;
+            node.GooglevideoDelayMs = null;
+            node.OpenDomains = 0;
+            incoming.Add(node);
+        }
+
+        if (incoming.Count == 0)
+        {
+            if (suppressed > 0)
+            {
+                AppLog.Write("lan",
+                    $"LAN: от «{peerName}» пропущено недавно провалившихся серверов: {suppressed}");
+            }
+
+            return 0;
+        }
+
+        var added = 0;
+        var alreadyKnown = 0;
+        lock (Gate)
+        {
+            var map = new Dictionary<string, ProxyNode>(StringComparer.OrdinalIgnoreCase);
+            foreach (var node in Nodes)
+            {
+                map[node.Id] = node;
+            }
+
+            foreach (var node in incoming)
+            {
+                if (map.ContainsKey(node.Id))
+                {
+                    // Уже есть на этом устройстве — рабочий, в очереди или уже проверялся.
+                    // Повторный LAN-импорт не сбрасывает его статус/TriedAtUtc/FailCount и
+                    // не ставит в очередь заново: проверяются только действительно новые Id.
+                    alreadyKnown++;
+                    continue;
+                }
+
+                Nodes.Add(node);
+                map[node.Id] = node;
+                added++;
+            }
+
+            if (added > 0)
+            {
+                // ВАЖНО: при списке меньше лимита NodeLimits.Trim возвращает тот же
+                // экземпляр списка (Nodes). Нельзя делать Clear() до AddRange от него:
+                // это очищало бы и результат обрезки, и весь пул. Чистим только если
+                // лимит действительно превышен и Trim вернул новый список.
+                var (trimmed, overLimit) = NodeLimits.Trim(Nodes, Settings.MaxTotalNodes);
+                if (overLimit > 0)
+                {
+                    Nodes.Clear();
+                    Nodes.AddRange(trimmed);
+                }
+
+                _selected = null;
+                _snapshot = Nodes.ToArray();
+                MarkPoolDirty();
+            }
+        }
+
+        if (added > 0)
+        {
+            SaveNodes(force: true);
+            AppLog.Write("lan",
+                $"LAN: добавлено новых непроверенных серверов от «{peerName}»: {added} (ставлю в приоритетную проверку), " +
+                $"уже были локально: {alreadyKnown}, всего в списке {_snapshot.Length}" +
+                (suppressed > 0 ? $", пропущено по кэшу провалов: {suppressed}" : string.Empty));
+        }
+
+        return added;
     }
 
     /// <summary>

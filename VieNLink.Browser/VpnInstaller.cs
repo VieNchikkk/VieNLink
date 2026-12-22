@@ -212,7 +212,8 @@ internal static class VpnInstaller
                     continue;
                 }
 
-                string? bestUrl = null;
+                string? bestAsset = null;
+                string? bestTag = null;
                 Version? bestVersion = null;
                 foreach (var release in document.RootElement.EnumerateArray())
                 {
@@ -222,12 +223,23 @@ internal static class VpnInstaller
                         continue;
                     }
 
+                    var tag = release.TryGetProperty("tag_name", out var tagElement) &&
+                              tagElement.ValueKind == JsonValueKind.String
+                        ? tagElement.GetString()?.Trim()
+                        : null;
+                    if (!IsSafePathPart(tag))
+                    {
+                        continue;
+                    }
+
                     foreach (var asset in assets.EnumerateArray())
                     {
-                        var name = asset.TryGetProperty("name", out var nameElement)
+                        var name = asset.TryGetProperty("name", out var nameElement) &&
+                                   nameElement.ValueKind == JsonValueKind.String
                             ? nameElement.GetString() ?? string.Empty
                             : string.Empty;
-                        if (!name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase))
+                        if (!name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase) ||
+                            !IsSafePathPart(name))
                         {
                             continue;
                         }
@@ -245,15 +257,16 @@ internal static class VpnInstaller
                         }
 
                         bestVersion = version;
-                        bestUrl = asset.TryGetProperty("browser_download_url", out var download)
-                            ? download.GetString()
-                            : null;
+                        bestAsset = name;
+                        bestTag = tag;
                     }
                 }
 
-                if (!string.IsNullOrWhiteSpace(bestUrl))
+                if (bestAsset is not null && bestTag is not null)
                 {
-                    return bestUrl;
+                    // URL строим сами из проверенных tag/имени ассета: ответ API через
+                    // стороннее зеркало не должен подсовывать произвольный адрес загрузки.
+                    return $"https://github.com/{Repository}/releases/download/{bestTag}/{bestAsset}";
                 }
             }
             catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
@@ -294,12 +307,59 @@ internal static class VpnInstaller
         return null;
     }
 
-    /// <summary>Скачивает установщик VPN во временную папку и возвращает путь к нему.</summary>
+    private static bool IsSafePathPart(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        value.Length <= 128 &&
+        value is not "." and not ".." &&
+        value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_');
+
+    private static bool IsAllowedInstallerUrl(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+            uri.Query.Length != 0 ||
+            uri.Fragment.Length != 0)
+        {
+            return false;
+        }
+
+        return uri.AbsolutePath.StartsWith($"/{Repository}/releases/download/", StringComparison.OrdinalIgnoreCase) &&
+               uri.AbsolutePath.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Временный файл подчистится при следующем запуске/чистке TEMP.
+        }
+    }
+
+    /// <summary>
+    /// Скачивает установщик VPN во временный файл и возвращает путь к нему.
+    /// Принимаются только ссылки на релизы нашего репозитория на github.com;
+    /// каждый скачанный файл обязан быть подписан ключом VieNLink — иначе он
+    /// отклоняется, и пробуется следующее зеркало.
+    /// </summary>
     public static async Task<string?> DownloadInstallerAsync(
         string url,
         IProgress<double>? progress,
         CancellationToken token)
     {
+        if (!IsAllowedInstallerUrl(url))
+        {
+            AppLog.Write("vpn", "Ссылка на установщик отклонена (не релиз VieNLink на GitHub): " + url);
+            return null;
+        }
+
         using var handler = new SocketsHttpHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(10),
@@ -308,42 +368,64 @@ internal static class VpnInstaller
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(30) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("VieNLink-Browser");
 
-        var target = Path.Combine(Path.GetTempPath(), "VieNLink-setup-download.exe");
+        // Уникальное имя: параллельные/повторные попытки не затирают файл друг друга.
+        var target = Path.Combine(Path.GetTempPath(), $"VieNLink-setup-{Guid.NewGuid():N}.exe");
         Exception? lastError = null;
         foreach (var prefix in DownloadPrefixes)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
                 using var response = await client.GetAsync(
                     prefix + url, HttpCompletionOption.ResponseHeadersRead, token);
                 response.EnsureSuccessStatusCode();
                 var total = response.Content.Headers.ContentLength ?? 0;
-                await using var input = await response.Content.ReadAsStreamAsync(token);
-                await using var output = File.Create(target);
-                var buffer = new byte[81920];
-                long copied = 0;
-                int read;
-                while ((read = await input.ReadAsync(buffer, token)) > 0)
+                await using (var input = await response.Content.ReadAsStreamAsync(token))
+                await using (var output = new FileStream(
+                                 target, FileMode.Create, FileAccess.Write, FileShare.None,
+                                 81920, useAsync: true))
                 {
-                    await output.WriteAsync(buffer.AsMemory(0, read), token);
-                    copied += read;
-                    if (total > 0)
+                    var buffer = new byte[81920];
+                    long copied = 0;
+                    int read;
+                    while ((read = await input.ReadAsync(buffer, token)) > 0)
                     {
-                        progress?.Report((double)copied / total);
+                        await output.WriteAsync(buffer.AsMemory(0, read), token);
+                        copied += read;
+                        if (total > 0)
+                        {
+                            progress?.Report((double)copied / total);
+                        }
+                    }
+
+                    if (copied == 0 || (total > 0 && copied != total))
+                    {
+                        throw new InvalidDataException("Загрузка установщика оборвалась");
                     }
                 }
 
-                if (total > 0 && copied != total)
+                // Зеркала (ghfast.top, gh-proxy.com) — сторонние: без проверки подписи
+                // подменённый установщик запустился бы с правами пользователя.
+                if (!SignedFileVerifier.IsTrustedSignedFile(
+                        target, SignedFileVerifier.VieNLinkWindowsThumbprintSha1, "vpn"))
                 {
-                    throw new InvalidDataException("Загрузка установщика оборвалась");
+                    throw new InvalidDataException(
+                        "Скачанный установщик не подписан ключом VieNLink — файл отклонён");
                 }
 
                 return target;
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                TryDelete(target);
+                throw;
+            }
             catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
-                                                 or IOException)
+                                                 or IOException or InvalidDataException
+                                                 or UnauthorizedAccessException)
             {
                 lastError = exception;
+                TryDelete(target);
                 AppLog.Write("vpn", "Скачивание установщика VieNLink не удалось", exception);
             }
         }
@@ -352,12 +434,20 @@ internal static class VpnInstaller
         return null;
     }
 
-    /// <summary>Запускает установщик Inno Setup в тихом режиме и ждёт завершения.</summary>
-    public static bool RunInstaller(string path)
+    /// <summary>
+    /// Запускает установщик Inno Setup в тихом режиме, асинхронно ждёт завершения
+    /// (не блокируя UI-поток браузера) и удаляет временный установщик.
+    /// </summary>
+    public static async Task<bool> RunInstallerAsync(string path, CancellationToken token = default)
     {
         try
         {
-            var process = Process.Start(new ProcessStartInfo(path)
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return false;
+            }
+
+            using var process = Process.Start(new ProcessStartInfo(path)
             {
                 Arguments = "/SILENT /SUPPRESSMSGBOXES /NORESTART",
                 UseShellExecute = true,
@@ -367,14 +457,29 @@ internal static class VpnInstaller
                 return false;
             }
 
-            process.WaitForExit(TimeSpan.FromMinutes(10));
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
             ResetCache();
+            if (process.ExitCode is not (0 or 3010 or 1641))
+            {
+                AppLog.Write("vpn", $"Установщик VieNLink завершился с кодом {process.ExitCode}");
+                return false;
+            }
+
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            AppLog.Write("vpn", "Ожидание установщика VieNLink отменено");
+            return false;
         }
         catch (Exception exception)
         {
             AppLog.Write("vpn", "Установщик VieNLink не запустился", exception);
             return false;
+        }
+        finally
+        {
+            TryDelete(path);
         }
     }
 

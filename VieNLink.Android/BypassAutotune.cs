@@ -122,7 +122,14 @@ internal static class BypassAutotune
         IProgress<AutotuneStep>? progress,
         CancellationToken cancellationToken)
     {
-        Interlocked.Exchange(ref _running, 1);
+        // Настоящая атомарная защёлка: два одновременных подбора не должны идти
+        // параллельно и затирать друг другу _running/пресеты. Interlocked.Exchange
+        // здесь не подходил — второй запуск не замечал, что первый ещё идёт.
+        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
+        {
+            throw new InvalidOperationException("Подбор уже идёт");
+        }
+
         try
         {
             // Фоновая проверка отсева поднимает настоящий VPN-сервер. На время подбора
@@ -185,6 +192,12 @@ internal static class BypassAutotune
                 await quicForwarder.StopAsync();
             }
 
+            // Отмена во время QUIC-фазы (включая 4-секундный таймаут внутри пробы,
+            // если пользователь нажал «Остановить подбор») не должна доходить до
+            // сохранения пресетов и возврата «успешного» результата: иначе экран
+            // сам запускал обход после остановки.
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (quicOk)
             {
                 // Синтетическая проба Initial прошла — разрешаем QUIC через релей.
@@ -204,28 +217,29 @@ internal static class BypassAutotune
             NetworkPresets.SetPreview(context, preview.Strategy.Mode.ToString());
         }
 
-        // Видео-пресет меняем только если проба реально скачала поток. Иначе оставляем
-        // прежний: подменять его страничной стратегией — значит врать «видео работает».
-        if (video?.Strategy is not null)
+        // Видео-пресет меняем только если проба реально скачала видеопоток. SNI-only
+        // и «только звук» не должны заменять сохранённую видео-стратегию (и попадать
+        // в базу операторов как видео-выбор): иначе видео перестанет работать.
+        var realVideo = video?.Strategy is not null && !video.SniOnly && !video.AudioOnly;
+        if (realVideo)
         {
-            NetworkPresets.SetVideo(context, video.Strategy.Mode.ToString());
+            NetworkPresets.SetVideo(context, video!.Strategy!.Mode.ToString());
         }
 
         // Подтверждение в базе — только когда открылись страница с API и превью.
         if (page.Strategy is not null && page.Strong && preview?.Strategy is not null && preview.Strong)
         {
+            var recordedVideo = realVideo
+                ? video!.Strategy!.Mode.ToString()
+                : NetworkPresets.GetVideo(context);
             NetworkPresets.RememberSuccess(
                 context,
                 page.Strategy.Mode.ToString(),
                 preview.Strategy.Mode.ToString(),
-                video?.Strategy?.Mode.ToString() ?? NetworkPresets.GetVideo(context),
+                recordedVideo,
                 NetworkPresets.GetBlockQuic(context),
-                transport: video?.Strategy is not null && !video.SniOnly && !video.AudioOnly
-                    ? "tcp"
-                    : string.Empty,
-                videoKbps: video?.Strategy is not null && !video.SniOnly && !video.AudioOnly
-                    ? video.SpeedKbps
-                    : 0);
+                transport: realVideo ? "tcp" : string.Empty,
+                videoKbps: realVideo ? video!.SpeedKbps : 0);
         }
 
         return new BypassAutotuneOutcome(mode, page, preview, video, quicProbed, quicOk, page.Aborted);

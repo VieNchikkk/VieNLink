@@ -64,6 +64,7 @@ internal sealed class RejectedNode
         TriedAtUtc = node.TriedAtUtc,
         LastSeenUtc = node.LastSeenUtc,
         IsMine = node.IsMine,
+        IsLanShared = node.IsLanShared,
         SpeedMbps = node.SpeedMbps,
         AllowInsecure = node.AllowInsecure,
         YoutubeOk = node.YoutubeOk,
@@ -102,6 +103,7 @@ internal sealed class RejectedNode
         node.TriedAtUtc = data.TriedAtUtc;
         node.LastSeenUtc = data.LastSeenUtc;
         node.IsMine = data.IsMine;
+        node.IsLanShared = data.IsLanShared;
         node.SpeedMbps = data.SpeedMbps;
         node.AllowInsecure = data.AllowInsecure;
         node.YoutubeOk = data.YoutubeOk;

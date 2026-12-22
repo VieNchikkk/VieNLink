@@ -83,7 +83,11 @@ internal static class StrategyAutotune
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static readonly object ActiveGate = new();
-    private static CancellationTokenSource? _active;
+
+    // Все активные/ожидающие запуски, а не один CTS: при двух вызовах подряд
+    // (_active перезаписывался) CancelActive отменял не тот запуск, а очистка
+    // одного обнуляла признак работы другого.
+    private static readonly HashSet<CancellationTokenSource> ActiveRuns = new();
 
     // Домены страницы: сам сайт и API приложения. Реальные URL, а не /generate_204:
     // последний возвращает пустой ответ (0 байт) и даёт ложные провалы.
@@ -121,11 +125,14 @@ internal static class StrategyAutotune
     // Свежие подписанные ссылки: живут 15 минут, потом берём заново.
     private static (string? Video, string? Audio, DateTime At) _mediaUrls;
 
+    // Временная пауза после неудачного получения ссылок (сеть моргнула, отмена,
+    // страница не отдала ссылки). Раньше здесь был вечный флаг _mediaUrlsMissing:
+    // одна ошибка навсегда отключала проверку реального видеопотока до перезапуска.
+    private static DateTime _mediaUrlsRetryAfterUtc;
+    private const int MediaRetrySeconds = 20;
+
     // Диагностика: пишем в журнал, почему проба медиа не удалась (не больше нескольких строк).
     private static int _mediaLogCount;
-
-    /// <summary>Страница просмотра не отдала ссылки: перебор видео бессмысленен.</summary>
-    private static bool _mediaUrlsMissing;
 
     // Поток должен реально идти: 64 КБ — это больше, чем «заморозка после ~25 пакетов»
     // у ТСПУ, поэтому 4 КБ (прежний порог) давали ложное «видео работает».
@@ -146,7 +153,7 @@ internal static class StrategyAutotune
         {
             lock (ActiveGate)
             {
-                return _active is not null;
+                return ActiveRuns.Count > 0;
             }
         }
     }
@@ -154,22 +161,26 @@ internal static class StrategyAutotune
     /// <summary>
     /// Прервать текущий подбор: пользователь включил обход или нажал «Остановить подбор».
     /// Сам подбор вернёт управление через <see cref="OperationCanceledException"/>.
+    /// Отменяются все активные/ожидающие запуски, а не только последний созданный.
     /// </summary>
     public static void CancelActive()
     {
-        CancellationTokenSource? active;
+        List<CancellationTokenSource> active;
         lock (ActiveGate)
         {
-            active = _active;
+            active = ActiveRuns.ToList();
         }
 
-        try
+        foreach (var source in active)
         {
-            active?.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // Подбор уже завершился и освободил источник.
+            try
+            {
+                source.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Подбор уже завершился и освободил источник.
+            }
         }
     }
 
@@ -191,7 +202,7 @@ internal static class StrategyAutotune
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         lock (ActiveGate)
         {
-            _active = linked;
+            ActiveRuns.Add(linked);
         }
 
         try
@@ -211,10 +222,7 @@ internal static class StrategyAutotune
         {
             lock (ActiveGate)
             {
-                if (ReferenceEquals(_active, linked))
-                {
-                    _active = null;
-                }
+                ActiveRuns.Remove(linked);
             }
         }
     }
@@ -337,12 +345,11 @@ internal static class StrategyAutotune
                 }
                 else
                 {
-                    // Подписанной ссылки может не быть: тогда проверяем SNI-путь к медиасерверу,
-                    // чтобы результат был у каждой из всех 26 стратегий.
-                    var video = _mediaUrlsMissing
-                        ? default
-                        : await ProbeMediaAsync(port, MediaKind.Video, cancellationToken)
-                            .ConfigureAwait(false);
+                    // Подписанной ссылки может не быть: тогда проверяем SNI-путь к медиасерверу.
+                    // Пробуем всегда: ResolveMediaUrlsAsync сам делает короткую паузу после
+                    // неудачи и позже повторяет попытку (без вечной защёлки).
+                    var video = await ProbeMediaAsync(port, MediaKind.Video, cancellationToken)
+                        .ConfigureAwait(false);
                     var sniOk = video.Ok || await ProbeVideoSniAsync(port, cancellationToken)
                         .ConfigureAwait(false);
                     // Звук проверяем только если SNI проходит, но потока нет.
@@ -607,6 +614,11 @@ internal static class StrategyAutotune
             var speed = (int)Math.Round(total * 1000.0 / Math.Max(watch.ElapsedMilliseconds, 1) / 1024.0);
             return (total >= minimum, total, speed);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Отмена пользователем — не «видео не работает»: пробрасываем наверх.
+            throw;
+        }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
                                               or IOException or InvalidOperationException)
         {
@@ -622,10 +634,19 @@ internal static class StrategyAutotune
     private static async Task<(string? Video, string? Audio)> ResolveMediaUrlsAsync(
         HttpClient client, CancellationToken cancellationToken)
     {
-        if (_mediaUrls.At != default && DateTime.UtcNow - _mediaUrls.At < TimeSpan.FromMinutes(15))
+        var now = DateTime.UtcNow;
+        if (_mediaUrls.At != default &&
+            now - _mediaUrls.At < TimeSpan.FromMinutes(15) &&
+            (_mediaUrls.Video is not null || _mediaUrls.Audio is not null))
         {
-            _mediaUrlsMissing = _mediaUrls.Video is null && _mediaUrls.Audio is null;
             return (_mediaUrls.Video, _mediaUrls.Audio);
+        }
+
+        // Короткая пауза после неудачной попытки: не дёргаем страницу на каждой
+        // из 26 стратегий, но и не отключаем проверку видео навсегда.
+        if (now < _mediaUrlsRetryAfterUtc)
+        {
+            return (null, null);
         }
 
         try
@@ -633,9 +654,10 @@ internal static class StrategyAutotune
             using var response = await client.GetAsync(
                 VideoWatchUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if ((int)response.StatusCode != 200)
             {
-                _mediaUrlsMissing = true;
+                _mediaUrlsRetryAfterUtc = DateTime.UtcNow.AddSeconds(MediaRetrySeconds);
                 AppLog.Write("tun-bypass",
                     $"страница видео: статус {(int)response.StatusCode} — подписанных ссылок нет");
                 return (null, null);
@@ -708,17 +730,31 @@ internal static class StrategyAutotune
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            if (video is null && audio is null)
+            {
+                _mediaUrlsRetryAfterUtc = DateTime.UtcNow.AddSeconds(MediaRetrySeconds);
+                AppLog.Write("tun-bypass",
+                    "страница видео: подписанных ссылок нет — попробую позже");
+                return (null, null);
+            }
+
             _mediaUrls = (video, audio, DateTime.UtcNow);
-            _mediaUrlsMissing = video is null && audio is null;
+            _mediaUrlsRetryAfterUtc = DateTime.MinValue;
             AppLog.Write("tun-bypass",
                 $"страница видео: ссылки — видео {(video is not null ? "есть" : "нет")}, " +
                 $"звук {(audio is not null ? "есть" : "нет")}");
             return (video, audio);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Отмена пользователем не должна оставлять «нет ссылок» даже на 20 секунд.
+            throw;
+        }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
                                               or IOException or InvalidOperationException)
         {
-            _mediaUrlsMissing = true;
+            _mediaUrlsRetryAfterUtc = DateTime.UtcNow.AddSeconds(MediaRetrySeconds);
             AppLog.Write("tun-bypass", "страница видео не открылась: " + exception.Message);
             return (null, null);
         }
@@ -783,10 +819,22 @@ internal static class StrategyAutotune
                 // Любой ответ сервера (Version Negotiation/Retry) — значит UDP/443 проходит.
                 return received.ReceivedBytes > 10;
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Отмена пользователем, а не 4-секундный таймаут пробы.
+                throw;
+            }
             catch (OperationCanceledException)
             {
                 return false;
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Отмена могла прийти из Dns/Connect/SendTo до внутреннего таймаута:
+            // пробрасываем, чтобы вызывающий не принял её за «QUIC не проходит»
+            // и не применил результаты/не запустил обход после «Остановить подбор».
+            throw;
         }
         catch (Exception exception) when (exception is SocketException or OperationCanceledException
                                               or IOException or InvalidOperationException)

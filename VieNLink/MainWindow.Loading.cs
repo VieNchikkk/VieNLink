@@ -41,6 +41,7 @@ public partial class MainWindow
             AutoCoreUpdateCheck.IsChecked = _settings.AutoUpdateCore;
             AutoCheckAppUpdatesCheck.IsChecked = _settings.AutoCheckAppUpdates;
             ApplyProxyCheck.IsChecked = _settings.ApplySystemProxy;
+            LanSyncCheck.IsChecked = _settings.LanSyncEnabled;
             AutoFailoverCheck.IsChecked = _settings.AutoFailover;
             OnlyVerifiedConnectCheck.IsChecked = _settings.ConnectOnlyVerified;
             OnlyMineConnectCheck.IsChecked = _settings.ConnectOnlyMine;

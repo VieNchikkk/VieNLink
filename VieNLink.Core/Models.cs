@@ -34,6 +34,9 @@ internal sealed class ProxyNode
     /// <summary>Сервер пришёл из личной подписки — показывается отдельно и пробуется первым.</summary>
     public bool IsMine { get; set; }
 
+    /// <summary>Сервер получен от другого устройства VieNLink в локальной сети — проверяется в приоритете.</summary>
+    public bool IsLanShared { get; set; }
+
     /// <summary>Задержка последней проверки в миллисекундах; null — ещё не проверялся.</summary>
     public int? DelayMs { get; set; }
 
@@ -293,6 +296,7 @@ internal static class NodeDedup
         }
 
         target.IsMine |= source.IsMine;
+        target.IsLanShared |= source.IsLanShared;
         if (source.LastSeenUtc is { } seen &&
             (target.LastSeenUtc is null || seen > target.LastSeenUtc))
         {
@@ -446,15 +450,22 @@ internal static class NodeLimits
     public const int WorkingDeadAfterMinutes = 60;
 
     /// <summary>
-    /// Сколько рабочих серверов приложение старается держать наготове. Поднято до 20
-    /// по просьбе владельца: запас должен переживать массовые «моргания» VLESS/Reality.
+    /// Сколько рабочих серверов приложение старается держать наготове на ПК и телефоне.
+    /// Поднято до 50 по просьбе владельца (22.12.2026): запас должен переживать массовые
+    /// «моргания» VLESS/Reality.
     /// </summary>
-    public const int MinWorkingNodes = 20;
+    public const int MinWorkingNodes = 50;
 
-    /// <summary>Сколько рабочих серверов нужно на каждый сервис: YouTube, Telegram, Discord
-    /// и универсальный доступ. 20 — по просьбе владельца; пока сервис ниже порога,
-    /// автопоиск ищет под него.</summary>
-    public const int MinWorkingPerService = 20;
+    /// <summary>Сколько рабочих серверов нужно на каждый сервис (YouTube, Telegram, Discord
+    /// и универсальный доступ) на ПК и телефоне. 50 — по просьбе владельца; пока сервис
+    /// ниже порога, автопоиск ищет под него.</summary>
+    public const int MinWorkingPerService = 50;
+
+    /// <summary>Квоты Android TV: слабее процессор и проверяются только два сервиса,
+    /// поэтому для ТВ оставлены прежние 20 (владелец просил поднять для ПК и телефона).</summary>
+    public const int TvMinWorkingNodes = 20;
+
+    public const int TvMinWorkingPerService = 20;
 
     /// <summary>
     /// Как часто перепроверять сервер, который уже считается рабочим. 5 минут на Wi-Fi —
@@ -1017,6 +1028,9 @@ internal sealed class AppSettings
     /// <summary>Искать новые источники серверов автоматически.</summary>
     public bool AutoDiscoverSources { get; set; } = true;
 
+    /// <summary>Обмениваться рабочими серверами с устройствами VieNLink в локальной сети.</summary>
+    public bool LanSyncEnabled { get; set; } = true;
+
     /// <summary>Как часто искать новые источники, в часах.</summary>
     public int AutoDiscoverHours { get; set; } = 24;
 
@@ -1097,6 +1111,7 @@ internal sealed class CachedNode
 
     public DateTime? LastSeenUtc { get; set; }
     public bool IsMine { get; set; }
+    public bool IsLanShared { get; set; }
 
     /// <summary>Скорость последнего замера, Мбит/с.</summary>
     public double? SpeedMbps { get; set; }

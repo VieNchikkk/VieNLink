@@ -95,7 +95,7 @@ public sealed partial class MainActivity : BaseActivity
 
         BuildShell();
 
-        EnsureNotificationPermission();
+        EnsureStartupPermissions();
         ScheduleMaintenance();
 
         if (Intent?.GetBooleanExtra("openNodes", false) == true)
@@ -3041,24 +3041,70 @@ public sealed partial class MainActivity : BaseActivity
         StartActivity(nodes);
     }
 
-    private void EnsureNotificationPermission()
-    {
-        if (Build.VERSION.SdkInt < BuildVersionCodes.Tiramisu)
-        {
-            return;
-        }
+    private const int StartupPermissionRequest = 1002;
+    private const string LocalNetworkPermission = "android.permission.ACCESS_LOCAL_NETWORK";
 
+    /// <summary>
+    /// Стартовые runtime-разрешения одним запросом: уведомления (Android 13+) и доступ к
+    /// локальной сети (Android 16+). Без второго система молча блокирует LAN-обмен, даже
+    /// если UDP/HTTP-сокеты уже открыты.
+    /// </summary>
+    private void EnsureStartupPermissions()
+    {
+        var missing = new List<string>();
         try
         {
-            if (CheckSelfPermission(Android.Manifest.Permission.PostNotifications) !=
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu &&
+                CheckSelfPermission(Android.Manifest.Permission.PostNotifications) !=
                 Android.Content.PM.Permission.Granted)
             {
-                RequestPermissions(new[] { Android.Manifest.Permission.PostNotifications }, 1002);
+                missing.Add(Android.Manifest.Permission.PostNotifications);
+            }
+
+            if (OperatingSystem.IsAndroidVersionAtLeast(36) &&
+                CheckSelfPermission(LocalNetworkPermission) != Android.Content.PM.Permission.Granted)
+            {
+                missing.Add(LocalNetworkPermission);
+            }
+
+            if (missing.Count > 0)
+            {
+                RequestPermissions(missing.ToArray(), StartupPermissionRequest);
             }
         }
         catch (Exception exception)
         {
-            AppLog.Write("android", "Не удалось запросить разрешение уведомлений", exception);
+            AppLog.Write("android", "Не удалось запросить стартовые разрешения", exception);
+        }
+    }
+
+    public override void OnRequestPermissionsResult(
+        int requestCode,
+        string[] permissions,
+        Android.Content.PM.Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != StartupPermissionRequest || permissions is null)
+        {
+            return;
+        }
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(36) &&
+            Array.IndexOf(permissions, LocalNetworkPermission) >= 0)
+        {
+            if (CheckSelfPermission(LocalNetworkPermission) == Android.Content.PM.Permission.Granted)
+            {
+                // Разрешение могли выдать уже после старта LAN-службы: перезапускаем
+                // сокеты, чтобы обмен с соседями пошёл сразу, без перезапуска приложения.
+                LanSyncHost.Stop();
+                LanSyncHost.SyncState(this);
+                AppLog.Write("lan", "Разрешение локальной сети получено — LAN-обмен перезапущен");
+            }
+            else
+            {
+                AppLog.Write("lan",
+                    "Нет разрешения ACCESS_LOCAL_NETWORK — система блокирует LAN-обмен");
+            }
         }
     }
 

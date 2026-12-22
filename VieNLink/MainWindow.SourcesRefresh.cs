@@ -66,7 +66,15 @@ public partial class MainWindow
             _sources,
             progress,
             _operation!.Token,
-            outcome => _sourceRows.FirstOrDefault(r => ReferenceEquals(r.Source, outcome.Source))?.Refresh(),
+            // CollectAsync вызывает onSource из пула потоков; строки источников
+            // привязаны к WPF, поэтому Refresh обязан идти в UI-потоке.
+            outcome => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_closing)
+                {
+                    _sourceRows.FirstOrDefault(r => ReferenceEquals(r.Source, outcome.Source))?.Refresh();
+                }
+            })),
             _settings.SourceFreshnessHours);
 
         // Источники без даты публикации больше не нужны — убираем из списка.
@@ -123,12 +131,14 @@ public partial class MainWindow
                 node.SpeedMbps = old.SpeedMbps;
                 node.Status = old.Status;
                 node.IsMine |= old.IsMine;
+                node.IsLanShared |= old.IsLanShared;
             }
             else if (oldByEndpoint.TryGetValue(node.EndpointKey, out old))
             {
-                // Тот же адрес, другой аккаунт: только метка «моя»,
+                // Тот же адрес, другой аккаунт: только метка «моя» и LAN-приоритет,
                 // проверки остаются за этим сервером.
                 node.IsMine |= old.IsMine;
+                node.IsLanShared |= old.IsLanShared;
             }
         }
 

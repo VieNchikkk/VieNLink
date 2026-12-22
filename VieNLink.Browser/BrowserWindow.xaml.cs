@@ -636,14 +636,13 @@ public sealed partial class BrowserWindow : Window
             }
 
             StatusText.Text = "Запускаю установщик VieNLink…";
-            if (!VpnInstaller.RunInstaller(path))
+            if (!await VpnInstaller.RunInstallerAsync(path))
             {
-                MessageBox.Show(this, "Установщик не запустился. Попробуйте установить VieNLink вручную.",
+                MessageBox.Show(this, "Установщик не запустился или завершился с ошибкой. Попробуйте установить VieNLink вручную.",
                     "VPN", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            VpnInstaller.ResetCache();
             var exe = VpnInstaller.FindInstalledExe();
             if (exe is not null)
             {

@@ -28,6 +28,7 @@ public partial class MainWindow
         _settings.TlsFragment = TlsFragmentCheck.IsChecked == true;
         _settings.TlsRecordFragment = TlsRecordFragmentCheck.IsChecked == true;
         _settings.ApplySystemProxy = ApplyProxyCheck.IsChecked == true;
+        _settings.LanSyncEnabled = LanSyncCheck.IsChecked == true;
         _settings.AutoFailover = AutoFailoverCheck.IsChecked == true;
         _settings.ConnectOnlyVerified = OnlyVerifiedConnectCheck.IsChecked == true;
         _settings.ConnectOnlyMine = OnlyMineConnectCheck.IsChecked == true;
@@ -64,6 +65,7 @@ public partial class MainWindow
 
         LoadSettingsToUi();
         SaveSettings();
+        ApplyLanSyncState();
         _zapretWidget?.RefreshTopmostState();
         UpdateHeaderState();
         FooterText.Text = "Настройки сохранены";
@@ -106,6 +108,7 @@ public partial class MainWindow
     /// <summary>Останавливает или запускает всю фоновую автоматику, не трогая туннель.</summary>
     private void ApplyAutomationState()
     {
+        ApplyLanSyncState();
         if (_settings.AutomationPaused)
         {
             _idleTimer?.Stop();

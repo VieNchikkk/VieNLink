@@ -951,6 +951,15 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         mode is StreamFragmentMode.RecordSplit or StreamFragmentMode.RecordSplitStart
             or StreamFragmentMode.RecordSplitEnd or StreamFragmentMode.RecordSplitHalf;
 
+    /// <summary>
+    /// Поддерживает ли текущая платформа стратегию. Fake-SNI отправляет поддельный
+    /// ClientHello через vmsplice/splice и TCP MD5 — это есть только в Linux/Android;
+    /// в Windows такие режимы были бы пустышкой (обычный TLS без обхода), поэтому
+    /// они не предлагаются и не выбираются автотюном.
+    /// </summary>
+    public static bool IsStrategySupported(StreamFragmentMode mode) =>
+        !OperatingSystem.IsWindows() || !IsFakeSni(mode);
+
     private static bool IsFakeSni(StreamFragmentMode mode) =>
         mode is StreamFragmentMode.FakeSni or StreamFragmentMode.FakeSniMd5
             or StreamFragmentMode.FakeSni1 or StreamFragmentMode.FakeSni2 or StreamFragmentMode.FakeSni3
