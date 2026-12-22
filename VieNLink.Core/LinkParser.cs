@@ -461,30 +461,28 @@ internal static class LinkParser
         return Finish(outbound, "tuic", uri.Host, port, NameFromFragment(uri, uri.Host, port), raw, sourceName);
     }
 
-    /// <summary>Reality public_key — 32 байта в base64url; иначе sing-box падает на «illegal base64».</summary>
-    private static bool IsValidRealityPublicKey(string value)
+    /// <summary>
+    /// Reality public_key — 32 байта в base64url (43 символа без '='). sing-box декодирует
+    /// ключ строго как RawURLEncoding: '=', '+' и '/' в исходной ссылке валят ядро
+    /// («illegal base64 data»), поэтому ключ нормализуется к base64url без padding.
+    /// </summary>
+    private static string? NormalizeRealityPublicKey(string value)
     {
-        var normalized = value.Replace('-', '+').Replace('_', '/');
-        switch (normalized.Length % 4)
+        var normalized = value.Trim().TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        if (normalized.Length != 43)
         {
-            case 2:
-                normalized += "==";
-                break;
-            case 3:
-                normalized += "=";
-                break;
-            case 1:
-                return false;
+            return null;
         }
 
-        try
+        foreach (var ch in normalized)
         {
-            return Convert.FromBase64String(normalized).Length == 32;
+            if (!(ch is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_'))
+            {
+                return null;
+            }
         }
-        catch (FormatException)
-        {
-            return false;
-        }
+
+        return normalized;
     }
 
     /// <summary>Reality short_id — hex четной длины до 16 символов; иначе sing-box падает на «odd length hex».</summary>
@@ -526,7 +524,10 @@ internal static class LinkParser
         if (security.Equals("reality", StringComparison.OrdinalIgnoreCase))
         {
             var publicKey = Get(query, "pbk");
-            if (string.IsNullOrWhiteSpace(publicKey) || !IsValidRealityPublicKey(publicKey))
+            var normalizedPublicKey = string.IsNullOrWhiteSpace(publicKey)
+                ? null
+                : NormalizeRealityPublicKey(publicKey);
+            if (normalizedPublicKey is null)
             {
                 return false;
             }
@@ -534,7 +535,7 @@ internal static class LinkParser
             var reality = new JsonObject
             {
                 ["enabled"] = true,
-                ["public_key"] = publicKey,
+                ["public_key"] = normalizedPublicKey,
             };
             var shortId = Get(query, "sid");
             if (!string.IsNullOrWhiteSpace(shortId))

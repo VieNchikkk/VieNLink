@@ -1376,11 +1376,13 @@ public sealed partial class MainActivity : BaseActivity
             var exit = NetworkProbe.CachedExit;
             SetText(_exitText, !running
                 ? "Выход: —"
-                : exit is not null
-                    ? "Выход: " + exit.Short
-                    : _exitFailed
-                        ? "Выход: не определён"
-                        : "Выход: определяется…");
+                : bypass
+                    ? "Выход: без прокси (TUN-обход)"
+                    : exit is not null
+                        ? "Выход: " + exit.Short
+                        : _exitFailed
+                            ? "Выход: не определён"
+                            : "Выход: определяется…");
         }
 
         if (_trafficText is not null)
@@ -1618,7 +1620,9 @@ public sealed partial class MainActivity : BaseActivity
             return;
         }
 
-        var showExit = NodeStore.Settings.ShowExitInfo;
+        // В TUN-обходе внешний IP не меняется, а запрос к сервису определения выхода
+        // сам идёт через обход и обычно не проходит — не показываем «не определён».
+        var showExit = NodeStore.Settings.ShowExitInfo && !TunnelService.IsBypassMode;
         var showSpeed = NodeStore.Settings.ShowTraffic;
         if (!showExit && !showSpeed)
         {

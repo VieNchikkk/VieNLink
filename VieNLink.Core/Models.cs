@@ -1229,14 +1229,14 @@ internal static class MtProtoRetention
 /// </summary>
 internal static class MtProtoSchedule
 {
-    /// <summary>Как часто читаем каналы через RSS.</summary>
-    public const int CollectMinutes = 10;
+    /// <summary>Как часто читаем каналы через RSS (реже — меньше фоновой нагрузки).</summary>
+    public const int CollectMinutes = 15;
 
     /// <summary>Если рабочих прокси меньше пяти, каналы читаем чаще.</summary>
-    public const int CollectMinutesWhenFew = 5;
+    public const int CollectMinutesWhenFew = 10;
 
     /// <summary>Рабочие прокси проверяем чаще, чтобы быстро замечать умершие.</summary>
-    public const int WorkingRecheckMinutes = 10;
+    public const int WorkingRecheckMinutes = 15;
 
     /// <summary>Нерабочие проверяем изредка — вдруг ожил.</summary>
     public const int DeadRecheckHours = 6;

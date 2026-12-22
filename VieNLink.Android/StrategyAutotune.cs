@@ -329,7 +329,10 @@ internal static class StrategyAutotune
                         bestDetails = probe.Details;
                     }
 
-                    if (probe.Strong && mode == AutotuneMode.Quick)
+                    // «Первая рабочая» — останавливаемся, как только открылась страница
+                    // (API может не успеть/быть недоступным из-за DPI; его отсутствие
+                    // не должно гонять перебор по всем 35 стратегиям).
+                    if (probe.Score > 0 && mode == AutotuneMode.Quick)
                     {
                         break;
                     }
@@ -965,8 +968,11 @@ internal static class StrategyAutotune
                 return (false, 0, watch.ElapsedMilliseconds);
             }
 
-            var minimum = kind == ProbeKind.Html ? 2 * 1024 : 4 * 1024;
-            var cap = kind == ProbeKind.Html ? 64 * 1024 : 32 * 1024;
+            // Для оценки хода и скорости достаточно первых килобайт: на медленном
+            // фрагментированном канале чтение 64 КБ съедало весь 8-секундный таймаут,
+            // и API-проверка не успевала. Читаем до минимума (первый буфер) и выходим.
+            var minimum = kind == ProbeKind.Html ? 4 * 1024 : 4 * 1024;
+            var cap = kind == ProbeKind.Html ? 16 * 1024 : 8 * 1024;
             using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             readTimeout.CancelAfter(TimeSpan.FromSeconds(3));
             var buffer = new byte[8 * 1024];
@@ -984,6 +990,10 @@ internal static class StrategyAutotune
                     }
 
                     total += read;
+                    if (total >= minimum)
+                    {
+                        break;
+                    }
                 }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

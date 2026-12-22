@@ -153,6 +153,7 @@ internal static class NodeStore
             if (working.Count > 0)
             {
                 _snapshot = working.ToArray();
+                InvalidateCounts();
                 ArmStartupGrace();
                 EarlySnapshotPublished?.Invoke();
             }
@@ -236,6 +237,7 @@ internal static class NodeStore
             _selected = null;
             // Снимок публикуется до флага: тот, кто увидел _loaded, увидит и все серверы.
             _snapshot = Nodes.ToArray();
+            InvalidateCounts();
             _loaded = true;
 
             // Фантомы старого отката проверки: рабочий сервер одновременно лежал
@@ -437,9 +439,32 @@ internal static class NodeStore
     /// не сходилось бы с сервисами. Для выбора сервера и квот остаётся строгий режим
     /// (проверка не старше 5 минут).
     /// </remarks>
+    // Кэш сводок на 2,5 с: шапка обновляется каждые 3 с и раньше каждый раз
+    // перебирала весь снимок (1000 серверов) и создавала два списка — лишний CPU и GC.
+    // Сбрасывается при публикации нового снимка (InvalidateCounts).
+    private static long _summaryStamp;
+    private static (int Total, int Working, int Universal, int Youtube, int Telegram, int Discord) _summaryCache;
+    private static long _headerStamp;
+    private static HeaderCounts _headerCache;
+
+    private static void InvalidateCounts()
+    {
+        _summaryStamp = 0;
+        _headerStamp = 0;
+    }
+
     public static (int Total, int Working, int Universal, int Youtube, int Telegram, int Discord) Summary(
         bool requireFresh = false)
     {
+        if (!requireFresh)
+        {
+            var stamp = Environment.TickCount64;
+            if (_summaryStamp > 0 && stamp - _summaryStamp < 2500)
+            {
+                return _summaryCache;
+            }
+        }
+
         var snapshot = _snapshot;
 
         // Пока читается весь кэш, снимок уже может содержать ранее рабочие серверы
@@ -475,7 +500,14 @@ internal static class NodeStore
         var telegram = shown.Count(node => NodeAvailability.OpenedFor(node, "telegram"));
         var discord = shown.Count(node => NodeAvailability.OpenedFor(node, "discord"));
 
-        return (snapshot.Length, working, universal, youtube, telegram, discord);
+        var result = (snapshot.Length, working, universal, youtube, telegram, discord);
+        if (!requireFresh)
+        {
+            _summaryCache = result;
+            _summaryStamp = Environment.TickCount64;
+        }
+
+        return result;
     }
 
     /// <summary>Счётчики для шапки и экрана «Серверы»: «Working» — все рабочие серверы
@@ -499,6 +531,12 @@ internal static class NodeStore
 
     public static HeaderCounts HeaderSummary()
     {
+        var stamp = Environment.TickCount64;
+        if (_headerStamp > 0 && stamp - _headerStamp < 2500)
+        {
+            return _headerCache;
+        }
+
         var snapshot = _snapshot;
         var now = DateTime.UtcNow;
         var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
@@ -568,8 +606,11 @@ internal static class NodeStore
             }
         }
 
-        return new HeaderCounts(snapshot.Length, working, confirmed, fast, slow, failed, stale,
+        var result = new HeaderCounts(snapshot.Length, working, confirmed, fast, slow, failed, stale,
             universal, youtube, telegram, discord);
+        _headerCache = result;
+        _headerStamp = stamp;
+        return result;
     }
 
     /// <summary>Подробная сводка для экрана «Серверы» — один проход без копии списка.</summary>
@@ -1025,6 +1066,7 @@ internal static class NodeStore
             Nodes.AddRange(trimmed);
             _selected = null;
             _snapshot = Nodes.ToArray();
+            InvalidateCounts();
             MarkPoolDirty();
         }
 
@@ -1162,6 +1204,7 @@ internal static class NodeStore
 
                 _selected = null;
                 _snapshot = Nodes.ToArray();
+            InvalidateCounts();
                 MarkPoolDirty();
             }
         }
@@ -1199,6 +1242,7 @@ internal static class NodeStore
             Nodes.AddRange(trimmed);
             _selected = null;
             _snapshot = Nodes.ToArray();
+            InvalidateCounts();
             MarkPoolDirty();
         }
 
@@ -1218,6 +1262,7 @@ internal static class NodeStore
             removed = Nodes.Count;
             Nodes.Clear();
             _snapshot = Array.Empty<ProxyNode>();
+            InvalidateCounts();
             _selectedId = null;
             _selected = null;
             MarkPoolDirty();
@@ -1389,6 +1434,7 @@ internal static class NodeStore
             {
                 _selected = null;
                 _snapshot = Nodes.ToArray();
+            InvalidateCounts();
                 MarkPoolDirty();
             }
         }

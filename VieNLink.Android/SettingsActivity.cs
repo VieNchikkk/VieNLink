@@ -287,10 +287,21 @@ public sealed class SettingsActivity : BaseActivity
     {
         try
         {
-            StartActivity(new Intent(Android.Provider.Settings.ActionVpnSettings));
+            var intent = new Intent(Android.Provider.Settings.ActionVpnSettings);
+            // На Android TV системного экрана настроек VPN нет (resolve-activity пуст),
+            // StartActivity при этом молча ничего не делает — говорим об этом пользователю.
+            if (intent.ResolveActivity(PackageManager) is null)
+            {
+                AppLog.Write("android", "Нет системного экрана настроек VPN (ТВ/прошивка)");
+                Ui.Toast(this, "На этом устройстве нет системного экрана настроек VPN");
+                return;
+            }
+
+            StartActivity(intent);
         }
         catch (Exception exception)
         {
+            AppLog.Write("android", "Не удалось открыть настройки VPN", exception);
             Ui.Toast(this, "Не удалось открыть настройки: " + exception.Message);
         }
     }

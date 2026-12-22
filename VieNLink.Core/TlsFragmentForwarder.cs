@@ -449,6 +449,10 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
                         targetStream, first.AsMemory(0, firstLength), connection.Token).ConfigureAwait(false);
                     fakePin = chunk.Pin;
                     sniHost = chunk.Host;
+                    if (sniHost is not null)
+                    {
+                        Trace?.Invoke($"  SNI {sniHost}");
+                    }
                 }
 
                 long downloadBytes = 0;
@@ -728,7 +732,11 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
             md5Set = TcpMd5.TrySet(socket, true, out var md5Error);
             if (!md5Set)
             {
-                AppLog.Write("tun-bypass", "TCP MD5 недоступен: " + md5Error);
+                // Ядро без TCP_MD5SIG (часть Android 11/ТВ): с TTL 64 фейк дойдёт до сервера
+                // и сломает настоящий ClientHello. Оставляем фейк в пределах DPI (TTL 8).
+                AppLog.Write("tun-bypass",
+                    $"TCP MD5 недоступен ({md5Error}) — фейк с TTL 8 вместо 64");
+                ttlSet = TrySetTtl(socket, 8);
             }
         }
 
@@ -1062,6 +1070,7 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
                                               or PlatformNotSupportedException or ObjectDisposedException)
         {
             // Платформа не поддержала OOB — отправляем как обычно, соединение не ломаем.
+            AppLog.Write("tun-bypass", "OOB не поддержан: " + exception.Message);
             await target.WriteAsync(data, cancellationToken).ConfigureAwait(false);
             await target.FlushAsync(cancellationToken).ConfigureAwait(false);
             return true;

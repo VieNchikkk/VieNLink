@@ -132,7 +132,9 @@ internal static class LanSyncHost
             return;
         }
 
-        AcquireMulticastLock(context);
+        // MulticastLock не берём: LAN-обмен использует UDP-broadcast (255.255.255.255 и
+        // адрес подсети), которому lock не нужен. Постоянный lock держался всё время
+        // работы LAN-обмена и давал 41 минуту Wi-Fi Multicast Wakelock за цикл.
         var model = string.IsNullOrWhiteSpace(Android.OS.Build.Model) ? "Android" : Android.OS.Build.Model!;
         var name = DeviceProfile.IsTelevision ? "TV " + model : model;
         LanPeerService.Start(new LanPeerOptions

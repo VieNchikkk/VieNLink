@@ -21,6 +21,9 @@ internal static class ProbeScheduler
 
     private static Timer? _timer;
     private static DateTime _lastSearchUtc = DateTime.MinValue;
+    private static DateTime _lastRecheckUtc = DateTime.MinValue;
+    private static DateTime _lastServiceSearchUtc = DateTime.MinValue;
+    private static TimeSpan _searchBackoff = TimeSpan.Zero;
     private static int _searchNow;
     private static int _busy;
 
@@ -104,6 +107,10 @@ internal static class ProbeScheduler
 
             await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
 
+            var power = (Android.OS.PowerManager?)context.GetSystemService(Android.Content.Context.PowerService);
+            var interactive = power?.IsInteractive ?? true;
+            var vpnActive = TunnelService.State == TunnelState.Running && !TunnelService.IsBypassMode;
+
             var counts = NodeStore.Summary();
             // На ТВ Telegram и Discord не проверяются, поэтому их нулевые счётчики
             // не должны делать quotaMissing истинным и гонять поиск каждую минуту.
@@ -114,17 +121,38 @@ internal static class ProbeScheduler
                 (!DeviceProfile.IsTelevision && counts.Discord < ProbeProfile.MinWorkingPerService) ||
                 counts.Universal < ProbeProfile.MinWorkingPerService;
 
-            // Поиск новых серверов — реже; в остальные минуты только освежаем счётчики:
-            // перепроверяем рабочие, у которых истекает окно свежести (5 минут).
-            // В такт поиска берём ТОЛЬКО непроверенные (newOnly): раньше рабочие с
-            // истёкшим окном занимали всю маленькую партию, и новые серверы почти
-            // не проверялись. После обновления источников ищем в ближайшем такте.
+            // Поиск новых серверов — реже; в остальные минуты только освежаем счётчики
+            // рабочих. При погашенном экране телефон не будим: поиск не чаще 15 минут,
+            // перепроверка — раз в 10 минут. При активном VPN (пользователь смотрит
+            // видео) тяжёлый поиск тоже реже — раз в 10 минут. Если партии подряд не
+            // дают рабочих (квота 50 на сервис недостижима), интервал растёт до 30 мин.
             var now = DateTime.UtcNow;
             var interval = quotaMissing ? SearchIntervalWhenFew : SearchInterval;
+            if (!interactive)
+            {
+                interval = ProbeProfile.SearchIntervalScreenOff;
+            }
+            else if (vpnActive && interval < TimeSpan.FromMinutes(10))
+            {
+                interval = TimeSpan.FromMinutes(10);
+            }
+
+            interval += _searchBackoff;
             var firstSearch = _lastSearchUtc == DateTime.MinValue;
             // Атомарно забираем запрос: RequestSearchNow из Maintenance между чтением
-            // и сбросом не должен теряться.
-            var requested = Interlocked.Exchange(ref _searchNow, 0) == 1;
+            // и сбросом не должен теряться. При погашенном экране откладываем до включения.
+            var requestedFlag = Interlocked.Exchange(ref _searchNow, 0) == 1;
+            if (requestedFlag && !interactive)
+            {
+                Interlocked.Exchange(ref _searchNow, 1);
+            }
+
+            var requested = requestedFlag && interactive;
+            if (requested)
+            {
+                _searchBackoff = TimeSpan.Zero;
+            }
+
             var searchDue = requested ||
                             (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval);
             if (!searchDue)
@@ -135,14 +163,21 @@ internal static class ProbeScheduler
                     _lastSearchUtc = now;
                 }
 
-                var recheck = await ProbeClient
-                    .RunBatchAsync(RecheckBatch, CancellationToken.None, workingOnly: true)
-                    .ConfigureAwait(false);
-                if (recheck.Tested > 0)
+                var recheckInterval = interactive && !vpnActive
+                    ? ProbeProfile.RecheckInterval
+                    : ProbeProfile.RecheckIntervalIdle;
+                if (now - _lastRecheckUtc >= recheckInterval)
                 {
-                    NodeStore.EndStartupGrace();
-                    AppLog.Write("probe",
-                        $"Перепроверка рабочих: {recheck.Tested}, живых {recheck.Working}");
+                    _lastRecheckUtc = now;
+                    var recheck = await ProbeClient
+                        .RunBatchAsync(RecheckBatch, CancellationToken.None, workingOnly: true)
+                        .ConfigureAwait(false);
+                    if (recheck.Tested > 0)
+                    {
+                        NodeStore.EndStartupGrace();
+                        AppLog.Write("probe",
+                            $"Перепроверка рабочих: {recheck.Tested}, живых {recheck.Working}");
+                    }
                 }
 
                 return;
@@ -161,12 +196,34 @@ internal static class ProbeScheduler
             {
                 // Любая ошибка поиска (:probe занят, таймаут, нет сети) не должна
                 // сдвигать окно на 10 минут при полной квоте: повторяем в следующем
-                // такте, не дожидаясь следующего окна.
-                Interlocked.Exchange(ref _searchNow, 1);
+                // такте, не дожидаясь следующего окна (но не при погашенном экране).
+                if (interactive)
+                {
+                    Interlocked.Exchange(ref _searchNow, 1);
+                }
+                else
+                {
+                    _lastSearchUtc = now;
+                }
             }
             else
             {
                 _lastSearchUtc = now;
+                if (summary.Working > 0)
+                {
+                    _searchBackoff = TimeSpan.Zero;
+                }
+                else
+                {
+                    // Пустая партия: квота не достигается, не долбим сеть каждые 5 минут.
+                    _searchBackoff = _searchBackoff == TimeSpan.Zero
+                        ? TimeSpan.FromMinutes(5)
+                        : TimeSpan.FromTicks(Math.Min(_searchBackoff.Ticks * 2,
+                            ProbeProfile.SearchBackoffMax.Ticks));
+                    AppLog.Write("probe",
+                        $"Новых рабочих нет — следующий поиск не раньше чем через " +
+                        $"{(interval + _searchBackoff).TotalMinutes:0} мин");
+                }
             }
 
             if (summary.Tested > 0)
@@ -176,21 +233,20 @@ internal static class ProbeScheduler
                     $"лучший открывает доменов {summary.BestDomains}");
             }
 
-            // Рабочих серверов должно быть не меньше десяти: пока их мало, проверяем
-            // партии подряд, не ожидая следующего такта.
-            if (NodeStore.Summary().Working < ProbeProfile.MinWorking)
+            // Рабочих серверов должно быть не меньше квоты: пока их мало, проверяем
+            // партии подряд, но только когда экран включён и VPN не занимает сеть.
+            if (interactive && !vpnActive && NodeStore.Summary().Working < ProbeProfile.MinWorking)
             {
                 var working = await ProbeClient
-                    .EnsureWorkingQuotaAsync(4, NodeTester.MaxBatch, CancellationToken.None)
+                    .EnsureWorkingQuotaAsync(2, NodeTester.MaxBatch, CancellationToken.None)
                     .ConfigureAwait(false);
                 AppLog.Write("probe",
                     $"Минимум рабочих серверов: {working} из {ProbeProfile.MinWorking}");
             }
 
             // Кнопки сервисов должны иметь живые серверы: если для YouTube, Telegram,
-            // Discord или универсального доступа меньше двух проверенных, ищем под этот
-            // сервис. Фокус меняется по кругу: иначе первый недостающий сервис забирал
-            // все такты, а остальные не искались вовсе.
+            // Discord или универсального доступа меньше квоты, ищем под этот сервис,
+            // но не чаще раза в 10 минут и не при погашенном экране/активном VPN.
             var serviceCounts = NodeStore.Summary();
             var missing = new List<NodeStore.QuickService>();
             if (serviceCounts.Youtube < ProbeProfile.MinWorkingPerService)
@@ -213,8 +269,11 @@ internal static class ProbeScheduler
                 missing.Add(NodeStore.QuickService.Universal);
             }
 
-            if (missing.Count > 0 && !ProbeClient.IsRunning && !TunnelService.IsBypassMode)
+            if (missing.Count > 0 && interactive && !vpnActive &&
+                now - _lastServiceSearchUtc >= TimeSpan.FromMinutes(10) &&
+                !ProbeClient.IsRunning && !TunnelService.IsBypassMode)
             {
+                _lastServiceSearchUtc = now;
                 var focus = missing[(int)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute) % missing.Count];
                 var found = await ProbeClient
                     .EnsureServiceNodeAsync(focus, 1, CancellationToken.None)

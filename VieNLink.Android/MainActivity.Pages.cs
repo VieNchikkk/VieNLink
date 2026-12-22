@@ -600,6 +600,7 @@ public sealed partial class MainActivity
     /// </summary>
     private async Task RunDiscoveryAsync()
     {
+        AppLog.Write("discover", "Ручной поиск источников запущен");
         ShowHeaderDetail(DeviceProfile.IsTelevision
             ? "Ищу новые источники на GitHub…"
             : "Ищу новые источники на GitHub и публичных сайтах…", 3600);
@@ -617,6 +618,7 @@ public sealed partial class MainActivity
                   (result.Error is null ? string.Empty : ". Ошибка: " + result.Error)
                 : $"Новых источников {added}, серверов {result.Nodes.Count}, MTProto {mtproto}" +
                   (result.Error is null ? string.Empty : ". Ошибка: " + result.Error);
+            AppLog.Write("discover", "Ручной поиск источников завершён: " + message);
             ShowHeaderDetail(message, 20);
             Ui.Toast(this, message);
             RefreshHeader();

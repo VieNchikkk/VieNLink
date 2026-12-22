@@ -15,8 +15,10 @@ internal static class RejectedBootCheckService
     /// <summary>
     /// Сколько серверов проверяем за запуск. Раньше перебирался весь отсев: это
     /// десятки поднятий VPN подряд, минуты ожидания и заметный расход батареи.
+    /// Два сервера за запуск: каждый — подъём TUN + sing-box, этого достаточно,
+    /// чтобы возвращать живые серверы, и вдвое меньше нагрузки, чем 4.
     /// </summary>
-    private const int MaxChecks = 4;
+    private const int MaxChecks = 2;
 
     private static readonly object CancelGate = new();
     private static int _done;
@@ -91,6 +93,15 @@ internal static class RejectedBootCheckService
     public static async Task RunAsync(Android.Content.Context context)
     {
         if (Volatile.Read(ref _done) == 1 || IsUserConnectActive)
+        {
+            return;
+        }
+
+        // При погашенном экране не поднимаем тестовый VPN: пользователь всё равно не
+        // видит результат, а TUN+sing-box — самая дорогая операция (батарея, CPU).
+        // Проверка выполнится при включении экрана (тот же запуск, _done не ставим).
+        var power = (Android.OS.PowerManager?)context.GetSystemService(Android.Content.Context.PowerService);
+        if (power is not null && !power.IsInteractive)
         {
             return;
         }

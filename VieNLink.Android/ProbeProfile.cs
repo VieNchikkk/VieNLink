@@ -24,11 +24,11 @@ internal static class ProbeProfile
     /// <summary>
     /// Партия поиска новых серверов в такте фоновой проверки. 30 оказалось слишком
     /// мало: при ограничении до 10 серверов на источник партия уходила в 2–3 больших
-    /// мёртвых списка (5–8 живых после TCP-отсева) и давала 0 рабочих. 200 — как
-    /// фоновая партия ПК: нужный разброс источников, а мёртвые адреса всё равно
-    /// отсеиваются быстрым TCP-опросом до пробного ядра.
+    /// мёртвых списка (5–8 живых после TCP-отсева) и давала 0 рабочих. 100 даёт нужный
+    /// разброс источников и вдвое меньше нагрузки за такт, чем 200 (проверка идёт
+    /// реже — см. ProbeScheduler: интервал при недоборе квоты 5 мин и backoff).
     /// </summary>
-    public static int SearchBatch => 200;
+    public static int SearchBatch => 100;
 
     /// <summary>
     /// Одновременных проверок в процессе :probe. 8 на телефоне: рабочему серверу теперь
@@ -47,14 +47,34 @@ internal static class ProbeProfile
     public static TimeSpan SearchInterval => TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// Как часто искать новые серверы, когда рабочих мало. Такт планировщика — минута,
-    /// поэтому при недоборе квоты поиск идёт каждый такт (как на ПК, где проход
-    /// повторяет партии подряд, пока квота не набрана), а не раз в две минуты.
+    /// Как часто искать новые серверы, когда рабочих мало. Квота 50 на сервис на
+    /// телефоне в реальности не набирается (Discord/YouTube меньше), и поиск каждый
+    /// минутный такт жёг батарею: :probe запускался ~100 раз за 5 часов. Теперь при
+    /// недоборе — раз в 5 минут, с backoff при пустых партиях (см. ProbeScheduler).
     /// </summary>
-    public static TimeSpan SearchIntervalWhenFew => TimeSpan.FromMinutes(1);
+    public static TimeSpan SearchIntervalWhenFew => TimeSpan.FromMinutes(5);
 
-    /// <summary>Обновление списков источников, когда рабочих серверов мало.</summary>
-    public static TimeSpan SourceRefreshWhenFew => TimeSpan.FromMinutes(30);
+    /// <summary>Минимальный интервал перепроверки рабочих, когда поиск не нужен.</summary>
+    public static TimeSpan RecheckInterval => TimeSpan.FromMinutes(3);
+
+    /// <summary>Интервал перепроверки рабочих при погашенном экране или активном VPN.</summary>
+    public static TimeSpan RecheckIntervalIdle => TimeSpan.FromMinutes(10);
+
+    /// <summary>Интервал поиска новых серверов при погашенном экране (не будить телефон).</summary>
+    public static TimeSpan SearchIntervalScreenOff => TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Максимальная добавка к интервалу поиска, когда партии подряд не дают рабочих
+    /// серверов (квота 50 недостижима — не долбим сеть каждые 5 минут).
+    /// </summary>
+    public static TimeSpan SearchBackoffMax => TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Обновление списков источников, когда рабочих серверов мало. Раньше 30 минут:
+    /// при недостижимой квоте 50 каждые полчаса скачивались все ~50 источников, что
+    /// давало всплески CPU/памяти в основном процессе. Теперь раз в час.
+    /// </summary>
+    public static TimeSpan SourceRefreshWhenFew => TimeSpan.FromMinutes(60);
 
     /// <summary>Такт автономного сбора MTProto (на ТВ не используется).</summary>
     public static TimeSpan MtProtoTick => TimeSpan.FromMinutes(2);

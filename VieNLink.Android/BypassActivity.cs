@@ -238,9 +238,10 @@ public sealed class BypassActivity : BaseActivity
         var savedPreviewIndex = _strategies.FindIndex(
             strategy => strategy.Mode.ToString().Equals(savedPreview, StringComparison.OrdinalIgnoreCase));
         _previewSpinner.SetSelection(savedPreviewIndex >= 0 ? savedPreviewIndex + 1 : 0, false);
+        // Spinner — это AdapterView: Click (setOnClickListener) на нём запрещён и роняет
+        // приложение исключением. Пользовательский выбор ловим по касанию/клавише пульта.
         _previewSpinner.Touch += (_, _) => _previewUserChange = true;
         _previewSpinner.KeyPress += (_, _) => _previewUserChange = true;
-        _previewSpinner.Click += (_, _) => _previewUserChange = true;
         _previewSpinner.ItemSelected += (_, args) =>
         {
             if (!_previewSpinnerReady || _syncingSpinners || !_previewUserChange)
@@ -294,9 +295,10 @@ public sealed class BypassActivity : BaseActivity
         var savedVideoIndex = _strategies.FindIndex(
             strategy => strategy.Mode.ToString().Equals(savedVideo, StringComparison.OrdinalIgnoreCase));
         _videoSpinner.SetSelection(savedVideoIndex >= 0 ? savedVideoIndex + 1 : 0, false);
+        // Spinner — это AdapterView: Click (setOnClickListener) на нём запрещён и роняет
+        // приложение исключением. Пользовательский выбор ловим по касанию/клавише пульта.
         _videoSpinner.Touch += (_, _) => _videoUserChange = true;
         _videoSpinner.KeyPress += (_, _) => _videoUserChange = true;
-        _videoSpinner.Click += (_, _) => _videoUserChange = true;
         _videoSpinner.ItemSelected += (_, args) =>
         {
             if (!_videoSpinnerReady || _syncingSpinners || !_videoUserChange)
@@ -447,6 +449,11 @@ public sealed class BypassActivity : BaseActivity
                     NetworkPresets.GetVideo(this),
                     NetworkPresets.GetBlockQuic(this));
                 RenderStrategies();
+                // Если TUN-обход уже работает — применяем выбор сразу, без ручного перезапуска.
+                if (TunnelService.IsBypassMode && TunnelService.State == TunnelState.Running)
+                {
+                    VpnStarter.StartBypass(this, strategy.Mode);
+                }
             };
 
             var row = Ui.Row(this);

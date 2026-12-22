@@ -1824,17 +1824,20 @@ public sealed class TunnelService : VpnService
 
             var probe = await StrategyAutotune.CheckPageAsync(port, cancellationToken)
                 .ConfigureAwait(false);
-            if (probe.Strong)
+            // Если через текущий обход открылась хотя бы страница YouTube — обход рабочий.
+            // Раньше требовался ещё и ответ API (Strong); на сетях, где API режется DPI,
+            // из-за этого при каждом включении запускался полный перебор 35 стратегий.
+            if (probe.Score > 0)
             {
                 var runningPreview = ForwarderHost.PreviewMode == StreamFragmentMode.None
                     ? string.Empty
                     : ForwarderHost.PreviewMode.ToString();
                 AppLog.Write("tun-bypass",
-                    $"Автоподбор: страница и превью открылись ({probe.Score}/3) — " +
-                    $"страница {ForwarderHost.Mode}, превью {ForwarderHost.PreviewMode}, " +
-                    $"видео {ForwarderHost.VideoMode}");
+                    $"Автоподбор: через обход открылась страница ({probe.Score}/3, {probe.Describe}) — " +
+                    $"оставляю текущие стратегии: страница {ForwarderHost.Mode}, " +
+                    $"превью {ForwarderHost.PreviewMode}, видео {ForwarderHost.VideoMode}");
                 AndroidSettingsStore.RecordAutotune(
-                    $"Фоновая проверка: страница и превью открылись ({probe.Score}/3), " +
+                    $"Фоновая проверка: страница открылась ({probe.Score}/3, {probe.Describe}), " +
                     $"страница {ForwarderHost.Mode}, превью {ForwarderHost.PreviewMode}, " +
                     $"видео {ForwarderHost.VideoMode}", null);
                 // Подтверждаем параметры этой сети: они попадут в базу по операторам.
