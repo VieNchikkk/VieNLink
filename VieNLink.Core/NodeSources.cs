@@ -1444,11 +1444,16 @@ internal static class NodeSourceService
     {
         dropped = 0;
         duplicates = 0;
-        var cache = JsonFileStore.Read<NodeCache>(path ?? AppPaths.NodesPath);
+        var target = path ?? AppPaths.NodesPath;
+        var cache = JsonFileStore.Read<NodeCache>(target);
         // Пустой или нечитаемый основной файл не должен означать «серверов нет»: рядом
         // лежит копия, которую JsonFileStore делает перед каждой перезаписью. Это
         // страховка от сброса списка после сбоя записи или обновления версии.
-        if (cache is null || cache.Items.Count == 0)
+        // Только для основного кэша: у отдельного файла (nodes-working.json) пустой
+        // список — законное состояние, и подменять его копией основного пула нельзя
+        // (иначе после рестарта возвращались бы удалённые/отсеянные серверы).
+        if ((cache is null || cache.Items.Count == 0) &&
+            string.Equals(target, AppPaths.NodesPath, StringComparison.OrdinalIgnoreCase))
         {
             var backup = JsonFileStore.Read<NodeCache>(AppPaths.NodesPath + ".bak");
             if (backup is { Items.Count: > 0 })

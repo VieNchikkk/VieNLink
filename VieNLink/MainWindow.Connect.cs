@@ -570,6 +570,21 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            // Если отмена пришла уже после ConnectAsync (во время проверки через прокси),
+            // менеджер остался подключён к непроверенному серверу с включённым системным
+            // прокси — обязательно откатываем подключение.
+            try
+            {
+                if (_manager.IsConnected)
+                {
+                    await _manager.DisconnectAsync();
+                }
+            }
+            catch (Exception exception)
+            {
+                AppLog.Write("proxy", "Не удалось откатить отменённое подключение", exception);
+            }
+
             SetStatus("Подключение отменено", string.Empty);
         }
         catch (Exception exception)
@@ -683,15 +698,15 @@ public partial class MainWindow
     /// <summary>Сервер перестал отвечать: молча переключаемся на следующий рабочий.</summary>
     private void OnNodeUnhealthy(ProxyNode node)
     {
-        if (!_settings.AutoFailover)
-        {
-            AppendLog("Сервер перестал отвечать, автопереключение выключено");
-            SetStatus("Сервер перестал отвечать", "Автопереключение выключено — нажмите «Отключиться» и выберите другой сервер");
-            return;
-        }
-
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            if (!_settings.AutoFailover)
+            {
+                AppendLog("Сервер перестал отвечать, автопереключение выключено");
+                SetStatus("Сервер перестал отвечать", "Автопереключение выключено — нажмите «Отключиться» и выберите другой сервер");
+                return;
+            }
+
             // Пока шла проверка, пользователь мог нажать «Дальше» и выбрать другой сервер.
             // Событие относится к прежнему серверу — текущий не трогаем и не удаляем.
             if (_manager.CurrentNode is not { } current || current.Id != node.Id)
@@ -759,7 +774,8 @@ public partial class MainWindow
                 if (await _manager.SwitchToAsync(next, progress, _operation!.Token))
                 {
                     StatusDetail.Text = "Проверяю новый сервер…";
-                    if (await _manager.VerifyThroughProxyAsync(_operation.Token))
+                    if (await _manager.VerifyAnyThroughProxyAsync(
+                            _operation.Token, RouteVerificationUrls(next)))
                     {
                         _failoverCount++;
                         _warmSwitchCount++;
@@ -773,7 +789,12 @@ public partial class MainWindow
                     }
                 }
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                // Отмена операции не должна переходить в холодное переподключение.
+                return;
+            }
+            catch (Exception exception)
             {
                 AppLog.Write("proxy", "Тёплое переключение не удалось", exception);
             }
@@ -811,26 +832,8 @@ public partial class MainWindow
     /// проверять Cloudflare бессмысленно: он идёт напрямую, и любой рабочий сервер
     /// выглядел бы мёртвым. Берём сайты, которые действительно завернуты в туннель.
     /// </summary>
-    private IReadOnlyList<string> RouteVerificationUrls(ProxyNode node)
-    {
-        if (_settings.SiteRouteMode == SiteRouteMode.OnlyListed)
-        {
-            var sites = _settings.SiteList
-                .Split(new[] { '\r', '\n', ';', ',' }, StringSplitOptions.RemoveEmptyEntries |
-                                                          StringSplitOptions.TrimEntries)
-                .Select(site => site.Contains("://", StringComparison.Ordinal)
-                    ? site
-                    : "https://" + site.Trim('/') + "/")
-                .Take(3)
-                .ToList();
-            if (sites.Count > 0)
-            {
-                return sites;
-            }
-        }
-
-        return ProxyManager.VerificationUrls(node);
-    }
+    private IReadOnlyList<string> RouteVerificationUrls(ProxyNode node) =>
+        ProxyManager.VerificationUrls(node, _settings);
 
     /// <summary>
     /// Кнопка «Дальше»: следующий проверенный сервер в порядке приоритета.
@@ -871,7 +874,7 @@ public partial class MainWindow
             {
                 StatusDetail.Text = "Проверяю новый сервер…";
                 if (await _manager.VerifyAnyThroughProxyAsync(
-                        _operation.Token, ProxyManager.VerificationUrls(next)))
+                        _operation.Token, RouteVerificationUrls(next)))
                 {
                     _warmSwitchCount++;
                     _lastFailoverUtc = DateTime.UtcNow;
@@ -883,7 +886,13 @@ public partial class MainWindow
                 }
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            // Отмена переключения не должна запускать новое холодное подключение.
+            SetStatus("Переключение отменено", string.Empty);
+            return;
+        }
+        catch (Exception exception)
         {
             AppLog.Write("proxy", "Переключение на следующий сервер не удалось", exception);
         }

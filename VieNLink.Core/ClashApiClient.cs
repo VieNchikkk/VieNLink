@@ -57,7 +57,11 @@ internal sealed class ClashApiClient : IDisposable
             using var response = await _http.GetAsync("version", cancellationToken);
             return response.IsSuccessStatusCode;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
             return false;
         }
@@ -88,7 +92,13 @@ internal sealed class ClashApiClient : IDisposable
 
             return null;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Отмена вызывающим — не таймаут сервера: пробрасываем наверх, чтобы
+            // отменённая проверка не засчитывалась как провал узла.
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException)
         {
             return null;
         }

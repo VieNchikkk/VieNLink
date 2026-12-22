@@ -687,7 +687,18 @@ internal static class NodeStore
 
         if (persist && !PersistenceSuppressed)
         {
+            Volatile.Write(ref _persistRequestedId, node.Id);
             PersistSelectedInBackground();
+        }
+    }
+
+    /// <summary>Сбросить выбор в памяти, не меняя selected-node.json.</summary>
+    public static void ClearSelection()
+    {
+        lock (Gate)
+        {
+            _selectedId = null;
+            _selected = null;
         }
     }
 
@@ -700,6 +711,8 @@ internal static class NodeStore
 
     private static int _persistRunning;
     private static int _persistPending;
+    /// <summary>Какой именно сервер просили сохранить (фиксируется в момент Select).</summary>
+    private static string? _persistRequestedId;
 
     /// <summary>
     /// Пишет выбранный сервер в фоне: нажатие кнопок не должно ждать диск, а обновление
@@ -720,12 +733,10 @@ internal static class NodeStore
             {
                 while (Interlocked.Exchange(ref _persistPending, 0) == 1)
                 {
-                    string? id;
-                    lock (Gate)
-                    {
-                        id = _selectedId;
-                    }
-
+                    // Пишем ID, зафиксированный при обычном Select, а не текущий
+                    // _selectedId: иначе уже запущенный воркер мог бы сохранить
+                    // пробный сервер автопроверки отсева (PersistenceSuppressed).
+                    var id = Volatile.Read(ref _persistRequestedId);
                     if (id is null)
                     {
                         break;
@@ -1542,6 +1553,7 @@ internal static class NodeStore
         var runTask = ProbeClient.RunAsync(unique, cancellationToken);
         var finished = await Task.WhenAny(runTask, Task.Delay(TimeSpan.FromSeconds(12), cancellationToken))
             .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         if (finished != runTask)
         {
             _ = runTask.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
@@ -1558,8 +1570,14 @@ internal static class NodeStore
         }
 
         var summary = await runTask.ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         if (summary.Error is not null && summary.Tested == 0)
         {
+            if (string.Equals(summary.Error, ProbeClient.StoppedError, StringComparison.Ordinal))
+            {
+                // Поиск остановлен пользователем: не подставляем сервер в обход решения.
+                return null;
+            }
             // Проверка занята фоновой партией или процесс не поднялся: кнопка не должна
             // отвечать «сервера нет», если счётчик сервиса показывает рабочие серверы.
             // Берём свежий/доступный, иначе — любой рабочий с доступом к сервису как есть

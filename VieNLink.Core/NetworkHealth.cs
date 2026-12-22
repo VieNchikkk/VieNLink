@@ -47,11 +47,13 @@ internal static class NetworkHealth
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // Отмена пользователем или общий таймаут — интернет не подтверждён.
+            // Общий таймаут проверки — интернет не подтверждён.
         }
 
+        // Отмена вызывающим не глотается: это не «нет интернета», а отменённая операция.
+        cancellationToken.ThrowIfCancellationRequested();
         return false;
     }
 
@@ -62,6 +64,10 @@ internal static class NetworkHealth
             using var response = await client.GetAsync(
                 url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             return response.IsSuccessStatusCode;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception exception) when (
             exception is HttpRequestException or TaskCanceledException or OperationCanceledException

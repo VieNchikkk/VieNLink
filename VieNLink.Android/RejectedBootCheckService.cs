@@ -235,12 +235,18 @@ internal static class RejectedBootCheckService
                     break;
                 }
 
-                if (started)
+                if (!started)
                 {
-                    // Слот свободен — в следующий раз снова пробуем без пауз.
-                    _otherVpnDeferred = false;
-                    _otherVpnRetryUtc = DateTime.MinValue;
+                    // Туннель не поднялся и не из-за чужого VPN/отказа TUN: скорее всего,
+                    // пользователь сам остановил тестовый туннель или запуск прервался.
+                    // Не записываем это как провал сервера и не продолжаем цикл.
+                    loopDone = false;
+                    break;
                 }
+
+                // Слот свободен — в следующий раз снова пробуем без пауз.
+                _otherVpnDeferred = false;
+                _otherVpnRetryUtc = DateTime.MinValue;
 
                 // Поднятый VPN — ещё не доказательство: запрос через туннель должен
                 // вернуть ответ. Только тогда сервер действительно рабочий.
@@ -293,7 +299,7 @@ internal static class RejectedBootCheckService
                 // его подключение не трогаем.
                 if (stillOurs)
                 {
-                    VpnStarter.Stop(context);
+                    VpnStarter.StopTestTunnel(context);
                     await WaitForStateAsync(
                         TunnelState.Stopped, TimeSpan.FromSeconds(12), CancellationToken.None).ConfigureAwait(false);
                 }
@@ -315,7 +321,7 @@ internal static class RejectedBootCheckService
             // ApplyPendingResults, а tuntest остался поднятым и блокировал health-check.
             if (TunnelService.State != TunnelState.Stopped && TunnelService.IsTestTunnel)
             {
-                VpnStarter.Stop(context);
+                VpnStarter.StopTestTunnel(context);
                 await WaitForStateAsync(
                     TunnelState.Stopped, TimeSpan.FromSeconds(12), CancellationToken.None).ConfigureAwait(false);
             }
@@ -325,11 +331,19 @@ internal static class RejectedBootCheckService
             // Возвращаем прежний выбор, только если его никто не менял (Selected всё ещё
             // наш тестовый сервер). Иначе не затираем лучший сервер, выбранный фоновой
             // проверкой (ApplyPendingResults) во время тестового туннеля.
-            if (previous is not null &&
-                (testNodeId is null ||
-                 string.Equals(NodeStore.Selected?.Id, testNodeId, StringComparison.OrdinalIgnoreCase)))
+            // Если до проверки выбора не было — очищаем его, иначе отвергнутый
+            // тестовый сервер остался бы Selected и мог попасть в конфиг автозапуска.
+            if (testNodeId is not null &&
+                string.Equals(NodeStore.Selected?.Id, testNodeId, StringComparison.OrdinalIgnoreCase))
             {
-                NodeStore.Select(previous, persist: false);
+                if (previous is not null)
+                {
+                    NodeStore.Select(previous, persist: false);
+                }
+                else
+                {
+                    NodeStore.ClearSelection();
+                }
             }
 
             NodeStore.PersistenceSuppressed = suppressBefore;
@@ -417,17 +431,25 @@ internal static class RejectedBootCheckService
         TunnelState state, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var until = DateTime.UtcNow + timeout;
+        var seenActive = false;
         while (DateTime.UtcNow < until)
         {
-            if (TunnelService.State == state)
+            var nowState = TunnelService.State;
+            if (nowState == state)
             {
                 return true;
             }
 
-            // Служба уже упала: TUN не создан (чужой VPN/нет разрешения) — не ждём таймаут.
+            if (nowState is TunnelState.Starting or TunnelState.Running)
+            {
+                seenActive = true;
+            }
+
+            // Служба уже упала: TUN не создан (чужой VPN/нет разрешения) или
+            // поднятый тестовый туннель был остановлен пользователем — не ждём таймаут.
             if (state == TunnelState.Running &&
-                TunnelService.State == TunnelState.Stopped &&
-                TunnelService.LastTunDenied)
+                nowState == TunnelState.Stopped &&
+                (TunnelService.LastTunDenied || seenActive))
             {
                 return false;
             }

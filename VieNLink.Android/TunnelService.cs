@@ -46,6 +46,9 @@ public sealed class TunnelService : VpnService
     /// <summary>Готовый конфиг sing-box из <c>SingBoxConfigBuilder</c>; если нет — прямой выход.</summary>
     public const string ExtraConfig = "config";
 
+    /// <summary>Остановка тестового туннеля из самой автопроверки отсева (не пользователем).</summary>
+    public const string ExtraInternalStop = "com.vienlink.app.INTERNAL_STOP";
+
     private const string SessionName = "VieNLink";
     private const string DefaultTunAddress = "172.19.0.1";
 
@@ -244,6 +247,15 @@ public sealed class TunnelService : VpnService
             StartForegroundNotification();
             LastError = null;
             LastTunDenied = false;
+            // Явная остановка пользователем во время автопроверки отсева: прерываем
+            // проверку, чтобы она не записала ложный провал сервера и не подняла
+            // следующий тестовый туннель. Внутренняя остановка тестового туннеля
+            // самой автопроверкой помечена ExtraInternalStop и проверку не отменяет.
+            if (intent?.GetBooleanExtra(ExtraInternalStop, false) != true)
+            {
+                RejectedBootCheckService.CancelIfRunning();
+            }
+
             StopTunnel();
             StopSelf();
             return StartCommandResult.NotSticky;
@@ -791,6 +803,7 @@ public sealed class TunnelService : VpnService
             }
             catch (Exception exception)
             {
+                _privateDnsSelfRestart = false;
                 AppLog.Write("health", "Не удалось остановить VPN для проверки частного DNS", exception);
                 return;
             }
@@ -805,6 +818,12 @@ public sealed class TunnelService : VpnService
             {
                 AppLog.Write("health",
                     "Не удалось перезапустить VPN в фоне — переподключите VPN вручную", exception);
+            }
+            finally
+            {
+                // Снимаем защиту только после фактического запуска нового экземпляра:
+                // OnDestroy старого StopTunnel не должен сбрасывать счётчик попыток.
+                _privateDnsSelfRestart = false;
             }
         }
         catch (Exception exception)
@@ -1367,7 +1386,14 @@ public sealed class TunnelService : VpnService
 
                 RefreshNotification();
                 StartHealthMonitor();
-                StartPrivateDnsMonitor();
+                if (!_testTunnel)
+                {
+                    // Тестовый туннель автопроверки отсева не должен перезапускаться
+                    // монитором Private DNS — иначе проверка увидит обрыв туннеля
+                    // и запишет ложный провал сервера.
+                    StartPrivateDnsMonitor();
+                }
+
                 TunnelWidget.Update(this);
             }
 
@@ -1986,14 +2012,15 @@ public sealed class TunnelService : VpnService
 
         // Перезапуск по нашей инициативе не должен сбрасывать счётчик попыток:
         // иначе сломанный частный DNS вызывал бы бесконечные переподключения.
+        // Флаг снимает сам CheckPrivateDnsAsync после запуска нового экземпляра:
+        // OnDestroy старого экземпляра вызывает StopTunnel повторно и не должен
+        // обнулять счётчик.
         if (!_privateDnsSelfRestart)
         {
             _privateDnsRestarts = 0;
             _lastPrivateDnsRestartUtc = DateTime.MinValue;
             _lastPrivateDnsHintUtc = DateTime.MinValue;
         }
-
-        _privateDnsSelfRestart = false;
 
         // Ядро закрываем через CoreRuntime: у процесса один CommandServer.
         CoreRuntime.Stop();

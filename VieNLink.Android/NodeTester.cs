@@ -1,4 +1,4 @@
-namespace VieNLink.Mobile;
+﻿namespace VieNLink.Mobile;
 
 /// <summary>Итог проверки серверов для интерфейса.</summary>
 internal sealed record NodeTestSummary(
@@ -271,8 +271,7 @@ internal static class NodeTester
                     // Задержка — по YouTube: видео — главный признак «хорошего» сервера,
                     // поэтому «Универсальный» и YouTube сортируются по скорости YouTube.
                     // Если YouTube не открылся, берём Cloudflare.
-                    var universalDelay = results
-                        .FirstOrDefault(result => result.Service == "Cloudflare").delay;
+                    var universalDelay = BestDelay(results, "Cloudflare");
                     var youtubeDelay = BestDelay(results, "YouTube");
 
                     // Повторная попытка при полном провале — для любого сервера, а не только
@@ -300,8 +299,7 @@ internal static class NodeTester
                                 return (probe.Service, delay);
                             })).ConfigureAwait(false);
                             anyOpened = results.Any(result => result.delay is not null);
-                            universalDelay = results
-                                .FirstOrDefault(result => result.Service == "Cloudflare").delay;
+                            universalDelay = BestDelay(results, "Cloudflare");
                             youtubeDelay = BestDelay(results, "YouTube");
                         }
                     }
@@ -588,8 +586,7 @@ internal static class NodeTester
                 var results = await ProbeOnceAsync(probeTimeout).ConfigureAwait(false);
 
                 var anyOpened = results.Any(result => result.delay is not null);
-                var universalDelay = results
-                    .FirstOrDefault(result => result.Service == "Cloudflare").delay;
+                var universalDelay = BestDelay(results, "Cloudflare");
 
                 // Повтор при полном провале — для любого сервера (а не только ранее
                 // рабочего): один таймаут не должен браковать живой сервер.
@@ -608,8 +605,7 @@ internal static class NodeTester
                     {
                         results = await ProbeOnceAsync(Math.Max(probeTimeout, 5000)).ConfigureAwait(false);
                         anyOpened = results.Any(result => result.delay is not null);
-                        universalDelay = results
-                            .FirstOrDefault(result => result.Service == "Cloudflare").delay;
+                        universalDelay = BestDelay(results, "Cloudflare");
                     }
                 }
 

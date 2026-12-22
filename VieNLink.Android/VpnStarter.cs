@@ -131,9 +131,21 @@ internal static class VpnStarter
         }
     }
 
-    public static void Stop(Context context)
+    public static void Stop(Context context) => StopCore(context, internalStop: false);
+
+    /// <summary>
+    /// Остановка тестового туннеля самой автопроверкой отсева: не отменяет её
+    /// CancellationToken (в отличие от пользовательской остановки).
+    /// </summary>
+    internal static void StopTestTunnel(Context context) => StopCore(context, internalStop: true);
+
+    private static void StopCore(Context context, bool internalStop)
     {
         var intent = new Intent(context, typeof(TunnelService)).SetAction(TunnelService.ActionStop);
+        if (internalStop)
+        {
+            intent.PutExtra(TunnelService.ExtraInternalStop, true);
+        }
 
         // Остановка не показывает уведомление: StartForegroundService здесь привёл бы
         // к падению «не вызван startForeground». Приложение на экране — StartService можно.

@@ -326,6 +326,10 @@ internal sealed class ProxyManager : IAsyncDisposable
                     }
                 }
 
+                // Отмена пользователем не должна превращаться в провал сервера: если
+                // токен отменён, TestDelayAsync уже пробросил OCE, но проверяем ещё раз
+                // перед записью статусов (гонка отмены с таймаутом).
+                cancellationToken.ThrowIfCancellationRequested();
                 if (universalDelay is null && youtubeDelay is null && telegramDelay is null)
                 {
                     // Провал не трогает результат последней удачной проверки и не удаляет
@@ -534,23 +538,23 @@ internal sealed class ProxyManager : IAsyncDisposable
         {
             lock (failedWorking)
             {
-                RestoreFromSnapshots(failedWorking);
+                // Если не открылся вообще ни один сервер партии (working == 0),
+                // откатываем и непроверенные: при сбое ядра/сети они не должны
+                // получать FailCount и уходить в отсев. Если часть партии открылась,
+                // восстанавливаем только провалившихся рабочих.
+                if (working == 0)
+                {
+                    RestoreFromSnapshots(null, includeNonWorking: true);
+                }
+                else
+                {
+                    RestoreFromSnapshots(failedWorking);
+                }
             }
 
             massRollback = true;
             AppLog.Write("probe",
                 $"Рабочие серверы разом не открылись ({testedWorking}) — провалы не засчитаны");
-        }
-
-        // Все серверы, которые уже были рабочими, разом не открылись — это почти наверняка
-        // проблема проверки (DNS, сеть, пробное ядро), а не смерть всех серверов.
-        // Оставляем их рабочими: иначе одна плохая партия отправляла живые в отсев.
-        if (!massRollback && working == 0 && workingBefore >= 3 &&
-            await DirectInternetWorksAsync(cancellationToken))
-        {
-            RestoreFromSnapshots(null, includeNonWorking: true);
-            AppLog.Write("probe",
-                $"Массовый провал: все {workingBefore} рабочих серверов не открылись — статусы не изменены");
         }
 
         if (!massRollback && working == 0 && nodes.Count > 0 &&
@@ -663,6 +667,10 @@ internal sealed class ProxyManager : IAsyncDisposable
 
                     AppLog.Write("test",
                         $"«{node.Name}»: подтверждён после провала партии ({confirmed.Service}, {confirmed.Delay} мс)");
+                }
+                else if (cancellationToken.IsCancellationRequested)
+                {
+                    // Партию остановили во время подтверждения: провал не засчитываем.
                 }
                 else
                 {
@@ -937,6 +945,9 @@ internal sealed class ProxyManager : IAsyncDisposable
         IsKillSwitchHeld = false;
         _connectedAtUtc = DateTime.UtcNow;
         _nextHealthCheckUtc = DateTime.UtcNow.AddSeconds(60);
+        // Адреса проверки принадлежат прежнему серверу/маршруту: после тёплого
+        // переключения health-check должен считать их заново для нового узла.
+        _probeUrls = null;
         // Счётчик провалов принадлежит прежнему серверу: новый не должен
         // начинать с чужих 1–2 провалов и переключаться после первого сбоя.
         _healthFailures = 0;
@@ -987,7 +998,12 @@ internal sealed class ProxyManager : IAsyncDisposable
             // 4xx/5xx — это не «сайт открылся»: заглушка провайдера часто отдаёт 403/200.
             return (int)response.StatusCode < 400;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Отмена вызывающим — не провал проверки: пробрасываем наверх.
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or OperationCanceledException)
         {
             AppLog.Write("proxy", "Проверка через прокси не прошла: " + exception.Message);
             return false;
@@ -1034,8 +1050,26 @@ internal sealed class ProxyManager : IAsyncDisposable
     /// у которого заблокирован только один домен. Иначе рабочий сервер удалялся бы после
     /// нескольких подключений из-за чужого провала — например, когда провайдер режет YouTube.
     /// </summary>
-    public static IReadOnlyList<string> VerificationUrls(ProxyNode node)
+    public static IReadOnlyList<string> VerificationUrls(ProxyNode node, AppSettings? settings = null)
     {
+        // В режиме «только сайты из списка» Cloudflare и сервисные домены идут напрямую,
+        // поэтому проверять через прокси нужно именно сайты из списка.
+        if (settings?.SiteRouteMode == SiteRouteMode.OnlyListed)
+        {
+            var sites = settings.SiteList
+                .Split(new[] { '\r', '\n', ';', ',' }, StringSplitOptions.RemoveEmptyEntries |
+                                                          StringSplitOptions.TrimEntries)
+                .Select(site => site.Contains("://", StringComparison.Ordinal)
+                    ? site
+                    : "https://" + site.Trim('/') + "/")
+                .Take(3)
+                .ToList();
+            if (sites.Count > 0)
+            {
+                return sites;
+            }
+        }
+
         var urls = new List<string> { UniversalTestUrl };
         if (node.YoutubeOk == true)
         {
@@ -1251,7 +1285,7 @@ internal sealed class ProxyManager : IAsyncDisposable
                 var testedNode = CurrentNode;
                 // Проверяем Cloudflare и сервис, который сервер уже открывал: достаточно,
                 // чтобы открылся хотя бы один адрес (один заблокированный домен — не смерть).
-                var healthUrls = _probeUrls ?? (testedNode is not null ? VerificationUrls(testedNode) : null);
+                var healthUrls = _probeUrls ?? (testedNode is not null ? VerificationUrls(testedNode, Settings) : null);
                 var healthy = await VerifyAnyThroughProxyAsync(CancellationToken.None, healthUrls);
                 if (!healthy && IsConnected && testedNode is not null &&
                     ReferenceEquals(CurrentNode, testedNode))

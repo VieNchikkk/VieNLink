@@ -21,11 +21,11 @@ internal static class ProbeScheduler
 
     private static Timer? _timer;
     private static DateTime _lastSearchUtc = DateTime.MinValue;
-    private static volatile bool _searchNow;
+    private static int _searchNow;
     private static int _busy;
 
     /// <summary>Искать новые серверы в ближайшем такте (например, сразу после обновления источников).</summary>
-    public static void RequestSearchNow() => _searchNow = true;
+    public static void RequestSearchNow() => Interlocked.Exchange(ref _searchNow, 1);
 
     public static void Start(Android.Content.Context context)
     {
@@ -39,7 +39,7 @@ internal static class ProbeScheduler
         // при нехватке рабочих сразу ищем новые серверы, при достатке — отсчитываем
         // обычный интервал от первого такта (список остаётся по прошлой проверке).
         _lastSearchUtc = DateTime.MinValue;
-        _searchNow = false;
+        Interlocked.Exchange(ref _searchNow, 0);
         _timer = new Timer(_ => Tick(context), null, TimeSpan.FromSeconds(2), TickInterval);
         AppLog.Write("probe",
             $"Фоновая проверка серверов запущена (такт {TickInterval.TotalMinutes:0} мин, " +
@@ -99,11 +99,13 @@ internal static class ProbeScheduler
             await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
 
             var counts = NodeStore.Summary();
+            // На ТВ Telegram и Discord не проверяются, поэтому их нулевые счётчики
+            // не должны делать quotaMissing истинным и гонять поиск каждую минуту.
             var quotaMissing =
                 counts.Working < ProbeProfile.MinWorking ||
                 counts.Youtube < ProbeProfile.MinWorkingPerService ||
-                counts.Telegram < ProbeProfile.MinWorkingPerService ||
-                counts.Discord < ProbeProfile.MinWorkingPerService ||
+                (!DeviceProfile.IsTelevision && counts.Telegram < ProbeProfile.MinWorkingPerService) ||
+                (!DeviceProfile.IsTelevision && counts.Discord < ProbeProfile.MinWorkingPerService) ||
                 counts.Universal < ProbeProfile.MinWorkingPerService;
 
             // Поиск новых серверов — реже; в остальные минуты только освежаем счётчики:
@@ -114,9 +116,11 @@ internal static class ProbeScheduler
             var now = DateTime.UtcNow;
             var interval = quotaMissing ? SearchIntervalWhenFew : SearchInterval;
             var firstSearch = _lastSearchUtc == DateTime.MinValue;
-            var searchDue = _searchNow ||
+            // Атомарно забираем запрос: RequestSearchNow из Maintenance между чтением
+            // и сбросом не должен теряться.
+            var requested = Interlocked.Exchange(ref _searchNow, 0) == 1;
+            var searchDue = requested ||
                             (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval);
-            _searchNow = false;
             if (!searchDue)
             {
                 if (firstSearch)
@@ -152,7 +156,7 @@ internal static class ProbeScheduler
                 // Любая ошибка поиска (:probe занят, таймаут, нет сети) не должна
                 // сдвигать окно на 10 минут при полной квоте: повторяем в следующем
                 // такте, не дожидаясь следующего окна.
-                _searchNow = true;
+                Interlocked.Exchange(ref _searchNow, 1);
             }
             else
             {

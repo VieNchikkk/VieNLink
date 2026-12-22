@@ -1,5 +1,37 @@
 ﻿# История изменений
 
+## 1.4.2 — Windows, Android и Android TV, 22.12.2026
+
+- **Полный аудит (Android и ПК/Core), исправлено 20 дефектов.**
+  - **Отмена проверки больше не засчитывается как провал сервера:**
+    `ClashApiClient.TestDelayAsync`/`PingAsync` пробрасывают отмену вызывающим;
+    `ProxyManager.TestWithApiAsync`/`ConfirmFailedWorkingAsync` проверяют токен
+    перед `RegisterFailure`; `VerifyThroughProxyAsync` пробрасывает отмену, а
+    `ConnectAsync`/`SwitchToNextNodeAsync`/`HandleUnhealthyNodeAsync` при отмене
+    откатывают незавершённое подключение и не запускают новое холодное.
+  - **ПК:** массовый откат при `working == 0` восстанавливает и непроверенные
+    серверы (раньше вторая ветка была недостижима); тёплое переключение проверяет
+    правильные URL (`RouteVerificationUrls`/`VerificationUrls(node, settings)`),
+    `SwitchToAsync` сбрасывает `_probeUrls`; `OnNodeUnhealthy` целиком выполняется
+    в UI-потоке.
+  - **Android:** `PickVerifiedAsync` не подставляет fallback при отмене/остановке;
+    воркер сохранения выбранного сервера пишет зафиксированный при `Select` ID и не
+    сохраняет пробный узел отсева; `ClearSelection` очищает выбор, если до
+    автопроверки его не было; остановка пользователем во время тестового туннеля
+    отменяет автопроверку (внутренняя остановка помечена `ExtraInternalStop`);
+    монитор Private DNS не запускается для тестового туннеля; счётчик
+    self-restart Private DNS не сбрасывается `OnDestroy`; live-результаты :probe
+    откатываются при отмене/таймауте/ошибке; `_searchNow` атомарен; на ТВ
+    `quotaMissing` не учитывает Telegram/Discord; `universalDelay` — лучший из
+    адресов Cloudflare/Zona.
+  - **Core:** `NodePrecheck.Supports` не отсеивает QUIC-транспорт VLESS/VMess/Trojan;
+    `SubscriptionParser` заключает IPv6 в скобки при сборке ссылок и читает
+    `wsSettings.headers.Host`; `NodeSources.LoadCache` не подменяет пустой
+    рабочий кэш резервной копией основного пула; счётчики QUIC в
+    `TlsFragmentForwarder` считаются на ассоциацию, а не на процесс.
+- Все SelfTest-режимы (`parsers`, `statuslogic`, `checkconfigs`, `ranking`,
+  `blacklist`, `providerpresets`) проходят.
+
 ## 1.4.1 — Windows, Android и Android TV, 22.12.2026
 
 - **Исправлены ошибки, найденные при углублённом аудите проверок и поиска.**

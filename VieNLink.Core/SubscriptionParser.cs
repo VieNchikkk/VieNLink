@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -261,6 +261,20 @@ internal static class SubscriptionParser
         return link is null ? null : LinkParser.Parse(link, sourceName);
     }
 
+    /// <summary>IPv6-литерал в URI обязан быть в квадратных скобках, иначе Uri.TryCreate не разберёт адрес.</summary>
+    private static string HostForUri(string host)
+    {
+        var value = host.Trim();
+        if (value.StartsWith('[') && value.EndsWith(']'))
+        {
+            return value;
+        }
+
+        return IPAddress.TryParse(value, out var address) && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+            ? "[" + value + "]"
+            : value;
+    }
+
     private static string? XrayToLink(JsonElement element)
     {
         if (!element.TryGetProperty("protocol", out var protocolElement) || protocolElement.ValueKind != JsonValueKind.String)
@@ -287,7 +301,11 @@ internal static class SubscriptionParser
         var publicKey = GetJsonString(realitySettings, "publicKey");
         var shortId = GetJsonString(realitySettings, "shortId");
         var path = GetJsonString(wsSettings, "path");
-        var host = GetJsonString(wsSettings, "Host");
+        var wsHeaders = wsSettings.ValueKind == JsonValueKind.Object && wsSettings.TryGetProperty("headers", out var wh)
+            ? wh
+            : default;
+        var host = GetJsonString(wsHeaders, "Host") ?? GetJsonString(wsHeaders, "host")
+                   ?? GetJsonString(wsSettings, "Host") ?? GetJsonString(wsSettings, "host");
         var serviceName = GetJsonString(grpcSettings, "serviceName");
 
         var query = new Dictionary<string, string>();
@@ -381,7 +399,7 @@ internal static class SubscriptionParser
 
                 if (protocol == "vless")
                 {
-                    return $"vless://{id}@{address}:{port}?{queryString}{label}";
+                    return $"vless://{id}@{HostForUri(address)}:{port}?{queryString}{label}";
                 }
 
                 var vmess = new
@@ -430,7 +448,7 @@ internal static class SubscriptionParser
                 if (protocol == "trojan")
                 {
                     var password = GetJsonString(server, "password");
-                    return password is null ? null : $"trojan://{Uri.EscapeDataString(password)}@{address}:{port}?{queryString}{label}";
+                    return password is null ? null : $"trojan://{Uri.EscapeDataString(password)}@{HostForUri(address)}:{port}?{queryString}{label}";
                 }
 
                 var method = GetJsonString(server, "method");
@@ -442,7 +460,7 @@ internal static class SubscriptionParser
 
                 var userInfo = Convert.ToBase64String(Encoding.UTF8.GetBytes(method + ":" + ssPassword))
                     .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-                return $"ss://{userInfo}@{address}:{port}{label}";
+                return $"ss://{userInfo}@{HostForUri(address)}:{port}{label}";
             }
 
             case "hysteria2":
@@ -460,7 +478,7 @@ internal static class SubscriptionParser
                     return null;
                 }
 
-                return $"hysteria2://{Uri.EscapeDataString(password ?? string.Empty)}@{address}:{port}?{queryString}{label}";
+                return $"hysteria2://{Uri.EscapeDataString(password ?? string.Empty)}@{HostForUri(address)}:{port}?{queryString}{label}";
             }
 
             default:
@@ -599,7 +617,7 @@ internal static class SubscriptionParser
                     queryString += "&flow=" + Uri.EscapeDataString(flow);
                 }
 
-                return $"vless://{uuid}@{server}:{port}?{queryString}{label}";
+                return $"vless://{uuid}@{HostForUri(server)}:{port}?{queryString}{label}";
             }
 
             case "vmess":
@@ -632,7 +650,7 @@ internal static class SubscriptionParser
             case "trojan":
             {
                 var password = Str(proxy, "password");
-                return password is null ? null : $"trojan://{Uri.EscapeDataString(password)}@{server}:{port}?{queryString}{label}";
+                return password is null ? null : $"trojan://{Uri.EscapeDataString(password)}@{HostForUri(server)}:{port}?{queryString}{label}";
             }
 
             case "ss":
@@ -646,7 +664,7 @@ internal static class SubscriptionParser
 
                 var userInfo = Convert.ToBase64String(Encoding.UTF8.GetBytes(cipher + ":" + password))
                     .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-                return $"ss://{userInfo}@{server}:{port}{label}";
+                return $"ss://{userInfo}@{HostForUri(server)}:{port}{label}";
             }
 
             case "hysteria2":
@@ -676,7 +694,7 @@ internal static class SubscriptionParser
                 }
 
                 var hyQueryString = string.Join("&", hyQuery.Select(pair => pair.Key + "=" + Uri.EscapeDataString(pair.Value)));
-                return $"hysteria2://{Uri.EscapeDataString(password)}@{server}:{port}?{hyQueryString}{label}";
+                return $"hysteria2://{Uri.EscapeDataString(password)}@{HostForUri(server)}:{port}?{hyQueryString}{label}";
             }
 
             default:

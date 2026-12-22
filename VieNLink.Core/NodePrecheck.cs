@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Text.Json;
 
 namespace VieNLink;
 
@@ -17,11 +18,39 @@ internal static class NodePrecheck
     /// <summary>Мелкие партии (ручная проверка одного сервера) не тормозим отсевом.</summary>
     public const int MinBatch = 20;
 
-    public static bool Supports(ProxyNode node) => node.Protocol.ToLowerInvariant() switch
+    public static bool Supports(ProxyNode node)
     {
-        "vless" or "vmess" or "trojan" or "shadowsocks" or "ss" or "anytls" or "socks" or "http" => true,
-        _ => false,
-    };
+        var tcpProtocol = node.Protocol.ToLowerInvariant() switch
+        {
+            "vless" or "vmess" or "trojan" or "shadowsocks" or "ss" or "anytls" or "socks" or "http" => true,
+            _ => false,
+        };
+        if (!tcpProtocol)
+        {
+            return false;
+        }
+
+        // VLESS/VMess/Trojan с транспортом QUIC идут только по UDP: TCP-опрос
+        // для них всегда «мёртвый» и выбрасывал бы живые серверы из партии.
+        return !HasQuicTransport(node);
+    }
+
+    private static bool HasQuicTransport(ProxyNode node)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(node.OutboundJson);
+            return document.RootElement.TryGetProperty("transport", out var transport) &&
+                   transport.ValueKind == JsonValueKind.Object &&
+                   transport.TryGetProperty("type", out var type) &&
+                   type.ValueKind == JsonValueKind.String &&
+                   string.Equals(type.GetString(), "quic", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Оставляет серверы, чей host:port принял TCP-соединение. Серверы без TCP

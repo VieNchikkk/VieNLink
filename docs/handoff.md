@@ -3,6 +3,23 @@
 Обновлено: 22.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **Полный аудит Android + Core/Windows (1.4.2, 22.12.2026).** Исправлены 20
+  подтверждённых дефектов: отмена проверок больше не засчитывается как провал
+  (`ClashApiClient`, `NetworkHealth`, `ProxyManager`, `MainWindow.Connect`);
+  `PickVerifiedAsync` не делает fallback при отмене/остановке; воркер
+  `PersistSelectedInBackground` пишет зафиксированный ID и не сохраняет пробный
+  узел; `RejectedBootCheckService` корректно отменяется пользовательской
+  остановкой (`ExtraInternalStop`/`StopTestTunnel`), не запускает Private DNS
+  монитор на тестовом туннеле, не оставляет тестовый узел Selected и не пишет
+  ложный провал; `CheckPrivateDnsAsync` держит флаг self-restart до фактического
+  запуска; live-результаты `:probe` откатываются при отмене/таймауте/ошибке;
+  `_searchNow` атомарен; ТВ не учитывает Telegram/Discord в `quotaMissing`;
+  `universalDelay` — лучший из адресов; ПК: массовый откат восстанавливает
+  непроверенные, тёплое переключение и health-check используют маршрутно-зависимые
+  URL, `_probeUrls` сбрасывается, `OnNodeUnhealthy` в UI-потоке; Core:
+  `NodePrecheck` не трогает QUIC-транспорт, IPv6-ссылки и `wsSettings.headers.Host`
+  в `SubscriptionParser`, пустой рабочий кэш не подменяется основным `.bak`,
+  QUIC-счётчики на ассоциацию.
 - **Углублённый аудит (1.4.1, 22.12.2026).** Исправлены: `OnlyListed`-проба тела
   (любой HTTP-ответ через прокси, включая 204/403/404/короткое тело); полный откат
   маленьких партий в `NodeTester` и откат непроверенных на ПК в `ProxyManager`;

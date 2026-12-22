@@ -1204,8 +1204,11 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
         // Адрес клиента узнаём из первой датаграммы (в запросе sing-box обычно 0.0.0.0:0).
         var clientEndPoint = new IPEndPoint(IPAddress.Loopback, 0);
-        var clientToUpstream = ClientToUpstreamAsync(local, upstream, clientEndPoint, association);
-        var upstreamToClient = UpstreamToClientAsync(local, upstream, clientEndPoint, association);
+        // Счётчики этой ассоциации, а не общие по процессу: иначе после первой же
+        // сессии с ответами все следующие выглядели бы «не молчащими».
+        var associationCounters = new UdpAssociationCounters();
+        var clientToUpstream = ClientToUpstreamAsync(local, upstream, clientEndPoint, association, associationCounters);
+        var upstreamToClient = UpstreamToClientAsync(local, upstream, clientEndPoint, association, associationCounters);
         var controlWatch = WaitForCloseAsync(control, association);
         await Task.WhenAny(clientToUpstream, upstreamToClient, controlWatch).ConfigureAwait(false);
         association.Cancel();
@@ -1218,8 +1221,8 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         {
         }
 
-        var uplink = (int)Interlocked.Read(ref _quicUplink);
-        var downlink = (int)Interlocked.Read(ref _quicDownlink);
+        var uplink = Volatile.Read(ref associationCounters.Uplink);
+        var downlink = Volatile.Read(ref associationCounters.Downlink);
         if (uplink > 0 || downlink > 0)
         {
             try
@@ -1233,11 +1236,18 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         }
     }
 
+    private sealed class UdpAssociationCounters
+    {
+        public int Uplink;
+        public int Downlink;
+    }
+
     private async Task ClientToUpstreamAsync(
         Socket local,
         Socket upstream,
         IPEndPoint clientEndPoint,
-        CancellationTokenSource association)
+        CancellationTokenSource association,
+        UdpAssociationCounters counters)
     {
         var cancellationToken = association.Token;
         var buffer = new byte[65535];
@@ -1291,6 +1301,7 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
             var payload = buffer.AsMemory(offset, received.ReceivedBytes - offset);
             Interlocked.Increment(ref _quicUplink);
+            Interlocked.Increment(ref counters.Uplink);
             Interlocked.Add(ref _quicUplinkBytes, payload.Length);
             try
             {
@@ -1311,7 +1322,8 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         Socket local,
         Socket upstream,
         IPEndPoint clientEndPoint,
-        CancellationTokenSource association)
+        CancellationTokenSource association,
+        UdpAssociationCounters counters)
     {
         var cancellationToken = association.Token;
         var buffer = new byte[65535];
@@ -1337,6 +1349,7 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
             }
 
             Interlocked.Increment(ref _quicDownlink);
+            Interlocked.Increment(ref counters.Downlink);
 
             // Отмечаем «видео шло по QUIC» по ходу сессии, не дожидаясь её закрытия.
             var notifyNow = DateTime.UtcNow;

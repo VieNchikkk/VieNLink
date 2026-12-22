@@ -828,6 +828,9 @@ internal static class ProbeClient
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _current = linked;
         var token = linked.Token;
+        // Исходные состояния узлов, изменённых live-результатами: нужны для отката
+        // в catch/ранних return (поэтому словарь объявлен до try).
+        var liveBackups = new Dictionary<string, NodeBackup>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
@@ -953,6 +956,9 @@ internal static class ProbeClient
 
             // Готовые результаты :probe пишет по ходу партии: применяем каждый сразу,
             // чтобы счётчики в шапке менялись, а не стояли до конца проверки.
+            // Перед каждым живым изменением сохраняем исходное состояние узла:
+            // при отмене/таймауте/ошибке без итогового результата живой Apply
+            // откатывается, иначе партия оставляла бы полуприменённые статусы.
             var liveApplied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var liveWriteStamp = DateTime.MinValue;
             var lastLiveCheck = DateTime.MinValue;
@@ -1000,6 +1006,7 @@ internal static class ProbeClient
                         _ = Task.Run(StopProbeProcess);
                     }
 
+                    RestoreLiveBackups(liveBackups);
                     return new NodeTestSummary(0, 0, 0, StoppedError);
                 }
 
@@ -1061,12 +1068,13 @@ internal static class ProbeClient
                 if (DateTime.UtcNow - lastLiveCheck >= TimeSpan.FromMilliseconds(900))
                 {
                     lastLiveCheck = DateTime.UtcNow;
-                    ApplyLiveResults(liveApplied, ref liveWriteStamp);
+                    ApplyLiveResults(liveApplied, liveBackups, ref liveWriteStamp);
                 }
 
                 if (lastProgress is not null &&
                     DateTime.UtcNow - lastProgressAt > TimeSpan.FromSeconds(100))
                 {
+                    RestoreLiveBackups(liveBackups);
                     MarkTried(nodes);
                     ReportActivity("Проверка не отвечает: процесс проверки остановлен", 15);
                     return new NodeTestSummary(0, 0, 0,
@@ -1078,9 +1086,17 @@ internal static class ProbeClient
 
             if (result is null)
             {
+                RestoreLiveBackups(liveBackups);
                 MarkTried(nodes);
                 ReportActivity("Фоновая проверка не ответила", 15);
                 return new NodeTestSummary(0, 0, 0, "Фоновая проверка не ответила");
+            }
+
+            if (result.Error is not null)
+            {
+                // При отмене/ошибке :probe мог не прислать итоговые состояния части
+                // серверов: откатываем всё, что успели применить по live-файлу.
+                RestoreLiveBackups(liveBackups);
             }
 
             if (result.Error is not null && result.Nodes.Count == 0)
@@ -1113,11 +1129,13 @@ internal static class ProbeClient
                 _ = Task.Run(StopProbeProcess);
             }
 
+            RestoreLiveBackups(liveBackups);
             ReportActivity(StoppedError, 15);
             return new NodeTestSummary(0, 0, 0, StoppedError);
         }
         catch (Exception exception)
         {
+            RestoreLiveBackups(liveBackups);
             MarkTried(nodes);
             AppLog.Write("probe", "Ошибка фоновой проверки", exception);
             ReportActivity("Ошибка проверки: " + exception.Message, 15);
@@ -1166,8 +1184,80 @@ internal static class ProbeClient
     /// остаются итоговому <see cref="Apply"/>, чтобы не брать замок на каждом шаге
     /// и не грузить главный процесс лишним разбором JSON.
     /// </summary>
+    private sealed class NodeBackup
+    {
+        public NodeStatus Status { get; init; }
+        public int? DelayMs { get; init; }
+        public DateTime? CheckedAtUtc { get; init; }
+        public DateTime? TriedAtUtc { get; init; }
+        public bool? YoutubeOk { get; init; }
+        public bool? TelegramOk { get; init; }
+        public bool? UniversalOk { get; init; }
+        public bool? DiscordOk { get; init; }
+        public int? YoutubeDelayMs { get; init; }
+        public int? TelegramDelayMs { get; init; }
+        public int? DiscordDelayMs { get; init; }
+        public bool? GooglevideoOk { get; init; }
+        public int? GooglevideoDelayMs { get; init; }
+        public int OpenDomains { get; init; }
+        public int FailCount { get; init; }
+    }
+
+    private static NodeBackup CaptureBackup(ProxyNode node) => new()
+    {
+        Status = node.Status,
+        DelayMs = node.DelayMs,
+        CheckedAtUtc = node.CheckedAtUtc,
+        TriedAtUtc = node.TriedAtUtc,
+        YoutubeOk = node.YoutubeOk,
+        TelegramOk = node.TelegramOk,
+        UniversalOk = node.UniversalOk,
+        DiscordOk = node.DiscordOk,
+        YoutubeDelayMs = node.YoutubeDelayMs,
+        TelegramDelayMs = node.TelegramDelayMs,
+        DiscordDelayMs = node.DiscordDelayMs,
+        GooglevideoOk = node.GooglevideoOk,
+        GooglevideoDelayMs = node.GooglevideoDelayMs,
+        OpenDomains = node.OpenDomains,
+        FailCount = node.FailCount,
+    };
+
+    private static void RestoreLiveBackups(Dictionary<string, NodeBackup> backups)
+    {
+        if (backups.Count == 0)
+        {
+            return;
+        }
+
+        var current = NodeStore.IndexById();
+        foreach (var (id, backup) in backups)
+        {
+            if (!current.TryGetValue(id, out var node))
+            {
+                continue;
+            }
+
+            node.Status = backup.Status;
+            node.DelayMs = backup.DelayMs;
+            node.CheckedAtUtc = backup.CheckedAtUtc;
+            node.TriedAtUtc = backup.TriedAtUtc;
+            node.YoutubeOk = backup.YoutubeOk;
+            node.TelegramOk = backup.TelegramOk;
+            node.UniversalOk = backup.UniversalOk;
+            node.DiscordOk = backup.DiscordOk;
+            node.YoutubeDelayMs = backup.YoutubeDelayMs;
+            node.TelegramDelayMs = backup.TelegramDelayMs;
+            node.DiscordDelayMs = backup.DiscordDelayMs;
+            node.GooglevideoOk = backup.GooglevideoOk;
+            node.GooglevideoDelayMs = backup.GooglevideoDelayMs;
+            node.OpenDomains = backup.OpenDomains;
+            node.FailCount = backup.FailCount;
+        }
+    }
+
     private static void ApplyLiveResults(
         HashSet<string> applied,
+        Dictionary<string, NodeBackup> backups,
         ref DateTime lastWriteUtc)
     {
         ProbeResultFile? live;
@@ -1202,6 +1292,11 @@ internal static class ProbeClient
             if (!applied.Add(item.Id) || !current.TryGetValue(item.Id, out var node))
             {
                 continue;
+            }
+
+            if (!backups.ContainsKey(item.Id))
+            {
+                backups[item.Id] = CaptureBackup(node);
             }
 
             node.Status = item.Status;
