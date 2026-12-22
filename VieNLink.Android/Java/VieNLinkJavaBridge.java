@@ -1,5 +1,11 @@
 package com.vienlink.platform;
 
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
@@ -26,12 +32,19 @@ public final class VieNLinkJavaBridge {
     private static final String TAG = "VieNLink";
 
     private static VpnService service;
+    private static android.content.Context appContext;
     private static ParcelFileDescriptor tun;
     private static volatile boolean tunDenied;
     private static CommandServer server;
     private static final VieNLinkServerHandler handler = new VieNLinkServerHandler();
     private static final VieNLinkJavaPlatform platform = new VieNLinkJavaPlatform();
-    private static InterfaceUpdateListener interfaceListener;
+    private static volatile InterfaceUpdateListener interfaceListener;
+    private static ConnectivityManager.NetworkCallback networkCallback;
+    private static ConnectivityManager callbackManager;
+    private static String lastInterfaceName;
+    private static int lastInterfaceIndex = -1;
+    private static boolean lastMetered;
+    private static boolean hasLastInterface;
 
     // Маршрутизация по приложениям для TUN: 0 — все, 1 — только выбранные,
     // 2 — все, кроме выбранных (совпадает с AppRouteMode на стороне C#).
@@ -44,6 +57,14 @@ public final class VieNLinkJavaBridge {
     public static void setService(VpnService value) {
         service = value;
         Log.i(TAG, "JavaBridge: VpnService " + (value == null ? "нет" : "готов"));
+    }
+
+    /**
+     * Контекст приложения: нужен монитору сети в процессе :probe, где VpnService нет.
+     * Вызывается из C# один раз при первом обращении к мосту.
+     */
+    public static void setContext(Context context) {
+        appContext = context == null ? null : context.getApplicationContext();
     }
 
     /**
@@ -326,61 +347,184 @@ public final class VieNLinkJavaBridge {
         return new VieNLinkIterators.NetworkInterfaces(list);
     }
 
-    static void startDefaultInterfaceMonitor(InterfaceUpdateListener listener) {
+    private static ConnectivityManager getConnectivityManager() {
+        Context context = service != null ? service : appContext;
+        if (context == null) {
+            return null;
+        }
+        return (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+    }
+
+    static synchronized void startDefaultInterfaceMonitor(InterfaceUpdateListener listener) {
         interfaceListener = listener;
-        if (service == null) {
+        ConnectivityManager cm = getConnectivityManager();
+        if (cm == null) {
+            // В :probe VpnService нет: без контекста приложения сеть не определить.
+            Log.w(TAG, "startDefaultInterfaceMonitor: ConnectivityManager недоступен");
             return;
         }
 
-        android.net.ConnectivityManager cm =
-                (android.net.ConnectivityManager) service.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
-        if (cm == null) {
-            return;
+        // При (пере)запуске ядра сообщаем текущий интерфейс заново, даже если имя то же.
+        hasLastInterface = false;
+        if (networkCallback == null) {
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    refreshDefaultInterface(getConnectivityManager());
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    refreshDefaultInterface(getConnectivityManager());
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    refreshDefaultInterface(getConnectivityManager());
+                }
+
+                @Override
+                public void onUnavailable() {
+                    refreshDefaultInterface(getConnectivityManager());
+                }
+            };
+            try {
+                // Слушаем все сети с интернетом (а не только default): при поднятом VPN
+                // default — это наш tun0, а смена Wi-Fi ↔ мобильная приходит изменением
+                // свойств/появлением/потерей физической сети.
+                NetworkRequest request = new NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build();
+                cm.registerNetworkCallback(request, networkCallback);
+                callbackManager = cm;
+            } catch (Throwable t) {
+                networkCallback = null;
+                callbackManager = null;
+                Log.w(TAG, "registerNetworkCallback: " + t.getMessage());
+            }
         }
 
         refreshDefaultInterface(cm);
-        // Динамические изменения подхватываются при следующем открытии/перезапуске:
-        // для тестовой сборки достаточно начального интерфейса.
     }
 
-    static void stopInterfaceMonitor() {
+    static synchronized void stopInterfaceMonitor() {
         interfaceListener = null;
+        hasLastInterface = false;
+        if (networkCallback != null && callbackManager != null) {
+            try {
+                callbackManager.unregisterNetworkCallback(networkCallback);
+            } catch (Throwable t) {
+                Log.w(TAG, "unregisterNetworkCallback: " + t.getMessage());
+            }
+        }
+        networkCallback = null;
+        callbackManager = null;
     }
 
-    private static void refreshDefaultInterface(android.net.ConnectivityManager cm) {
-        if (interfaceListener == null) {
+    /**
+     * Выбирает физическую сеть: сеть по умолчанию системы, а при поднятом VPN —
+     * физическую под нашим VPN (по типу транспорта), предпочитая подтверждённую (VALIDATED).
+     * Раньше бралась первая сеть из getAllNetworks(): при Wi-Fi без интернета ядру
+     * отдавался мёртвый wlan0, и все соединения падали с «no available network interface».
+     */
+    private static Network pickPhysicalNetwork(ConnectivityManager cm) {
+        Network active = null;
+        NetworkCapabilities activeCaps = null;
+        try {
+            active = cm.getActiveNetwork();
+            activeCaps = active == null ? null : cm.getNetworkCapabilities(active);
+        } catch (Throwable t) {
+            Log.w(TAG, "getActiveNetwork: " + t.getMessage());
+        }
+
+        if (active != null && activeCaps != null
+                && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                && activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return active;
+        }
+
+        boolean activeIsVpn = activeCaps != null
+                && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        Network best = null;
+        int bestScore = Integer.MIN_VALUE;
+        try {
+            for (Network network : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps == null
+                        || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    continue;
+                }
+
+                int score = 0;
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    score += 100;
+                }
+                if (activeIsVpn && sameTransport(activeCaps, caps)) {
+                    score += 50;
+                }
+                if (best == null || score > bestScore) {
+                    best = network;
+                    bestScore = score;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "pickPhysicalNetwork: " + t.getMessage());
+        }
+        return best;
+    }
+
+    private static boolean sameTransport(NetworkCapabilities vpnCaps, NetworkCapabilities other) {
+        if (vpnCaps == null || other == null) {
+            return false;
+        }
+        return (vpnCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && other.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                || (vpnCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && other.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+                || (vpnCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) && other.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+    }
+
+    private static synchronized void refreshDefaultInterface(ConnectivityManager cm) {
+        InterfaceUpdateListener listener = interfaceListener;
+        if (listener == null || cm == null) {
             return;
         }
 
         try {
-            for (android.net.Network network : cm.getAllNetworks()) {
-                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-                if (caps == null
-                        || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                        || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
-                    continue;
-                }
-
-                android.net.LinkProperties link = cm.getLinkProperties(network);
-                String name = link != null ? link.getInterfaceName() : null;
-                if (name == null || name.isEmpty()) {
-                    continue;
-                }
-
-                int index = 0;
-                try {
-                    java.net.NetworkInterface ni = java.net.NetworkInterface.getByName(name);
-                    if (ni != null) {
-                        index = ni.getIndex();
-                    }
-                } catch (Throwable ignored) {
-                }
-
-                boolean metered = !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-                interfaceListener.updateDefaultInterface(name, index, metered, false);
-                Log.i(TAG, "интерфейс по умолчанию: " + name + " (" + index + ")");
+            Network network = pickPhysicalNetwork(cm);
+            if (network == null) {
+                // Новой сети ещё нет (Wi-Fi пропал, мобильная поднимается) — ждём колбэк.
+                Log.i(TAG, "интерфейс по умолчанию: подходящей сети нет");
                 return;
             }
+
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            LinkProperties link = cm.getLinkProperties(network);
+            String name = link != null ? link.getInterfaceName() : null;
+            if (caps == null || name == null || name.isEmpty()) {
+                return;
+            }
+
+            int index = 0;
+            try {
+                java.net.NetworkInterface ni = java.net.NetworkInterface.getByName(name);
+                if (ni != null) {
+                    index = ni.getIndex();
+                }
+            } catch (Throwable ignored) {
+            }
+
+            boolean metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+            if (hasLastInterface && name.equals(lastInterfaceName)
+                    && index == lastInterfaceIndex && metered == lastMetered) {
+                return;
+            }
+
+            lastInterfaceName = name;
+            lastInterfaceIndex = index;
+            lastMetered = metered;
+            hasLastInterface = true;
+            listener.updateDefaultInterface(name, index, metered, false);
+            Log.i(TAG, "интерфейс по умолчанию: " + name + " (" + index + "), metered=" + metered);
         } catch (Throwable t) {
             Log.w(TAG, "refreshDefaultInterface: " + t.getMessage());
         }

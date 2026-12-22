@@ -159,38 +159,15 @@ internal sealed class LibBoxPlatform : Java.Lang.Object, IPlatformInterface
 
         try
         {
-            foreach (var network in _connectivity.GetAllNetworks())
+            var picked = DefaultNetworkPicker.Pick(_connectivity);
+            if (picked is null)
             {
-                var capabilities = _connectivity.GetNetworkCapabilities(network);
-                if (capabilities is null ||
-                    !capabilities.HasCapability(NetCapability.Internet) ||
-                    capabilities.HasTransport(TransportType.Vpn))
-                {
-                    continue;
-                }
-
-                var link = _connectivity.GetLinkProperties(network);
-                var name = link?.InterfaceName;
-                if (string.IsNullOrEmpty(name))
-                {
-                    continue;
-                }
-
-                var index = 0;
-                try
-                {
-                    index = Java.Net.NetworkInterface.GetByName(name)?.Index ?? 0;
-                }
-                catch (Exception)
-                {
-                    // Индекс не критичен: ядро умеет работать и без него.
-                }
-
-                var metered = !capabilities.HasCapability(NetCapability.NotMetered);
-                _interfaceListener.UpdateDefaultInterface(name, index, metered, false);
-                Android.Util.Log.Info("VieNLink", $"интерфейс по умолчанию (probe): {name} ({index}), metered={metered}");
                 return;
             }
+
+            var (name, index, metered) = picked.Value;
+            _interfaceListener.UpdateDefaultInterface(name, index, metered, false);
+            Android.Util.Log.Info("VieNLink", $"интерфейс по умолчанию (probe): {name} ({index}), metered={metered}");
         }
         catch (Exception exception)
         {

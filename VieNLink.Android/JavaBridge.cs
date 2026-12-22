@@ -13,6 +13,7 @@ internal static class JavaBridge
     private const string BridgeClass = "com.vienlink.platform.VieNLinkJavaBridge";
 
     private static Java.Lang.Class? _class;
+    private static Method? _setContext;
     private static Method? _setService;
     private static Method? _setAppRouting;
     private static Method? _start;
@@ -34,6 +35,8 @@ internal static class JavaBridge
                      ?? Java.Lang.Thread.CurrentThread()?.ContextClassLoader;
         var bridge = Java.Lang.Class.ForName(BridgeClass, false, loader)
                      ?? throw new InvalidOperationException("JavaBridge: класс не найден");
+        _setContext = bridge.GetMethod("setContext",
+            Java.Lang.Class.FromType(typeof(Android.Content.Context)));
         _setService = bridge.GetMethod("setService", Java.Lang.Class.FromType(typeof(Android.Net.VpnService)));
         _setAppRouting = bridge.GetMethod("setAppRouting",
             Java.Lang.Class.FromType(typeof(Java.Lang.String)),
@@ -44,6 +47,8 @@ internal static class JavaBridge
         _hasTun = bridge.GetMethod("hasTun");
         _wasTunDenied = bridge.GetMethod("wasTunDenied");
         _class = bridge;
+        // Контекст приложения: нужен монитору сети в :probe, где VpnService нет.
+        _setContext!.Invoke(null, Android.App.Application.Context);
     }
 
     public static void SetService(Android.Net.VpnService service)

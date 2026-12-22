@@ -1,6 +1,6 @@
 # Передача контекста (handoff)
 
-Обновлено: 19.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
+Обновлено: 22.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
 - **План проверок на ошибки:** `docs/qa-plan.md` (составлен 19.12.2026). Обязательный
@@ -324,6 +324,34 @@
   `v1.3.88-beta` (setup.exe `64477668…`, win-x64.zip `844F6ED1…`), `v1.3.88-android`
   (phone.apk `0FEC8B82…`), `v1.3.88-android-tv` (tv-arm32.apk `0900AEBD…`); старые
   релизы/теги 1.3.87 удалены (на GitHub только 1.3.88).
+- **1.3.89 (Android, 22.12.2026): смена сети Wi-Fi ↔ мобильная и интерфейс ядра.**
+  Причина жалобы «после долгого Wi-Fi на мобильной сети серверы не работают»: в
+  Java-платформе libbox (`VieNLinkJavaBridge.startDefaultInterfaceMonitor`) монитор
+  интерфейса был заглушкой — один `refreshDefaultInterface` при старте ядра, без
+  `NetworkCallback`; в `:probe` (`service == null`) интерфейс не передавался вовсе. В
+  логах RMX5120 (1.3.88): после выключения Wi-Fi основной процесс сыпал
+  `no available network interface` с 10:38 до 11:09, пока ядро не перезапустили. Второй
+  дефект — `refreshDefaultInterface` брал первую сеть из `getAllNetworks()` с INTERNET
+  вместо сети по умолчанию: на LTE в журнале `updated default interface wlan0, type cellular`.
+  Третий — `TunnelService.HealthTickAsync`: если выбранный сервер не в `LoadedTags`, а
+  запасных в конфиге нет, писал «выбранного сервера нет в конфиге, запасных нет» каждые
+  90 с и не пересобирал конфиг (в логах 10:40–13:59).
+  Исправлено: Java-мост регистрирует `NetworkCallback` (onAvailable/onLost/
+  onCapabilitiesChanged) на все сети с INTERNET, выбирает физическую сеть по умолчанию
+  или под нашим VPN (по транспорту) с приоритетом VALIDATED, шлёт интерфейс ядру только
+  при изменении; контекст приложения передаётся из C# (`setContext`), поэтому монитор
+  работает и в `:probe`. C#-платформа: `DefaultNetworkPicker` (общий выбор) и
+  `DefaultNetworkCallback.OnCapabilitiesChanged`. Health-check пересобирает конфиг под
+  выбранный сервер (`BuildTunnelConfig(preferWorking: false)` + `StartCore`).
+  Проверено на RMX5120 (1.3.89, 10389): VPN на Wi-Fi → `sudo svc wifi disable` →
+  через ~30 с основной процесс и `:probe` получили `ccmni2, index 16, type cellular`,
+  трафик пошёл (`UnderlyingNetworks: [587]`, `cp.cloudflare.com` через VLESS), ошибок
+  `no available network interface` нет; `svc wifi enable` → снова `wlan0`.
+  Собрано/установлено: ПК `H:\VieNLink` 1.3.89.0 (`--minimized`), RMX5120 1.3.89
+  (`versionCode 10389`, `adb install -r` поверх 1.3.88). Релизы: `v1.3.89-beta`
+  (setup.exe `A82C6783…`, win-x64.zip `16DDFAD3…`), `v1.3.89-android` (phone.apk
+  `26D9FD70…`), `v1.3.89-android-tv` (tv-arm32.apk `5BC1E1CB…`); на GitHub остались
+  1.3.88 и 1.3.89 (лимит 5 версий / 3 Windows-релиза не превышен).
 - **Следующий шаг:** проверить на чистой установке (эмулятор/второй профиль) вшитые
   `seed.txt`/`sources-seed.json` (сразу рабочие с задержкой и проверенные источники);
   проверить «Отсев → Перепроверить всё» на доменных серверах (без `DNS query loopback`);

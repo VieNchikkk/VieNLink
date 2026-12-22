@@ -25,4 +25,12 @@ internal sealed class DefaultNetworkCallback : ConnectivityManager.NetworkCallba
         NetworkPresets.SyncProfile();
         _onChanged();
     }
+
+    public override void OnCapabilitiesChanged(Network network, NetworkCapabilities capabilities)
+    {
+        // При поднятом VPN смена Wi-Fi ↔ мобильная меняет свойства VPN-сети (транспорт,
+        // подтверждение) — без этого интерфейс для ядра оставался старым.
+        NetworkPresets.SyncProfile();
+        _onChanged();
+    }
 }

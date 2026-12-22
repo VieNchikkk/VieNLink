@@ -806,14 +806,31 @@ public sealed class TunnelService : VpnService
                 // Фоновая проверка могла выбрать сервер, которого нет в текущем конфиге.
                 // Проверять его тег бессмысленно — сразу переключаемся на загруженный.
                 var switched = await SwitchToLoadedNodeAsync(selected).ConfigureAwait(false);
-                AppLog.Write("health", switched is null
-                    ? "Автопереключение: выбранного сервера нет в конфиге, запасных нет"
-                    : "Автопереключение: выбранный сервер вне конфига, выбран загруженный");
                 if (switched is not null)
                 {
+                    AppLog.Write("health", "Автопереключение: выбранный сервер вне конфига, выбран загруженный");
                     _healthFailures = 0;
+                    return;
                 }
 
+                // Запасного в текущем конфиге нет — пересобираем конфиг под выбранный
+                // сервер и перезапускаем ядро. Раньше здесь был только журнал, и после
+                // фоновой проверки (или долгого Wi-Fi) туннель навсегда оставался
+                // на старом сервере, которого уже нет в выбранных.
+                var rebuilt = NodeStore.BuildTunnelConfig(
+                    out var error, preferWorking: false, preferService: ActiveService);
+                if (rebuilt is null)
+                {
+                    AppLog.Write("health",
+                        "Автопереключение: выбранного сервера нет в конфиге, пересобрать не удалось: " + error);
+                    return;
+                }
+
+                StartCore(rebuilt);
+                UpdateNodeLabel(NodeStore.Selected?.DisplayDelay);
+                AppLog.Write("health",
+                    "Автопереключение: выбранного сервера нет в конфиге — конфиг пересобран под выбранный");
+                _healthFailures = 0;
                 return;
             }
 
@@ -1415,7 +1432,7 @@ public sealed class TunnelService : VpnService
         _interfaceListener = null;
     }
 
-    /// <summary>Находит физический интерфейс с интернетом (не наш VPN) и отдаёт его ядру.</summary>
+    /// <summary>Находит физический интерфейс по умолчанию (не наш VPN) и отдаёт его ядру.</summary>
     public void RefreshDefaultInterface()
     {
         if (_interfaceListener is null || _connectivity is null)
@@ -1425,38 +1442,15 @@ public sealed class TunnelService : VpnService
 
         try
         {
-            foreach (var network in _connectivity.GetAllNetworks())
+            var picked = DefaultNetworkPicker.Pick(_connectivity);
+            if (picked is null)
             {
-                var capabilities = _connectivity.GetNetworkCapabilities(network);
-                if (capabilities is null ||
-                    !capabilities.HasCapability(NetCapability.Internet) ||
-                    capabilities.HasTransport(TransportType.Vpn))
-                {
-                    continue;
-                }
-
-                var link = _connectivity.GetLinkProperties(network);
-                var name = link?.InterfaceName;
-                if (string.IsNullOrEmpty(name))
-                {
-                    continue;
-                }
-
-                var index = 0;
-                try
-                {
-                    index = Java.Net.NetworkInterface.GetByName(name)?.Index ?? 0;
-                }
-                catch (Exception)
-                {
-                    // Индекс не критичен: ядро умеет работать и без него.
-                }
-
-                var metered = !capabilities.HasCapability(NetCapability.NotMetered);
-                _interfaceListener.UpdateDefaultInterface(name, index, metered, false);
-                Android.Util.Log.Info("VieNLink", $"интерфейс по умолчанию: {name} ({index}), metered={metered}");
                 return;
             }
+
+            var (name, index, metered) = picked.Value;
+            _interfaceListener.UpdateDefaultInterface(name, index, metered, false);
+            Android.Util.Log.Info("VieNLink", $"интерфейс по умолчанию: {name} ({index}), metered={metered}");
         }
         catch (Exception exception)
         {
