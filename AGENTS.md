@@ -113,6 +113,10 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout); сервисы `Si
   а перепроверка без подключения — по-прежнему только кнопкой «Вернуть». При загрузке кэша
   из отсева убираются «фантомы» — записи, чей сервер уже в рабочем списке, и записи старше
   суток (`RejectedNodeStore.RetentionHours` = 24).
+- **Поиск рабочих на Android (1.3.99):** `ProbeProfile.SearchBatch` = 200,
+  `SearchIntervalWhenFew` = 1 мин; в `RunBatchAsync` сортировка `Working` →
+  `sourceScore` → `TriedAtUtc` → `LastSeenUtc`, чтобы партии не уходили целиком
+  в большие мёртвые списки (как на ПК, где партия 150–200 даёт 44–52 рабочих).
 - **Подтверждение подключения (1.3.96, Android):** после Clash-API delay-проверки
   `HealthTickAsync` требует реальные байты через mixed-порт
   (`NetworkProbe.HasRealTrafficAsync`, ≥256 байт тела, таймаут 5 с на адрес;

@@ -20,10 +20,13 @@ internal static class ProbeProfile
     public static int RecheckBatch => 20;
 
     /// <summary>
-    /// Партия поиска новых серверов в такте фоновой проверки. Было 10 — при 1000
-    /// серверах в списке новые проверялись слишком медленно, и рабочих не хватало.
+    /// Партия поиска новых серверов в такте фоновой проверки. 30 оказалось слишком
+    /// мало: при ограничении до 10 серверов на источник партия уходила в 2–3 больших
+    /// мёртвых списка (5–8 живых после TCP-отсева) и давала 0 рабочих. 200 — как
+    /// фоновая партия ПК: нужный разброс источников, а мёртвые адреса всё равно
+    /// отсеиваются быстрым TCP-опросом до пробного ядра.
     /// </summary>
-    public static int SearchBatch => 30;
+    public static int SearchBatch => 200;
 
     /// <summary>
     /// Одновременных проверок в процессе :probe. 8 на телефоне: рабочему серверу теперь
@@ -41,8 +44,12 @@ internal static class ProbeProfile
     /// <summary>Как часто искать новые серверы, когда квота набрана.</summary>
     public static TimeSpan SearchInterval => TimeSpan.FromMinutes(10);
 
-    /// <summary>Как часто искать новые серверы, когда рабочих мало.</summary>
-    public static TimeSpan SearchIntervalWhenFew => TimeSpan.FromMinutes(2);
+    /// <summary>
+    /// Как часто искать новые серверы, когда рабочих мало. Такт планировщика — минута,
+    /// поэтому при недоборе квоты поиск идёт каждый такт (как на ПК, где проход
+    /// повторяет партии подряд, пока квота не набрана), а не раз в две минуты.
+    /// </summary>
+    public static TimeSpan SearchIntervalWhenFew => TimeSpan.FromMinutes(1);
 
     /// <summary>Обновление списков источников, когда рабочих серверов мало.</summary>
     public static TimeSpan SourceRefreshWhenFew => TimeSpan.FromMinutes(30);

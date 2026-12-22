@@ -309,10 +309,13 @@ internal static class ProbeClient
                 // Но первыми идут рабочие с устаревшей проверкой: именно они показаны
                 // в счётчиках, и их смерть важнее поиска среди непроверенных.
                 .OrderBy(node => node.Status == NodeStatus.Working ? 0 : 1)
-                .ThenBy(node => node.TriedAtUtc is null ? 0 : 1)
-                // Источники, которые уже давали живые серверы, — раньше просто «свежих»:
-                // проверка через ядро стоит секунды, и тратить её на мёртвый список незачем.
+                // Сначала источники, которые уже давали живые серверы (как на ПК):
+                // иначе непроверенные серверы из больших мёртвых списков занимали всю
+                // партию, а серверы проверенных источников, уже пробованные один раз
+                // (FailCount=1, Status=Unknown), ждали в конце очереди. После источника —
+                // ещё не пробованные, затем более свежие.
                 .ThenByDescending(node => sourceScore?.Invoke(node) ?? 0)
+                .ThenBy(node => node.TriedAtUtc is null ? 0 : 1)
                 .ThenByDescending(node => node.LastSeenUtc)
                 .ToList();
         }, cancellationToken).ConfigureAwait(false);
