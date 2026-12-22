@@ -107,6 +107,11 @@ internal static class NodeFailover
             }
         }
 
+        // Второй проход тоже с ограничением: иначе один большой мёртвый список
+        // (или единственный оставшийся источник) занимал бы почти всю партию.
+        // Потолок второго прохода — не меньше 10% партии; при недоборе лучше
+        // взять меньше серверов в этом такте, чем проверять один мёртвый источник.
+        var overflowCap = Math.Max(take / 10, 1);
         foreach (var node in overflow)
         {
             if (result.Count >= take)
@@ -114,7 +119,16 @@ internal static class NodeFailover
                 break;
             }
 
+            var key = FirstSource(node.SourceName);
+            var cap = Math.Max(Math.Max(1, capOf(node)), overflowCap);
+            used.TryGetValue(key, out var current);
+            if (current >= cap)
+            {
+                continue;
+            }
+
             result.Add(node);
+            used[key] = current + 1;
         }
 
         return result;

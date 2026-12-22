@@ -297,6 +297,27 @@ public sealed class ProbeService : Service
         }
     }
 
+    /// <summary>Снимок состояния сервера для файла результатов/промежуточных результатов.</summary>
+    private static ProbeResultNode ToResultNode(string id, ProxyNode node) => new()
+    {
+        Id = id,
+        Status = node.Status,
+        DelayMs = node.DelayMs,
+        CheckedAtUtc = node.CheckedAtUtc,
+        TriedAtUtc = node.TriedAtUtc,
+        YoutubeOk = node.YoutubeOk,
+        TelegramOk = node.TelegramOk,
+        UniversalOk = node.UniversalOk,
+        DiscordOk = node.DiscordOk,
+        YoutubeDelayMs = node.YoutubeDelayMs,
+        TelegramDelayMs = node.TelegramDelayMs,
+        DiscordDelayMs = node.DiscordDelayMs,
+        GooglevideoOk = node.GooglevideoOk,
+        GooglevideoDelayMs = node.GooglevideoDelayMs,
+        OpenDomains = node.OpenDomains,
+        FailCount = node.FailCount,
+    };
+
     private async Task RunAsync(string? requestPath)
     {
         var result = new ProbeResultFile();
@@ -443,6 +464,31 @@ public sealed class ProbeService : Service
             var accepted = parsed
                 .Where(pair => loaded.Contains(pair.Node.Tag))
                 .ToList();
+            var skipped = parsed
+                .Where(pair => !loaded.Contains(pair.Node.Tag))
+                .ToList();
+            if (skipped.Count > 0)
+            {
+                // Ядро не приняло часть серверов (неподдерживаемый/битый outbound).
+                // Возвращаем их с отметкой попытки, иначе они снова и снова попадали
+                // бы в следующие партии и молча пропадали.
+                var skippedAt = DateTime.UtcNow;
+                foreach (var (id, node) in skipped)
+                {
+                    node.TriedAtUtc = skippedAt;
+                    result.Nodes.Add(ToResultNode(id, node));
+                }
+
+                AppLog.Write(Tag,
+                    $"Ядро не приняло серверов: {skipped.Count} — отмечены испробованными");
+            }
+
+            if (accepted.Count == 0)
+            {
+                result.Error = "Пробное ядро не приняло ни одного сервера";
+                return;
+            }
+
             // Сопоставление объектов серверов с их Id: NodeTester отдаёт в onTested
             // тот же объект, что получил, поэтому промежуточный результат можно записать сразу.
             var idByNode = accepted.ToDictionary(pair => pair.Node, pair => pair.Id);
@@ -491,25 +537,7 @@ public sealed class ProbeService : Service
 
             foreach (var (id, node) in accepted)
             {
-                result.Nodes.Add(new ProbeResultNode
-                {
-                    Id = id,
-                    Status = node.Status,
-                    DelayMs = node.DelayMs,
-                    CheckedAtUtc = node.CheckedAtUtc,
-                    TriedAtUtc = node.TriedAtUtc,
-                    YoutubeOk = node.YoutubeOk,
-                    TelegramOk = node.TelegramOk,
-                    UniversalOk = node.UniversalOk,
-                    DiscordOk = node.DiscordOk,
-                    YoutubeDelayMs = node.YoutubeDelayMs,
-                    TelegramDelayMs = node.TelegramDelayMs,
-                    DiscordDelayMs = node.DiscordDelayMs,
-                    GooglevideoOk = node.GooglevideoOk,
-                    GooglevideoDelayMs = node.GooglevideoDelayMs,
-                    OpenDomains = node.OpenDomains,
-                    FailCount = node.FailCount,
-                });
+                result.Nodes.Add(ToResultNode(id, node));
             }
 
             if (summary.Error is not null)

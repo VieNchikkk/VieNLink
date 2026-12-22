@@ -607,6 +607,7 @@ public sealed class TunnelService : VpnService
     {
         if (State == TunnelState.Running && !IsBypassMode && !_testTunnel && CoreRuntime.IsRunning)
         {
+            Interlocked.Exchange(ref _healthRequested, 1);
             ScheduleHealthTick(TimeSpan.Zero);
         }
     }
@@ -886,6 +887,8 @@ public sealed class TunnelService : VpnService
     }
 
     private static int _healthBusy;
+    /// <summary>Запрошена немедленная проверка; если такт уже шёл, повторим его после завершения.</summary>
+    private static int _healthRequested;
 
     private async Task HealthTickAsync()
     {
@@ -894,6 +897,7 @@ public sealed class TunnelService : VpnService
             return;
         }
 
+        Interlocked.Exchange(ref _healthRequested, 0);
         try
         {
             if (State != TunnelState.Running || IsBypassMode || _testTunnel || !CoreRuntime.IsRunning)
@@ -1163,6 +1167,14 @@ public sealed class TunnelService : VpnService
         finally
         {
             Volatile.Write(ref _healthBusy, 0);
+            // Пока шёл такт, мог поступить запрос немедленной проверки (например,
+            // замер скорости не получил данных). Он не должен теряться из-за того,
+            // что HealthTickAsync в тот момент уже выполнялся.
+            if (Interlocked.Exchange(ref _healthRequested, 0) == 1 &&
+                State == TunnelState.Running && !IsBypassMode && !_testTunnel && CoreRuntime.IsRunning)
+            {
+                ScheduleHealthTick(TimeSpan.Zero);
+            }
         }
     }
 

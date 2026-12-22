@@ -1638,6 +1638,12 @@ public sealed partial class MainActivity : BaseActivity
                     RunOnUiThread(RefreshHeader);
                     TunnelService.RefreshServerInfo();
                 }
+                else if (TunnelService.State == TunnelState.Running)
+                {
+                    // Выход не определился — возможно, сервер отдаёт только заголовки.
+                    // Запускаем проверку реальными байтами, не дожидаясь конца замера.
+                    TunnelService.RequestHealthCheck();
+                }
             }
 
             // Скорость меряем независимо от страны выхода: один запрос через сервер.
@@ -1652,7 +1658,9 @@ public sealed partial class MainActivity : BaseActivity
                 else
                 {
                     // Ни один адрес не отдал данные через сервер — проверяем туннель
-                    // сразу, не дожидаясь планового health-check через 90 секунд.
+                    // сразу и разрешаем повтор замера в следующем такте (30 с),
+                    // если сервер останется прежним.
+                    _speedMeasured = false;
                     TunnelService.RequestHealthCheck();
                 }
             }

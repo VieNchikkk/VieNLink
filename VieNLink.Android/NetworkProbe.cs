@@ -266,7 +266,11 @@ internal static class NetworkProbe
         // preferredUrl проверяем только его, без запасных адресов.
         if (!string.IsNullOrWhiteSpace(preferredUrl))
         {
-            return await HasRealTrafficFromUrlAsync(preferredUrl, cancellationToken).ConfigureAwait(false);
+            // Сайт из списка может отдавать 204, короткое тело или 403/404 через
+            // рабочий прокси — для проверки связки важен сам полученный HTTP-ответ,
+            // а не размер тела.
+            return await HasRealTrafficFromUrlAsync(preferredUrl, cancellationToken, acceptHttpAnswer: true)
+                .ConfigureAwait(false);
         }
 
         var urls = new List<string>();
@@ -294,8 +298,14 @@ internal static class NetworkProbe
         return false;
     }
 
-    /// <summary>Один адрес через mixed-порт: прочитать хотя бы 256 байт тела за 5 секунд.</summary>
-    private static async Task<bool> HasRealTrafficFromUrlAsync(string url, CancellationToken cancellationToken)
+    /// <summary>
+    /// Один адрес через mixed-порт: прочитать хотя бы 256 байт тела за 5 секунд.
+    /// <paramref name="acceptHttpAnswer"/> — для сайта из пользовательского списка:
+    /// достаточно любого HTTP-ответа (включая 204/403/404 и короткое тело), лишь бы
+    /// он пришёл через прокси.
+    /// </summary>
+    private static async Task<bool> HasRealTrafficFromUrlAsync(
+        string url, CancellationToken cancellationToken, bool acceptHttpAnswer = false)
     {
         try
         {
@@ -304,6 +314,11 @@ internal static class NetworkProbe
             limit.CancelAfter(TimeSpan.FromSeconds(5));
             using var response = await client.GetAsync(
                 url, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+            if (acceptHttpAnswer)
+            {
+                return true;
+            }
+
             if (!response.IsSuccessStatusCode)
             {
                 return false;

@@ -845,12 +845,12 @@ internal static class NodeTester
                     "Нет сети: статусы серверов не изменены.");
             }
         }
-        else if (allFailed && candidates.Count >= 20)
+        else if (allFailed)
         {
-            // Ни один сервер не открылся, а кандидатов много: так бывает при сбое
-            // пробного ядра/маршрута. Прямой выход через само ядро показывает, кто
-            // виноват: если он не работает — откатываем; если работает — провалы
-            // настоящие и должны накапливаться.
+            // Ни один сервер партии не открылся (в том числе в маленькой партии):
+            // проверяем прямой выход через само пробное ядро. Если он не работает —
+            // виновата проверка/сеть, а не серверы: откатываем ВСЕ отметки, включая
+            // непроверенные, иначе сломанное ядро «убивало» бы живые новые серверы.
             if (!await ProbeCoreWorksAsync(api, cancellationToken).ConfigureAwait(false))
             {
                 RestoreWorkingFromSnapshot(snapshot, includeNonWorking: true);
@@ -861,25 +861,6 @@ internal static class NodeTester
                 return new NodeTestSummary(candidates.Count, aliveAfterCoreRollback, 0,
                     "Пробное ядро не отвечает — статусы не изменены.");
             }
-        }
-        else if (allFailed && testedWorking >= 3 && confirmedFailed.Count > 0 &&
-                 succeededWorking == 0 &&
-                 !await ProbeCoreWorksAsync(api, cancellationToken).ConfigureAwait(false))
-        {
-            // Вся партия не открылась и прямое подключение через пробное ядро не
-            // работает — виновата проверка, а не серверы. Если же в партии были
-            // успешные серверы, ядро живо, и подтверждённые провалы настоящие.
-            lock (failedWorking)
-            {
-                restoredWorking = RestoreWorkingFromSnapshot(snapshot, confirmedFailed);
-            }
-
-            massRollback = true;
-            AppLog.Write("test",
-                $"Массовый провал проверки (пробное ядро не вышло в сеть напрямую): " +
-                $"провалы {restoredWorking} рабочих серверов не засчитаны");
-            progress?.Report(
-                $"Рабочих {testedWorking}: пробное ядро не отвечает — провалы не засчитаны");
         }
 
         var services = $"универсальных {universal}, YouTube {youtube}, " +

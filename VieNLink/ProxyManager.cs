@@ -494,15 +494,17 @@ internal sealed class ProxyManager : IAsyncDisposable
         var succeededWorking = Volatile.Read(ref workingSucceeded);
         var massRollback = false;
 
-        // Восстанавливает прежние отметки (в том числе FailCount) у рабочих серверов.
-        // only = null — все рабочие из снимка; список — только конкретные провалившиеся.
-        void RestoreFromSnapshots(IEnumerable<ProxyNode>? only)
+        // Восстанавливает прежние отметки (в том числе FailCount) из снимка.
+        // only = null — вся партия; список — только конкретные провалившиеся рабочие.
+        // includeNonWorking — при полном сбое проверки возвращаем и непроверенные:
+        // сломанное ядро/сеть не должны засчитывать им провал и удалять их.
+        void RestoreFromSnapshots(IEnumerable<ProxyNode>? only, bool includeNonWorking = false)
         {
             var targets = only ?? snapshots.Keys;
             foreach (var node in targets)
             {
                 if (!snapshots.TryGetValue(node, out var snapshot) ||
-                    snapshot.Status != NodeStatus.Working)
+                    (!includeNonWorking && snapshot.Status != NodeStatus.Working))
                 {
                     continue;
                 }
@@ -546,7 +548,7 @@ internal sealed class ProxyManager : IAsyncDisposable
         if (!massRollback && working == 0 && workingBefore >= 3 &&
             await DirectInternetWorksAsync(cancellationToken))
         {
-            RestoreFromSnapshots(null);
+            RestoreFromSnapshots(null, includeNonWorking: true);
             AppLog.Write("probe",
                 $"Массовый провал: все {workingBefore} рабочих серверов не открылись — статусы не изменены");
         }
@@ -554,7 +556,7 @@ internal sealed class ProxyManager : IAsyncDisposable
         if (!massRollback && working == 0 && nodes.Count > 0 &&
             !await DirectInternetWorksAsync(cancellationToken))
         {
-            RestoreFromSnapshots(null);
+            RestoreFromSnapshots(null, includeNonWorking: true);
             AppLog.Write("test",
                 $"Откат проверки: ни один из {nodes.Count} серверов не открылся и прямой интернет недоступен");
             throw new InvalidOperationException(
