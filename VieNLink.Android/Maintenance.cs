@@ -188,6 +188,9 @@ internal static class Maintenance
                     await NodeStore.RefreshAsync(null, cancellationToken).ConfigureAwait(false);
                     android.LastSourceRefreshUtc = DateTime.UtcNow;
                     AndroidSettingsStore.Save();
+                    // В источниках появились новые серверы — ищем их в ближайшем такте,
+                    // не дожидаясь 2–10 минут следующего окна поиска.
+                    ProbeScheduler.RequestSearchNow();
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {

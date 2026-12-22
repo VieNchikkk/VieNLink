@@ -115,6 +115,9 @@ internal static class RejectedBootCheckService
         var suppressBefore = NodeStore.PersistenceSuppressed;
         NodeStore.PersistenceSuppressed = true;
         ProxyNode? testNode = null;
+        // Id тестового сервера, который мы подставляли в Selected: по нему в finally
+        // видно, не перезаписал ли выбор кто-то другой (например, ApplyPendingResults).
+        string? testNodeId = null;
         try
         {
             // Подбор стратегии TUN и экран обхода важнее фоновой проверки отсева:
@@ -206,11 +209,15 @@ internal static class RejectedBootCheckService
 
                 NodeStore.Select(node, persist: false);
                 testNode = node;
+                testNodeId = node.Id;
                 VpnStarter.Start(context, config);
                 var started = await WaitForStateAsync(
                     TunnelState.Running, TimeSpan.FromSeconds(25), token).ConfigureAwait(false);
-                var stillOurs = NodeStore.Selected?.Id is { } selectedId &&
-                                selectedId.Equals(node.Id, StringComparison.OrdinalIgnoreCase);
+                // «Наш ли туннель» — по флагу тестового туннеля, а не по Selected:
+                // параллельный ApplyPendingResults мог выбрать другой (лучший) сервер,
+                // и тогда тестовый туннель оставался поднятым навсегда, потому что
+                // Stop ниже не вызывался (а health-check при _testTunnel не работает).
+                var stillOurs = TunnelService.IsTestTunnel;
                 if (token.IsCancellationRequested || BlockedByTunBypass)
                 {
                     // Нас прервали ради подбора TUN-обхода: тестовый туннель закроет finally.
@@ -302,13 +309,11 @@ internal static class RejectedBootCheckService
         }
         finally
         {
-            // Прервали посреди проверки — гасим поднятый для неё VPN до возврата выбора.
-            // Если служба уже остановилась (TUN не создан), повторный Stop не нужен:
-            // он лишь на мгновение показал бы уведомление.
-            if (testNode is not null &&
-                TunnelService.State != TunnelState.Stopped &&
-                NodeStore.Selected?.Id is { } currentId &&
-                currentId.Equals(testNode.Id, StringComparison.OrdinalIgnoreCase))
+            // Гасим тестовый туннель, если он ещё наш (флаг IsTestTunnel): пользовательский
+            // запуск перед стартом вызывает EndTestTunnel, поэтому его туннель не трогаем.
+            // Проверяем именно флаг, а не Selected/testNode: выбор мог сменить
+            // ApplyPendingResults, а tuntest остался поднятым и блокировал health-check.
+            if (TunnelService.State != TunnelState.Stopped && TunnelService.IsTestTunnel)
             {
                 VpnStarter.Stop(context);
                 await WaitForStateAsync(
@@ -317,7 +322,12 @@ internal static class RejectedBootCheckService
 
             TunnelService.EndTestTunnel();
 
-            if (previous is not null)
+            // Возвращаем прежний выбор, только если его никто не менял (Selected всё ещё
+            // наш тестовый сервер). Иначе не затираем лучший сервер, выбранный фоновой
+            // проверкой (ApplyPendingResults) во время тестового туннеля.
+            if (previous is not null &&
+                (testNodeId is null ||
+                 string.Equals(NodeStore.Selected?.Id, testNodeId, StringComparison.OrdinalIgnoreCase)))
             {
                 NodeStore.Select(previous, persist: false);
             }

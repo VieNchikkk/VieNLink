@@ -21,7 +21,11 @@ internal static class ProbeScheduler
 
     private static Timer? _timer;
     private static DateTime _lastSearchUtc = DateTime.MinValue;
+    private static volatile bool _searchNow;
     private static int _busy;
+
+    /// <summary>Искать новые серверы в ближайшем такте (например, сразу после обновления источников).</summary>
+    public static void RequestSearchNow() => _searchNow = true;
 
     public static void Start(Android.Content.Context context)
     {
@@ -31,14 +35,11 @@ internal static class ProbeScheduler
         }
 
         // Первый такт через 2 секунды: после запуска счётчики должны наполниться
-        // свежими проверками, а не показывать ноль до первой минуты. Поиск новых
-        // начинаем не раньше обычного интервала, а не сразу на первом такте:
-        // при включении список остаётся по результатам последней проверки.
-        if (_lastSearchUtc == DateTime.MinValue)
-        {
-            _lastSearchUtc = DateTime.UtcNow;
-        }
-
+        // свежими проверками, а не показывать ноль до первой минуты. В первом такте
+        // при нехватке рабочих сразу ищем новые серверы, при достатке — отсчитываем
+        // обычный интервал от первого такта (список остаётся по прошлой проверке).
+        _lastSearchUtc = DateTime.MinValue;
+        _searchNow = false;
         _timer = new Timer(_ => Tick(context), null, TimeSpan.FromSeconds(2), TickInterval);
         AppLog.Write("probe",
             $"Фоновая проверка серверов запущена (такт {TickInterval.TotalMinutes:0} мин, " +
@@ -107,11 +108,23 @@ internal static class ProbeScheduler
 
             // Поиск новых серверов — реже; в остальные минуты только освежаем счётчики:
             // перепроверяем рабочие, у которых истекает окно свежести (5 минут).
+            // В такт поиска берём ТОЛЬКО непроверенные (newOnly): раньше рабочие с
+            // истёкшим окном занимали всю маленькую партию, и новые серверы почти
+            // не проверялись. После обновления источников ищем в ближайшем такте.
             var now = DateTime.UtcNow;
-            var searchDue = now - _lastSearchUtc >=
-                            (quotaMissing ? SearchIntervalWhenFew : SearchInterval);
+            var interval = quotaMissing ? SearchIntervalWhenFew : SearchInterval;
+            var firstSearch = _lastSearchUtc == DateTime.MinValue;
+            var searchDue = _searchNow ||
+                            (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval);
+            _searchNow = false;
             if (!searchDue)
             {
+                if (firstSearch)
+                {
+                    // Квота набрана: обычный интервал отсчитываем от первого такта.
+                    _lastSearchUtc = now;
+                }
+
                 var recheck = await ProbeClient
                     .RunBatchAsync(RecheckBatch, CancellationToken.None, workingOnly: true)
                     .ConfigureAwait(false);
@@ -125,13 +138,25 @@ internal static class ProbeScheduler
                 return;
             }
 
-            _lastSearchUtc = now;
-            var summary = await ProbeClient.RunBatchAsync(max: ProbeProfile.ForegroundBatch, CancellationToken.None)
+            // Приоритет источникам, которые уже давали рабочих: для них до 10 слотов
+            // на партию, для «пустых» — 3. Раньше счёт источников сюда не передавался.
+            var sourceScores = NodeStore.WorkingBySource();
+            var summary = await ProbeClient.RunBatchAsync(
+                    max: ProbeProfile.SearchBatch,
+                    cancellationToken: CancellationToken.None,
+                    newOnly: true,
+                    sourceScore: node => NodeFailover.BestSourceScore(sourceScores, node.SourceName))
                 .ConfigureAwait(false);
+            if (!string.Equals(summary.Error, ProbeClient.BusyError, StringComparison.Ordinal))
+            {
+                // Если :probe был занят, поиск не сдвигаем: попробуем в следующем такте.
+                _lastSearchUtc = now;
+            }
+
             if (summary.Tested > 0)
             {
                 AppLog.Write("probe",
-                    $"Фон :probe: рабочих {summary.Working} из {summary.Tested}, " +
+                    $"Фон :probe: новых проверено {summary.Tested}, рабочих {summary.Working}, " +
                     $"лучший открывает доменов {summary.BestDomains}");
             }
 
@@ -190,6 +215,7 @@ internal static class ProbeScheduler
         finally
         {
             Volatile.Write(ref _busy, 0);
+            MemoryDiagnostics.Log("такт фоновой проверки");
         }
     }
 }

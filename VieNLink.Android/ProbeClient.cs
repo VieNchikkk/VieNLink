@@ -233,7 +233,8 @@ internal static class ProbeClient
         Func<ProxyNode, int>? sourceScore = null,
         bool workingOnly = false,
         bool manual = false,
-        bool allWorking = false)
+        bool allWorking = false,
+        bool newOnly = false)
     {
         if (ProbeScheduler.IsProbeProcess())
         {
@@ -292,11 +293,15 @@ internal static class ProbeClient
                     ? node.Status == NodeStatus.Working &&
                       (allWorking || (node.CheckedAtUtc is not null && node.CheckedAtUtc < workingCutoff)) &&
                       RetryAllowed(node)
-                    : node.Status == NodeStatus.Unknown ||
-                      (node.Status == NodeStatus.Working &&
-                       (recheckWorking || node.CheckedAtUtc is null ||
-                        node.CheckedAtUtc < workingCutoff) &&
-                       (recheckWorking || RetryAllowed(node))))
+                    : newOnly
+                        // Такт поиска новых серверов: рабочих не берём — они
+                        // перепроверяются в остальные такты и раньше занимали всю партию.
+                        ? node.Status == NodeStatus.Unknown
+                        : node.Status == NodeStatus.Unknown ||
+                          (node.Status == NodeStatus.Working &&
+                           (recheckWorking || node.CheckedAtUtc is null ||
+                            node.CheckedAtUtc < workingCutoff) &&
+                           (recheckWorking || RetryAllowed(node))))
                 .Where(node => !NodeSourceStats.FromBarrenOnly(node, barren))
                 // Сначала непроверенные и самые свежие из источников: бесплатные серверы живут
                 // недолго, и проверять вчерашний список полезнее, чем недельный. Затем — серверы
@@ -608,7 +613,20 @@ internal static class ProbeClient
 
         NodeStore.EnsureLoaded();
         var existing = NodeStore.PickForService(service);
-        if (existing is not null)
+        // Раньше здесь был безусловный return existing: если у сервиса уже был хоть
+        // один рабочий сервер (например, 12 YouTube при квоте 20), поиск новых под
+        // этот сервис не запускался вовсе, и счётчик стоял на месте. Возвращаем
+        // существующий только когда квота сервиса действительно набрана.
+        var counts = NodeStore.Summary();
+        var serviceCount = service switch
+        {
+            NodeStore.QuickService.YouTube => counts.Youtube,
+            NodeStore.QuickService.Telegram => counts.Telegram,
+            NodeStore.QuickService.Discord => counts.Discord,
+            NodeStore.QuickService.Universal => counts.Universal,
+            _ => counts.Working,
+        };
+        if (existing is not null && serviceCount >= ProbeProfile.MinWorkingPerService)
         {
             return existing;
         }
@@ -624,8 +642,10 @@ internal static class ProbeClient
             // к сервису, проверяются первыми — так нужный сервер находится быстрее.
             var scores = BuildSourceScores(NodeStore.Snapshot(), node => Reached(node, service));
             var batchStarted = DateTime.UtcNow;
+            // Партия умеренная: 200 серверов с полным набором доменов проверяются
+            // минутами, а цель — быстрее обновлять счётчик и искать дальше.
             var summary = await RunBatchAsync(
-                NodeTester.MaxBatch,
+                Math.Min(NodeTester.MaxBatch, 80),
                 cancellationToken,
                 progress: null,
                 recheckWorking: false,

@@ -1320,6 +1320,7 @@ public sealed class TunnelService : VpnService
             }
 
             Android.Util.Log.Info("VieNLink", "Ядро запущено, состояние: " + State);
+            MemoryDiagnostics.Log("TUN запущен (" + State + ")");
         }
         catch (Exception exception)
         {
@@ -1961,6 +1962,7 @@ public sealed class TunnelService : VpnService
         _confirmed = false;
         ClearTried();
         State = TunnelState.Stopped;
+        MemoryDiagnostics.Log("TUN остановлен");
         // LastError не сбрасываем: StopTunnel вызывается и из OnDestroy после неудачного
         // старта (StopSelf), и экраны должны увидеть причину. Сбрасывается при новом
         // запуске (StartCore) и ручном отключении (ActionStop).

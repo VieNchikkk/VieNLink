@@ -45,6 +45,7 @@ public sealed class VieNLinkApp : Application
         AppLog.Write("android",
             "Mono: GC_PARAMS=" + (Environment.GetEnvironmentVariable("MONO_GC_PARAMS") ?? "—") +
             ", THREADS_SUSPEND=" + (Environment.GetEnvironmentVariable("MONO_THREADS_SUSPEND") ?? "—"));
+        MemoryDiagnostics.Log("старт приложения");
 
         if (!ProbeScheduler.IsProbeProcess())
         {

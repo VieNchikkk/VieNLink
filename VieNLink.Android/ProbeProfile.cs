@@ -19,8 +19,11 @@ internal static class ProbeProfile
     /// <summary>Партия фоновой перепроверки рабочих серверов.</summary>
     public static int RecheckBatch => 20;
 
-    /// <summary>Партия проверки, которую запускает :probe.</summary>
-    public static int ForegroundBatch => 10;
+    /// <summary>
+    /// Партия поиска новых серверов в такте фоновой проверки. Было 10 — при 1000
+    /// серверах в списке новые проверялись слишком медленно, и рабочих не хватало.
+    /// </summary>
+    public static int SearchBatch => 30;
 
     /// <summary>
     /// Одновременных проверок в процессе :probe. 8 на телефоне: рабочему серверу теперь
