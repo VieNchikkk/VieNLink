@@ -146,6 +146,67 @@ public sealed class TunnelService : VpnService
     private static int _healthFailures;
     /// <summary>Сервер, к которому относятся накопленные провалы health-check.</summary>
     private static string? _healthNodeId;
+    /// <summary>
+    /// Туннель подтверждён: через выбранный сервер реально прошёл проверочный запрос
+    /// после запуска/переключения. Пока false, шапка, уведомление и виджет пишут
+    /// «Проверяю сервер…», а не «Подключено»: TUN уже поднят, но трафик через сервер
+    /// ещё не доказан (так было, когда сервер не отвечал, а статус врал минутами).
+    /// </summary>
+    private static volatile bool _confirmed;
+
+    /// <summary>Подключение подтверждено проверкой через активный туннель.</summary>
+    public static bool IsConfirmed => _confirmed;
+
+    /// <summary>
+    /// Туннель поднят фоновой автопроверкой отсева (RejectedBootCheckService), а не
+    /// пользователем: health-check/подтверждение подключения его не трогают и не
+    /// пересобирают конфиг под выбранный сервер.
+    /// </summary>
+    private static volatile bool _testTunnel;
+
+    public static void BeginTestTunnel() => _testTunnel = true;
+
+    public static void EndTestTunnel() => _testTunnel = false;
+
+    /// <summary>
+    /// Теги серверов, которые уже не ответили при проверке через туннель в этой попытке
+    /// подключения. Нужен, чтобы быстрый перебор не возвращался по кругу к тому же
+    /// мёртвому серверу (health-проверка не меняет статус/FailCount сервера).
+    /// Очищается при новом ручном подключении, переключении и после подтверждения.
+    /// </summary>
+    private static readonly HashSet<string> _triedTags = new(StringComparer.Ordinal);
+
+    private static bool IsTried(string tag)
+    {
+        lock (_triedTags)
+        {
+            return _triedTags.Contains(tag);
+        }
+    }
+
+    private static void MarkTried(string tag)
+    {
+        lock (_triedTags)
+        {
+            _triedTags.Add(tag);
+        }
+    }
+
+    private static void ClearTried()
+    {
+        lock (_triedTags)
+        {
+            _triedTags.Clear();
+        }
+    }
+
+    private static HashSet<string> TriedSnapshot()
+    {
+        lock (_triedTags)
+        {
+            return new HashSet<string>(_triedTags, StringComparer.Ordinal);
+        }
+    }
     private CancellationTokenSource? _autoTuneCts;
     private static DateTime _lastAutoTuneUtc;
 
@@ -233,6 +294,7 @@ public sealed class TunnelService : VpnService
         {
             // После загрузки человека нет: нельзя поднимать туннель на сервере, который
             // умер, пока телефон был выключен. BuildTunnelConfig выберет рабочий.
+            ClearTried();
             var autoConfig = NodeStore.BuildTunnelConfig(out var autoError, preferWorking: true);
             if (autoConfig is null)
             {
@@ -247,6 +309,7 @@ public sealed class TunnelService : VpnService
         }
 
         var config = intent?.GetStringExtra(ExtraConfig);
+        ClearTried();
         StartCore(string.IsNullOrWhiteSpace(config) ? DirectTunConfig : config);
         return StartCommandResult.Sticky;
     }
@@ -287,6 +350,7 @@ public sealed class TunnelService : VpnService
             }
 
             AppLog.Write("android", "Служба перезапущена системой: восстанавливаю прокси-сервер");
+            ClearTried();
             StartCore(config);
             return true;
         }
@@ -438,7 +502,9 @@ public sealed class TunnelService : VpnService
         var text = State == TunnelState.Running
             ? _bypassMode
                 ? _nodeLabel ?? "TUN-обход (бета)"
-                : server ?? "Туннель работает"
+                : !_confirmed
+                    ? "Проверяю сервер… " + (server ?? string.Empty)
+                    : server ?? "Туннель работает"
             : _bypassMode
                 ? "Запускаю TUN-обход…"
                 : "Подключаюсь…";
@@ -511,6 +577,22 @@ public sealed class TunnelService : VpnService
     }
 
     /// <summary>
+    /// Сервер переключён без перезапуска ядра (тёплое переключение через Clash API):
+    /// подтверждение начинается заново, проверка — почти сразу, а не через 90 секунд.
+    /// </summary>
+    public static void NotifyNodeSwitched()
+    {
+        _testTunnel = false;
+        _confirmed = false;
+        _healthFailures = 0;
+        ClearTried();
+        _healthNodeId = NodeStore.Selected?.Id;
+        Active?.RefreshNotification();
+        TunnelWidget.Update(Android.App.Application.Context);
+        ScheduleHealthTick(TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
     /// Обновляет уведомление и виджет, когда стал известен выходной IP/страна.
     /// Не сбрасывает NetworkProbe, в отличие от <see cref="UpdateNodeLabel"/>.
     /// </summary>
@@ -532,14 +614,40 @@ public sealed class TunnelService : VpnService
     /// </summary>
     private void StartHealthMonitor()
     {
-        if (_bypassMode || _healthTimer is not null)
+        if (_bypassMode || _healthTimer is not null || _testTunnel)
         {
             return;
         }
 
         _healthFailures = 0;
+        // Первая проверка — почти сразу: «Подключено» должно означать, что трафик через
+        // сервер уже идёт. Дальше — раз в 90 секунд, как и раньше.
         _healthTimer = new System.Threading.Timer(_ => _ = HealthTickAsync(), null,
-            TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(90));
+            TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(90));
+    }
+
+    /// <summary>Быстрый повтор проверки, пока подключение ещё не подтверждено или только
+    /// что переключились на другой сервер (обычный такт — 90 секунд).</summary>
+    private static void ScheduleHealthTick(TimeSpan delay)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            var active = Active;
+            if (active is not null && State == TunnelState.Running && !IsBypassMode &&
+                !_testTunnel && CoreRuntime.IsRunning)
+            {
+                await active.HealthTickAsync().ConfigureAwait(false);
+            }
+        });
     }
 
     private void StopHealthMonitor()
@@ -769,17 +877,14 @@ public sealed class TunnelService : VpnService
 
         try
         {
-            if (State != TunnelState.Running || IsBypassMode || !CoreRuntime.IsRunning)
+            if (State != TunnelState.Running || IsBypassMode || _testTunnel || !CoreRuntime.IsRunning)
             {
                 return;
             }
 
             NodeStore.EnsureLoaded();
             var settings = NodeStore.Settings;
-            if (!settings.AutoFailover || settings.AutomationPaused)
-            {
-                return;
-            }
+            var canFailover = settings.AutoFailover && !settings.AutomationPaused;
 
             // Нет ни Wi-Fi, ни мобильной сети — это не смерть сервера. Без проверки
             // устройство в фоне (Doze, экран выключен) переключалось бы зря.
@@ -795,6 +900,18 @@ public sealed class TunnelService : VpnService
                 if (await SwitchToLoadedNodeAsync(null).ConfigureAwait(false) is null)
                 {
                     AppLog.Write("health", "Автопереключение: загруженных рабочих серверов нет");
+                    if (canFailover)
+                    {
+                        ScheduleHealthTick(TimeSpan.FromSeconds(5));
+                    }
+                    else
+                    {
+                        _confirmed = true;
+                    }
+                }
+                else
+                {
+                    ScheduleHealthTick(TimeSpan.FromSeconds(1));
                 }
 
                 return;
@@ -810,6 +927,14 @@ public sealed class TunnelService : VpnService
                 {
                     AppLog.Write("health", "Автопереключение: выбранный сервер вне конфига, выбран загруженный");
                     _healthFailures = 0;
+                    _confirmed = false;
+                    ScheduleHealthTick(TimeSpan.FromSeconds(1));
+                    return;
+                }
+
+                if (!canFailover)
+                {
+                    _confirmed = true;
                     return;
                 }
 
@@ -823,6 +948,7 @@ public sealed class TunnelService : VpnService
                 {
                     AppLog.Write("health",
                         "Автопереключение: выбранного сервера нет в конфиге, пересобрать не удалось: " + error);
+                    ScheduleHealthTick(TimeSpan.FromSeconds(10));
                     return;
                 }
 
@@ -831,10 +957,14 @@ public sealed class TunnelService : VpnService
                 AppLog.Write("health",
                     "Автопереключение: выбранного сервера нет в конфиге — конфиг пересобран под выбранный");
                 _healthFailures = 0;
+                ScheduleHealthTick(TimeSpan.FromSeconds(1));
                 return;
             }
 
             int? delay;
+            // Пока подключение не подтверждено, проверяем быстрее и переключаемся после
+            // первого же провала: «Подключено» не должно гореть на мёртвом сервере минутами.
+            var timeoutMs = _confirmed ? 5000 : 3000;
             using (var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret))
             {
                 var route = SettingsStore.Current;
@@ -853,13 +983,13 @@ public sealed class TunnelService : VpnService
                     }
                 }
 
-                delay = await api.TestDelayAsync(selected.Tag, 5000, CancellationToken.None,
+                delay = await api.TestDelayAsync(selected.Tag, timeoutMs, CancellationToken.None,
                     probeUrl).ConfigureAwait(false);
                 if (delay is null && route.SiteRouteMode != SiteRouteMode.OnlyListed)
                 {
                     // Второй проверочный адрес: один неответивший домен (SSL/блокировка)
                     // не должен считаться смертью сервера. Жив, если открылся хоть один.
-                    delay = await api.TestDelayAsync(selected.Tag, 5000, CancellationToken.None,
+                    delay = await api.TestDelayAsync(selected.Tag, timeoutMs, CancellationToken.None,
                         "https://www.youtube.com/generate_204").ConfigureAwait(false);
                 }
             }
@@ -882,49 +1012,91 @@ public sealed class TunnelService : VpnService
             if (delay is not null)
             {
                 _healthFailures = 0;
+                if (!_confirmed)
+                {
+                    _confirmed = true;
+                    ClearTried();
+                    AppLog.Write("health", $"Подключение подтверждено: {NodeDisplay.Name(selected)}");
+                    Active?.RefreshNotification();
+                    TunnelWidget.Update(Android.App.Application.Context);
+                }
+
                 return;
             }
 
+            // До подтверждения достаточно одного провала: сервер должен был открыть
+            // проверочный адрес сразу после запуска. После подтверждения — три провала
+            // подряд (90 с), чтобы не дёргать работающий сервер из-за случайного сбоя.
+            var threshold = _confirmed ? 3 : 1;
             _healthFailures++;
-            AppLog.Write("health", $"Сервер не ответил ({_healthFailures}/3)");
-            if (_healthFailures < 3)
+            AppLog.Write("health", $"Сервер не ответил ({_healthFailures}/{threshold})");
+            if (_healthFailures < threshold)
             {
                 return;
             }
 
-            _healthFailures = 0;
+            if (!canFailover)
+            {
+                // Автопереключение выключено или автоматика на паузе: переключать не на что,
+                // но и вечное «Проверяю сервер…» показывать не нужно.
+                _confirmed = true;
+                _healthFailures = 0;
+                return;
+            }
 
-            // Три провала подряд — сервер не открывает выбранный сайт, переключаемся.
-            // Меньше — не переключаем: подключённый сервер остаётся, пока работает.
+            _healthFailures = 0;
+            _confirmed = false;
+            // Запоминаем провалившийся сервер: health-проверка не меняет его статус,
+            // и без этого пересборка конфига выбирала бы тот же мёртвый сервер по кругу.
+            MarkTried(selected.Tag);
+            var tried = TriedSnapshot();
+
+            // Сервер не открывает проверочный адрес — переключаемся.
             // Статус и FailCount не меняем: проверка через активный туннель зависит
             // от маршрута (например, «только сайты из списка») и не доказывает смерть.
 
             var family = NodeRanking.Family(selected);
             // Выбранный сервис важнее скорости: сначала живой сервер, открывающий его,
             // затем следующий лучший из других. Свежесть проверки обязательна.
+            // Уже провалившиеся в этой попытке не берём.
             var replacement = NodeFailover.Rank(
                     NodeStore.Snapshot().Where(node =>
                         node.Id != selected.Id && loaded.Contains(node.Tag)),
                     NodeStore.ServiceKey(ActiveService),
                     DateTime.UtcNow,
                     NodeStore.Settings.ConnectOnlyMine,
-                    family)
+                    family,
+                    filter: node => !tried.Contains(node.Tag))
                 .FirstOrDefault();
             if (replacement is null)
             {
                 // Запасного сервера в текущем конфиге нет: пересобираем конфиг по тем же
                 // правилам, что и при обычном подключении, сохраняя выбранный сервис.
                 var rebuilt = NodeStore.BuildTunnelConfig(
-                    out var error, preferWorking: true, preferService: ActiveService);
+                    out var error, preferWorking: true, preferService: ActiveService,
+                    filter: node => !tried.Contains(node.Tag));
                 if (rebuilt is null)
                 {
                     AppLog.Write("health", "Автопереключение: " + error);
+                    ScheduleHealthTick(TimeSpan.FromSeconds(10));
+                    return;
+                }
+
+                var candidate = NodeStore.Selected;
+                if (candidate is null || candidate.Id == selected.Id || tried.Contains(candidate.Tag) ||
+                    string.Equals(rebuilt, _lastConfigJson, StringComparison.Ordinal))
+                {
+                    // Нового сервера нет (или конфиг тот же) — ядро не перезапускаем,
+                    // иначе получился бы бесконечный цикл «перезапуск → проверка».
+                    AppLog.Write("health", "Автопереключение: новых рабочих серверов нет — повторю позже");
+                    ScheduleHealthTick(TimeSpan.FromSeconds(10));
                     return;
                 }
 
                 StartCore(rebuilt);
                 UpdateNodeLabel(NodeStore.Selected?.DisplayDelay);
                 AppLog.Write("health", "Автопереключение: конфиг пересобран");
+                ScheduleHealthTick(TimeSpan.FromSeconds(1));
                 return;
             }
 
@@ -932,9 +1104,11 @@ public sealed class TunnelService : VpnService
             await switchApi.SelectAsync(SingBoxConfigBuilder.SelectorTag, replacement.Tag, CancellationToken.None)
                 .ConfigureAwait(false);
             NodeStore.Select(replacement);
+            _healthNodeId = replacement.Id;
             UpdateNodeLabel(replacement.DisplayDelay);
             AppLog.Write("health",
                 $"Автопереключение: {NodeRanking.Family(selected)} → {NodeRanking.Family(replacement)}");
+            ScheduleHealthTick(TimeSpan.FromSeconds(1));
         }
         catch (Exception exception)
         {
@@ -960,7 +1134,7 @@ public sealed class TunnelService : VpnService
                 NodeStore.ServiceKey(ActiveService),
                 DateTime.UtcNow,
                 NodeStore.Settings.ConnectOnlyMine,
-                filter: node => avoid is null || node.Id != avoid.Id)
+                filter: node => (avoid is null || node.Id != avoid.Id) && !IsTried(node.Tag))
             .FirstOrDefault();
         if (candidate is null)
         {
@@ -1036,6 +1210,9 @@ public sealed class TunnelService : VpnService
             LastError = null;
             LastTunDenied = false;
             _tunDenied = false;
+            // Тестовый туннель отсева не «подключается» для пользователя: проверять
+            // и подтверждать его через health-check нельзя (его проверяет сам сервис отсева).
+            _confirmed = _testTunnel;
             State = TunnelState.Starting;
             RefreshNotification();
             TunnelWidget.Update(this);
@@ -1772,6 +1949,8 @@ public sealed class TunnelService : VpnService
         }
 
         _tunDescriptor = null;
+        _confirmed = false;
+        ClearTried();
         State = TunnelState.Stopped;
         // LastError не сбрасываем: StopTunnel вызывается и из OnDestroy после неудачного
         // старта (StopSelf), и экраны должны увидеть причину. Сбрасывается при новом

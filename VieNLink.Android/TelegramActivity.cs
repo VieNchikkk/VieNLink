@@ -472,6 +472,7 @@ public sealed class TelegramActivity : BaseActivity
                 using var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret);
                 await api.SelectAsync(SingBoxConfigBuilder.SelectorTag, node.Tag, cts.Token);
                 TunnelService.UpdateNodeLabel(node.DisplayDelay);
+                TunnelService.NotifyNodeSwitched();
                 SetStatus("Telegram через сервер: переключено · " + node.DisplayDelay);
                 return;
             }
@@ -502,6 +503,7 @@ public sealed class TelegramActivity : BaseActivity
                 return;
             }
 
+            TunnelService.EndTestTunnel();
             VpnStarter.Start(this, config);
             SetStatus("Telegram через сервер: туннель запускается");
         }
@@ -551,6 +553,7 @@ public sealed class TelegramActivity : BaseActivity
                 return;
             }
 
+            TunnelService.EndTestTunnel();
             VpnStarter.Start(this, _pendingConfig);
             SetStatus("Telegram через сервер: туннель запускается");
         }

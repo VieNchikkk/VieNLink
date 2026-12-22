@@ -1278,11 +1278,16 @@ internal static class NodeStore
             .ToList();
     }
 
-    private static ProxyNode? BestVerified(ProxyNode? fallback = null)
+    private static ProxyNode? BestVerified(ProxyNode? fallback = null, Func<ProxyNode, bool>? filter = null)
     {
         var settings = Settings;
         var now = DateTime.UtcNow;
         var ranked = RankedVerified();
+        if (filter is not null)
+        {
+            ranked = ranked.Where(filter).ToList();
+        }
+
         var usable = ranked
             .Where(node => NodeAvailability.IsUsable(
                 node, NetworkProfile.WorkingRecheckMinutes, settings.ConnectOnlyMine, now))
@@ -1292,7 +1297,7 @@ internal static class NodeStore
         return quick ?? usable.FirstOrDefault()
             // Свежих нет, но счётчики показывают рабочих: не отвечаем «серверов нет».
             ?? ranked.FirstOrDefault(node => IsCountableNow(node, settings.ConnectOnlyMine, now))
-            ?? fallback;
+            ?? (fallback is not null && (filter is null || filter(fallback)) ? fallback : null);
     }
 
     /// <summary>
@@ -1300,7 +1305,8 @@ internal static class NodeStore
     /// доменов, затем самый быстрый. Задержка null означает недавний провал
     /// (см. <c>NodeHealth</c>), поэтому такие серверы не берём. null — здоровых нет.
     /// </summary>
-    private static ProxyNode? PickAutoNode(ProxyNode? selected, QuickService? preferService = null)
+    private static ProxyNode? PickAutoNode(ProxyNode? selected, QuickService? preferService = null,
+        Func<ProxyNode, bool>? filter = null)
     {
         // Автоподключение и пересборка после сбоя остаются в выбранном сервисе:
         // сначала сервер, открывающий его, и только потом общий «лучший».
@@ -1310,7 +1316,8 @@ internal static class NodeStore
                     _snapshot,
                     ServiceKey(wanted),
                     DateTime.UtcNow,
-                    Settings.ConnectOnlyMine)
+                    Settings.ConnectOnlyMine,
+                    filter: filter)
                 .FirstOrDefault(node => OpenedFor(node, wanted));
             if (preferred is not null)
             {
@@ -1318,7 +1325,7 @@ internal static class NodeStore
             }
         }
 
-        return BestVerified(selected);
+        return BestVerified(selected, filter);
     }
 
     /// <summary>
@@ -1444,6 +1451,23 @@ internal static class NodeStore
     {
         await Task.Run(() => EnsureLoaded(), cancellationToken);
 
+        // Свежий рабочий сервер (проверен только что) не гоняем через :probe перед
+        // подключением: проверка добавляла 5–10 секунд к каждому нажатию кнопки сервиса.
+        // Живость всё равно подтверждается через туннель сразу после запуска
+        // (TunnelService.HealthTickAsync), и мёртвый сервер переключается за секунды,
+        // а не через три провала по 90 секунд.
+        if (service is { } wantedFast)
+        {
+            var fresh = PickForService(wantedFast, avoidId);
+            if (fresh is not null && NodeAvailability.IsUsable(
+                    fresh, NetworkProfile.WorkingRecheckMinutes, Settings.ConnectOnlyMine, DateTime.UtcNow))
+            {
+                Select(fresh);
+                progress?.Report($"Свежий сервер · {fresh.DisplayDelay}");
+                return fresh;
+            }
+        }
+
         // Снимок и отбор кандидатов — в фоне: сортировка тысяч серверов на UI-потоке
         // давала ANR при нажатии кнопок сервисов.
         var unique = await Task.Run(() =>
@@ -1562,7 +1586,8 @@ internal static class NodeStore
     public static string? BuildTunnelConfig(
         out string? error,
         bool preferWorking = false,
-        QuickService? preferService = null)
+        QuickService? preferService = null,
+        Func<ProxyNode, bool>? filter = null)
     {
         EnsureLoaded();
 
@@ -1570,9 +1595,11 @@ internal static class NodeStore
 
         // Автозапуск: прежний выбор мог умереть, пока телефон был выключен. Рабочим
         // считаем только сервер с задержкой и без провалов; иначе оставляем как есть.
+        // filter нужен health-check: при пересборке после провала не выбирать снова
+        // серверы, которые уже не ответили в этой попытке подключения.
         if (preferWorking)
         {
-            var auto = PickAutoNode(selected, preferService);
+            var auto = PickAutoNode(selected, preferService, filter);
             if (auto is not null && (selected is null || auto.Id != selected.Id))
             {
                 AppLog.Write("android", "Автоподключение: выбран рабочий сервер " + auto.Name);

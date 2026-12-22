@@ -128,6 +128,11 @@ internal static class RejectedBootCheckService
                 return;
             }
 
+            // Туннель поднимается для проверки отсева, а не для пользователя:
+            // health-check/подтверждение подключения не должны его перехватывать
+            // и пересобирать конфиг под выбранный сервер.
+            TunnelService.BeginTestTunnel();
+
             // Первыми берём те, что давно не пробовали: иначе каждый запуск проверял бы
             // одни и те же 4 верхние записи отсева, а остальные не проверялись бы никогда.
             var items = RejectedNodeStore.Load()
@@ -278,6 +283,8 @@ internal static class RejectedBootCheckService
                 await WaitForStateAsync(
                     TunnelState.Stopped, TimeSpan.FromSeconds(12), CancellationToken.None).ConfigureAwait(false);
             }
+
+            TunnelService.EndTestTunnel();
 
             if (previous is not null)
             {

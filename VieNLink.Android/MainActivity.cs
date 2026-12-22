@@ -1231,19 +1231,23 @@ public sealed partial class MainActivity : BaseActivity
         var state = TunnelService.State;
         var running = state == TunnelState.Running;
         var serviceStarting = state == TunnelState.Starting;
+        // TUN уже поднят, но через выбранный сервер ещё не прошёл проверочный запрос:
+        // для человека это ещё «подключаюсь», а не «подключено».
+        var verifying = running && !TunnelService.IsBypassMode && !TunnelService.IsConfirmed;
         // Пока идёт поиск и проверка сервера служба ещё не запущена — для человека это тоже «подключаюсь».
-        var connecting = serviceStarting || _connecting;
+        var connecting = serviceStarting || _connecting || verifying;
         var bypass = TunnelService.IsBypassMode;
         RefreshBypassState(bypass, running && !bypass);
 
         SetText(_statusText, running
-            ? bypass ? "TUN-обход (бета)" : "Подключено"
+            ? bypass ? "TUN-обход (бета)" : verifying ? "Проверяю сервер…" : "Подключено"
             : connecting
                 ? bypass ? "Запускаю TUN-обход (бета)…" : "Подключаюсь…"
                 : "VPN отключён");
         if (_stateDot is not null)
         {
-            SetTextColor(_stateDot, running ? P.Positive : connecting ? P.Warning : P.Muted);
+            SetTextColor(_stateDot,
+                running && !verifying ? P.Positive : connecting ? P.Warning : P.Muted);
         }
 
         if (_disconnect is not null)
@@ -2001,6 +2005,7 @@ public sealed partial class MainActivity : BaseActivity
                 await api.SelectAsync(SingBoxConfigBuilder.SelectorTag, next.Tag, CancellationToken.None);
                 NodeStore.Select(next);
                 TunnelService.UpdateNodeLabel(next.DisplayDelay);
+                TunnelService.NotifyNodeSwitched();
                 _speedMeasured = false;
                 ShowHeaderDetail("Сервер переключён · " + next.DisplayDelay, 10);
                 Ui.Toast(this, "Сервер переключён · " + next.DisplayDelay);
@@ -2125,6 +2130,7 @@ public sealed partial class MainActivity : BaseActivity
                 using var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret);
                 await api.SelectAsync(SingBoxConfigBuilder.SelectorTag, node.Tag, cts.Token);
                 TunnelService.UpdateNodeLabel(node.DisplayDelay);
+                TunnelService.NotifyNodeSwitched();
                 _activeService = service;
                 ReportConnect($"{name}: подключено · {node.DisplayDelay}");
                 Ui.Toast(this, $"{name}: подключено · {node.DisplayDelay}");
@@ -2278,6 +2284,8 @@ public sealed partial class MainActivity : BaseActivity
             return;
         }
 
+        // Подключение из интерфейса — точно не тестовый туннель фоновой проверки отсева.
+        TunnelService.EndTestTunnel();
         VpnStarter.Start(this, config);
         ScheduleHeaderRefresh();
         ScheduleExitProbe();

@@ -932,6 +932,7 @@ public sealed class RejectedActivity : BaseActivity
         _upBytes = 0;
         _autoReturnedNodeId = null;
         _connectedReturned = false;
+        TunnelService.EndTestTunnel();
         VpnStarter.Start(this, _pendingConfig);
         _pendingConfig = null;
         _pendingNode = null;
