@@ -13,8 +13,8 @@
     При смене версии обязательно обновите VieNLinkVersionCode: он должен только расти.
   -->
   <PropertyGroup>
-    <VieNLinkVersion>1.3.99</VieNLinkVersion>
-    <VieNLinkVersionCode>10399</VieNLinkVersionCode>
+    <VieNLinkVersion>1.4.0</VieNLinkVersion>
+    <VieNLinkVersionCode>10400</VieNLinkVersionCode>
     <VieNLinkIsBeta>true</VieNLinkIsBeta>
   </PropertyGroup>
 </Project>

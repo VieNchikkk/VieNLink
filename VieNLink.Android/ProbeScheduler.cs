@@ -147,9 +147,15 @@ internal static class ProbeScheduler
                     newOnly: true,
                     sourceScore: node => NodeFailover.BestSourceScore(sourceScores, node.SourceName))
                 .ConfigureAwait(false);
-            if (!string.Equals(summary.Error, ProbeClient.BusyError, StringComparison.Ordinal))
+            if (string.Equals(summary.Error, ProbeClient.BusyError, StringComparison.Ordinal))
             {
-                // Если :probe был занят, поиск не сдвигаем: попробуем в следующем такте.
+                // :probe был занят: не сдвигаем окно поиска и явно повторим в следующем
+                // такте, даже если квота уже полная (иначе запрос после обновления
+                // источников терялся до следующего 10-минутного окна).
+                _searchNow = true;
+            }
+            else
+            {
                 _lastSearchUtc = now;
             }
 

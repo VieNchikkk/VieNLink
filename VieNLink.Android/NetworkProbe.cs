@@ -261,12 +261,15 @@ internal static class NetworkProbe
             return false;
         }
 
-        var urls = new List<string>();
+        // В режиме «только сайты из списка» остальные адреса идут напрямую:
+        // их успех ничего не говорит о выбранном сервере. Поэтому при заданном
+        // preferredUrl проверяем только его, без запасных адресов.
         if (!string.IsNullOrWhiteSpace(preferredUrl))
         {
-            urls.Add(preferredUrl);
+            return await HasRealTrafficFromUrlAsync(preferredUrl, cancellationToken).ConfigureAwait(false);
         }
 
+        var urls = new List<string>();
         if (preferYouTube)
         {
             urls.Add("https://www.youtube.com/");
@@ -282,42 +285,53 @@ internal static class NetworkProbe
 
         foreach (var url in urls)
         {
-            try
+            if (await HasRealTrafficFromUrlAsync(url, cancellationToken).ConfigureAwait(false))
             {
-                var client = Client(throughTunnel: true);
-                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                limit.CancelAfter(TimeSpan.FromSeconds(5));
-                using var response = await client.GetAsync(
-                    url, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Один адрес через mixed-порт: прочитать хотя бы 256 байт тела за 5 секунд.</summary>
+    private static async Task<bool> HasRealTrafficFromUrlAsync(string url, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var client = Client(throughTunnel: true);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(TimeSpan.FromSeconds(5));
+            using var response = await client.GetAsync(
+                url, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+            var buffer = new byte[4096];
+            long total = 0;
+            while (total < 1024)
+            {
+                var read = await stream.ReadAsync(buffer, 0, buffer.Length, limit.Token).ConfigureAwait(false);
+                if (read == 0)
                 {
-                    continue;
+                    break;
                 }
 
-                await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
-                var buffer = new byte[4096];
-                long total = 0;
-                while (total < 1024)
+                total += read;
+                if (total >= 256)
                 {
-                    var read = await stream.ReadAsync(buffer, 0, buffer.Length, limit.Token).ConfigureAwait(false);
-                    if (read == 0)
-                    {
-                        break;
-                    }
-
-                    total += read;
-                    if (total >= 256)
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
-            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
-                                                  or OperationCanceledException or ObjectDisposedException
-                                                  or System.IO.IOException)
-            {
-                // Этот адрес не отдал данные — пробуем следующий.
-            }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
+                                              or OperationCanceledException or ObjectDisposedException
+                                              or System.IO.IOException)
+        {
+            // Адрес не отдал данные — проверка не пройдена.
         }
 
         return false;
