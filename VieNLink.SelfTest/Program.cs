@@ -149,6 +149,16 @@ internal static class Program
             case "export":
                 await RunExportAsync();
                 break;
+            case "updatesig":
+                if (args.Length < 2)
+                {
+                    Console.WriteLine("Использование: updatesig <path>");
+                    return 2;
+                }
+
+                Check(AppUpdateService.IsTrustedSignedFile(args[1]),
+                    "подпись файла сделана ключом VieNLink: " + Path.GetFileName(args[1]));
+                break;
             case "statuslogic":
                 await RunStatusLogicAsync();
                 break;
@@ -2862,6 +2872,23 @@ internal static class Program
         Check(clashNodes.Count == 2 && clashNodes[0].OutboundJson.Contains("\"ws\"", StringComparison.Ordinal), "Clash YAML: websocket и Host");
         Check(clashNodes.Count == 2 && clashNodes[1].Protocol == "shadowsocks", "Clash YAML: shadowsocks");
 
+        // Reality без client-fingerprint: раньше query["fp"] ??= "chrome" бросал
+        // KeyNotFoundException и ронял разбор всего Clash-списка.
+        var clashReality = "proxies:\n" +
+                           "  - name: \"REALITY без fp\"\n" +
+                           "    type: vless\n" +
+                           "    server: 1.2.3.4\n" +
+                           "    port: 443\n" +
+                           "    uuid: 11111111-2222-3333-4444-555555555555\n" +
+                           "    tls: true\n" +
+                           "    servername: www.microsoft.com\n" +
+                           "    reality-opts:\n" +
+                           "      public-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n" +
+                           "      short-id: ab\n";
+        var realityNodes = SubscriptionParser.Parse(clashReality, "clash");
+        Check(realityNodes.Count == 1 && realityNodes[0].OutboundJson.Contains("chrome", StringComparison.Ordinal),
+            "Clash YAML: Reality без client-fingerprint получает fp=chrome без исключения");
+
         Check(SubscriptionParser.ParseUserInfo(new[] { "upload=1000000; download=2000000; total=100000000000; expire=1800000000" }) is not null,
             "заголовок subscription-userinfo");
 
@@ -3830,28 +3857,38 @@ internal static class Program
         Check(youtubeRank[0].Tag == "youtube-fast", "переключение: YouTube первым для YouTube");
         Check(youtubeRank[1].Tag == "telegram-fast", "переключение: затем лучший из других сервисов");
 
+        // С 1.3.87 GooglevideoOk=false не штрафуется (проба CDN ненадёжна): качество
+        // YouTube определяется задержкой страницы YouTube и измеренной задержкой видео-CDN.
         var qualitySlow = RankNode("quality-slow", 215, youtube: true);
         qualitySlow.OpenDomains = 2;
-        qualitySlow.YoutubeDelayMs = 215;
+        qualitySlow.YoutubeDelayMs = 150; // 4 звезды
         qualitySlow.GooglevideoOk = true;
         var lowQualityFast = RankNode("low-quality-fast", 100, youtube: true);
-        lowQualityFast.YoutubeDelayMs = 100;
-        lowQualityFast.GooglevideoOk = false;
+        lowQualityFast.YoutubeDelayMs = 250; // 3 звезды, несмотря на меньший общий пинг
+        lowQualityFast.GooglevideoOk = true;
         var qualityRank = NodeFailover.Rank(new[] { lowQualityFast, qualitySlow }, "youtube", nowForRank, onlyMine: false);
         Check(qualityRank[0].Tag == "quality-slow",
-            "переключение: сервер с 3 звёздами важнее более быстрого с 2 звёздами");
+            "переключение: качество YouTube важнее общего пинга (4 звезды против 3)");
+
+        var noVideoFast = RankNode("no-video-fast", 100, youtube: true);
+        noVideoFast.YoutubeDelayMs = 60;
+        noVideoFast.GooglevideoOk = false;
+        Check(NodeRanking.ServiceQualityStars(noVideoFast, "youtube") == 5,
+            "оценка YouTube: GooglevideoOk=false не штрафуется");
 
         // Сервисное качество: YouTube оценивается по YouTube и видео-CDN, Telegram и
         // Discord — по своим задержкам, а не по общему пингу/чужим доменам.
         var ytFull = RankNode("yt-full-video", 250, youtube: true);
-        ytFull.YoutubeDelayMs = 250;
+        ytFull.YoutubeDelayMs = 150; // 4 звезды
         ytFull.GooglevideoOk = true;
         var ytNoVideo = RankNode("yt-no-video", 100, youtube: true);
-        ytNoVideo.YoutubeDelayMs = 100;
+        ytNoVideo.YoutubeDelayMs = 250; // 3 звезды
         ytNoVideo.GooglevideoOk = false;
         var ytQualityRank = NodeFailover.Rank(new[] { ytNoVideo, ytFull }, "youtube", nowForRank, onlyMine: false);
         Check(ytQualityRank[0].Tag == "yt-full-video",
             "сортировка YouTube: качество YouTube важнее общего пинга");
+        Check(NodeRanking.ServiceQualityStars(ytNoVideo, "youtube") == 3,
+            "оценка YouTube: GooglevideoOk=false не снижает звёзды");
 
         var tgQuality = RankNode("tg-quality", 900, telegram: true);
         tgQuality.TelegramDelayMs = 50;

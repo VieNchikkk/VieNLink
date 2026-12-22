@@ -249,8 +249,12 @@ public partial class MainWindow
             return;
         }
 
+        // Один и тот же прокси мог оказаться и в рабочих, и в нерабочих строках
+        // (или прийти из двух источников): ToDictionary на дубликате Id падал
+        // с ArgumentException и срывал весь автосбор MTProto.
         var map = _mtprotoRows.Concat(_mtprotoDeadRows)
-            .ToDictionary(r => r.Proxy.Id, r => r.Proxy, StringComparer.OrdinalIgnoreCase);
+            .GroupBy(r => r.Proxy.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Proxy, StringComparer.OrdinalIgnoreCase);
         foreach (var proxy in incoming)
         {
             if (map.TryGetValue(proxy.Id, out var existing))

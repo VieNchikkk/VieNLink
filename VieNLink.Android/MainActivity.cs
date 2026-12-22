@@ -115,7 +115,9 @@ public sealed partial class MainActivity : BaseActivity
         }
 
         HandleImport(Intent);
+#if DEBUG
         HandleDebugCommands(Intent);
+#endif
         SelectTab(_tab);
 
         if (DeviceProfile.IsTelevision)
@@ -221,7 +223,9 @@ public sealed partial class MainActivity : BaseActivity
         }
 
         HandleImport(intent);
+#if DEBUG
         HandleDebugCommands(intent);
+#endif
         if (intent?.GetBooleanExtra("checkUpdate", false) == true)
         {
             UpdateCenter.StartLaunchCheck(this, force: true);
@@ -823,7 +827,7 @@ public sealed partial class MainActivity : BaseActivity
             ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         serviceRow2Layout.TopMargin = Ui.Dp(this, 6);
         AddWeighted(serviceRow2, ServiceHeaderButton(
-            tv ? "Zona" : Ui.IsCompactLayout ? "Универс." : "Универсальный",
+            tv ? "Zona" : DeviceProfile.IsTablet ? "Универсальный" : "Универс.",
             tv ? Resource.Drawable.ic_service_zona : Resource.Drawable.ic_service_universal,
             NodeStore.QuickService.Universal, P.Universal, P.UniversalSurface, out _universalCount),
             tv ? 0 : 8);
@@ -854,7 +858,7 @@ public sealed partial class MainActivity : BaseActivity
         }
 
         _addServerButton = Ui.Pill(this, P,
-            tv ? "Добавить сервер" : Ui.IsCompactLayout ? "Добавить" : "Добавить сервер",
+            tv ? "Добавить сервер" : DeviceProfile.IsTablet ? "Добавить сервер" : "Добавить",
             UiButtonKind.Accent, ShowAddServerDialog, Resource.Drawable.ic_add);
         CompactHeaderUtilityButton(_addServerButton);
         StyleHeaderAction(_addServerButton, P.Positive, filled: false);
@@ -1232,8 +1236,10 @@ public sealed partial class MainActivity : BaseActivity
         var running = state == TunnelState.Running;
         var serviceStarting = state == TunnelState.Starting;
         // TUN уже поднят, но через выбранный сервер ещё не прошёл проверочный запрос:
-        // для человека это ещё «подключаюсь», а не «подключено».
-        var verifying = running && !TunnelService.IsBypassMode && !TunnelService.IsConfirmed;
+        // для человека это ещё «подключаюсь», а не «подключено». Тестовый туннель
+        // фоновой проверки отсева тоже не показываем как «Подключено».
+        var verifying = running && !TunnelService.IsBypassMode &&
+                        (!TunnelService.IsConfirmed || TunnelService.IsTestTunnel);
         // Пока идёт поиск и проверка сервера служба ещё не запущена — для человека это тоже «подключаюсь».
         var connecting = serviceStarting || _connecting || verifying;
         var bypass = TunnelService.IsBypassMode;
@@ -2038,7 +2044,7 @@ public sealed partial class MainActivity : BaseActivity
 
             _speedMeasured = false;
             ShowHeaderDetail("Переключаю сервер…", 6);
-            StartWithConfig(config);
+            await StartWithConfigAsync(config);
         }
         catch (Exception exception)
         {
@@ -2060,8 +2066,7 @@ public sealed partial class MainActivity : BaseActivity
             return;
         }
 
-        if (RejectedCheckService.IsRunning || NodeTester.IsRunning ||
-            RejectedBootCheckService.IsRunning)
+        if (RejectedCheckService.IsRunning || NodeTester.IsRunning)
         {
             Ui.Toast(this, "Дождитесь окончания перепроверки отсева");
             return;
@@ -2070,9 +2075,13 @@ public sealed partial class MainActivity : BaseActivity
         _connecting = true;
         var cts = new CancellationTokenSource();
         _connectCts = cts;
+        // Ручное подключение важнее фоновой автопроверки отсева: с этого момента она
+        // не стартует, а уже идущая — отменяется и гасит свой тестовый туннель.
+        RejectedBootCheckService.BeginUserConnect();
         RefreshHeader();
         try
         {
+            await VpnStarter.WaitRejectedBootCheckAsync();
             // Кнопка сервиса — явное действие: снимаем прежнюю остановку поиска.
             ProbeClient.Resume();
             // Кэш читается в фоне: на холодном старте разбор тысяч серверов на UI-потоке
@@ -2152,7 +2161,7 @@ public sealed partial class MainActivity : BaseActivity
             _speedMeasured = false;
             _activeService = service;
             ReportConnect($"{name}: живой сервер · {node.DisplayDelay}");
-            StartWithConfig(config);
+            await StartWithConfigAsync(config);
         }
         catch (System.OperationCanceledException)
         {
@@ -2165,6 +2174,7 @@ public sealed partial class MainActivity : BaseActivity
         }
         finally
         {
+            RejectedBootCheckService.EndUserConnect();
             _connecting = false;
             _connectText = null;
             if (ReferenceEquals(_connectCts, cts))
@@ -2261,7 +2271,24 @@ public sealed partial class MainActivity : BaseActivity
         SetConnectionStatus(text);
     }
 
-    private void StartWithConfig(string config)
+    private async Task StartWithConfigAsync(string config)
+    {
+        // Ручное подключение не должно пересекаться с фоновой проверкой отсева:
+        // отменяем её, дожидаемся остановки её тестового туннеля и только потом
+        // запускаем свой. Флаг держится до перехода службы в «Подключаюсь…».
+        RejectedBootCheckService.BeginUserConnect();
+        try
+        {
+            await VpnStarter.WaitRejectedBootCheckAsync();
+            await StartWithConfigCoreAsync(config);
+        }
+        finally
+        {
+            RejectedBootCheckService.EndUserConnect();
+        }
+    }
+
+    private async Task StartWithConfigCoreAsync(string config)
     {
         _downBytes = 0;
         _upBytes = 0;
@@ -2287,6 +2314,7 @@ public sealed partial class MainActivity : BaseActivity
         // Подключение из интерфейса — точно не тестовый туннель фоновой проверки отсева.
         TunnelService.EndTestTunnel();
         VpnStarter.Start(this, config);
+        await VpnStarter.WaitForTunnelStartAsync();
         ScheduleHeaderRefresh();
         ScheduleExitProbe();
     }
@@ -2460,7 +2488,7 @@ public sealed partial class MainActivity : BaseActivity
             _activeService = null;
             ReportConnect($"{best.Server}:{best.Port} · {best.DisplayDelay}");
             Ui.Toast(this, $"Сервер добавлен · {best.DisplayDelay}");
-            StartWithConfig(built.Config);
+            await StartWithConfigAsync(built.Config);
         }
         catch (System.OperationCanceledException)
         {
@@ -2599,7 +2627,9 @@ public sealed partial class MainActivity : BaseActivity
                 return;
             }
 
-            VpnStarter.Start(this, _pendingConfig);
+            // Показываем запрос разрешения VPN — фоновая проверка отсева могла
+            // успеть стартовать: StartUserAsync снова её отменит и дождётся.
+            _ = VpnStarter.StartUserAsync(this, _pendingConfig);
             SetConnectionStatus("Подключаюсь…");
             ScheduleHeaderRefresh();
             ScheduleExitProbe();
@@ -2638,9 +2668,9 @@ public sealed partial class MainActivity : BaseActivity
         var recent = ProbeClient.ActivityText is not null;
         var completed = !manual && !running && (recent ||
             (_headerDetail is not null && DateTime.UtcNow < _headerDetailUntil));
+        var paused = ProbeClient.IsPaused;
         var off = NodeStore.Settings.AutomationPaused ||
-                  !NodeStore.Settings.IdleTestEnabled ||
-                  ProbeClient.IsPaused;
+                  !NodeStore.Settings.IdleTestEnabled;
 
         string text;
         Color tone;
@@ -2658,6 +2688,14 @@ public sealed partial class MainActivity : BaseActivity
         {
             text = "✓ ПРОВЕРКА ЗАВЕРШЕНА";
             tone = P.Positive;
+        }
+        else if (paused)
+        {
+            // Поиск остановлен кнопкой пользователя — это не то же самое, что
+            // выключенная в настройках автопроверка: не показываем «ВЫКЛ» рядом
+            // с зелёной кнопкой «Авто-проверка: вкл».
+            text = "○ ПОИСК ОСТАНОВЛЕН";
+            tone = P.MutedStrong;
         }
         else if (off)
         {
@@ -2945,6 +2983,10 @@ public sealed partial class MainActivity : BaseActivity
         return null;
     }
 
+#if DEBUG
+    // Отладочные команды для adb (--ez autoConnect true / --ez stopTunnel true).
+    // В release-сборке их нет: MainActivity экспортирована (launcher, vienlink://,
+    // ActionSend), и любое приложение могло бы дёргать VPN через эти extra.
     private void HandleDebugCommands(Intent? intent)
     {
         if (intent is null)
@@ -2955,7 +2997,7 @@ public sealed partial class MainActivity : BaseActivity
         if (intent.GetBooleanExtra("autoConnect", false))
         {
             AppLog.Write("android", "Отладка: автоподключение через ActionAuto");
-            VpnStarter.StartAuto(this);
+            _ = VpnStarter.StartUserAutoAsync(this);
         }
 
         if (intent.GetBooleanExtra("stopTunnel", false))
@@ -2963,6 +3005,7 @@ public sealed partial class MainActivity : BaseActivity
             VpnStarter.Stop(this);
         }
     }
+#endif
 
     private void OpenNodes()
     {

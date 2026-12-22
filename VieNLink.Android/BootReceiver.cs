@@ -36,7 +36,7 @@ public sealed class BootReceiver : BroadcastReceiver
             }
 
             AppLog.Write("android", "Автозапуск: поднимаю туннель после загрузки");
-            VpnStarter.StartPreferred(context);
+            _ = VpnStarter.StartPreferredAsync(context);
         }
         catch (Exception exception)
         {

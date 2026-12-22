@@ -1535,7 +1535,29 @@ internal static class NodeStore
         }
 
         progress?.Report($"Проверяю серверы перед подключением: {unique.Count}…");
-        var summary = await ProbeClient.RunAsync(unique, cancellationToken).ConfigureAwait(false);
+        // Проверка перед подключением не должна держать кнопку минутами: :probe может
+        // быть занят подтверждением провалов (наблюдалось ~75 с). Ждём не дольше
+        // 12 секунд, затем подключаемся по счётчику — живость подтвердит health-check
+        // через туннель (1.3.90), а проверка доработает в фоне.
+        var runTask = ProbeClient.RunAsync(unique, cancellationToken);
+        var finished = await Task.WhenAny(runTask, Task.Delay(TimeSpan.FromSeconds(12), cancellationToken))
+            .ConfigureAwait(false);
+        if (finished != runTask)
+        {
+            _ = runTask.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            var fallbackTimeout = service is { } wantedTimeout
+                ? PickForService(wantedTimeout, avoidId) ?? PickAnyForService(wantedTimeout, avoidId)
+                : Selected;
+            if (fallbackTimeout is not null)
+            {
+                Select(fallbackTimeout);
+                return fallbackTimeout;
+            }
+
+            return null;
+        }
+
+        var summary = await runTask.ConfigureAwait(false);
         if (summary.Error is not null && summary.Tested == 0)
         {
             // Проверка занята фоновой партией или процесс не поднялся: кнопка не должна

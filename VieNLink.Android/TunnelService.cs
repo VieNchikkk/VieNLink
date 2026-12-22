@@ -158,6 +158,12 @@ public sealed class TunnelService : VpnService
     public static bool IsConfirmed => _confirmed;
 
     /// <summary>
+    /// Туннель поднят фоновой проверкой отсева, а не пользователем: UI не должен
+    /// показывать такой туннель как «Подключено» и выбранный пользователем сервер.
+    /// </summary>
+    public static bool IsTestTunnel => _testTunnel;
+
+    /// <summary>
     /// Туннель поднят фоновой автопроверкой отсева (RejectedBootCheckService), а не
     /// пользователем: health-check/подтверждение подключения его не трогают и не
     /// пересобирают конфиг под выбранный сервер.
@@ -502,7 +508,7 @@ public sealed class TunnelService : VpnService
         var text = State == TunnelState.Running
             ? _bypassMode
                 ? _nodeLabel ?? "TUN-обход (бета)"
-                : !_confirmed
+                : !_confirmed || _testTunnel
                     ? "Проверяю сервер… " + (server ?? string.Empty)
                     : server ?? "Туннель работает"
             : _bypassMode
@@ -1197,6 +1203,9 @@ public sealed class TunnelService : VpnService
     {
         try
         {
+            // Секрет Clash API случаен на процесс; если служба перезапущена системой
+            // с прежним конфигом из Intent — синхронизируем секрет с ядром.
+            CoreRuntime.AdoptSecretFromConfig(configJson);
             _lastConfigJson = configJson;
 
             // TUN-обход и прокси-сервер взаимоисключающие: при обычном подключении форвардер

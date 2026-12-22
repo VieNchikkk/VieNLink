@@ -344,6 +344,15 @@ public partial class MainWindow
                     }
                 }
 
+                // Зеркала (ghfast.top, gh-proxy.com) — сторонние: без проверки подписи
+                // подменённый установщик запустился бы с правами пользователя.
+                if (!AppUpdateService.IsTrustedSignedFile(target))
+                {
+                    TryDelete(target);
+                    throw new InvalidDataException(
+                        "Скачанный установщик не подписан ключом VieNLink — файл отклонён.");
+                }
+
                 downloadError = null;
                 break;
             }
@@ -353,7 +362,7 @@ public partial class MainWindow
                 throw;
             }
             catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
-                                                 or IOException)
+                                                 or IOException or InvalidDataException)
             {
                 downloadError = exception;
                 TryDelete(target);

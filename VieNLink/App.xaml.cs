@@ -92,14 +92,16 @@ public partial class App : Application
         AppLog.Write("app", "Запуск " + AppInfo.DisplayName);
         base.OnStartup(e);
 
+        // Окно создаём только для первого экземпляра. Раньше StartupUri в App.xaml
+        // создавал MainWindow и во втором экземпляре (после Shutdown()): тот успевал
+        // запустить загрузку источников без SecretProtector и писал в журнал
+        // «Шифрование секретов недоступно» / «Не удалось сохранить sources.dat».
+        var main = new MainWindow();
+        MainWindow = main;
+        main.Show();
+
         // Локальный канал для отдельного приложения «VieNLink Браузер»: состояние и команды VPN.
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (MainWindow is MainWindow main)
-            {
-                VpnPipeServer.Start(main);
-            }
-        }, DispatcherPriority.ApplicationIdle);
+        VpnPipeServer.Start(main);
     }
 
     protected override void OnExit(ExitEventArgs e)

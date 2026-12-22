@@ -503,8 +503,7 @@ public sealed class TelegramActivity : BaseActivity
                 return;
             }
 
-            TunnelService.EndTestTunnel();
-            VpnStarter.Start(this, config);
+            await VpnStarter.StartUserAsync(this, config);
             SetStatus("Telegram через сервер: туннель запускается");
         }
         catch (System.OperationCanceledException)
@@ -553,8 +552,7 @@ public sealed class TelegramActivity : BaseActivity
                 return;
             }
 
-            TunnelService.EndTestTunnel();
-            VpnStarter.Start(this, _pendingConfig);
+            _ = VpnStarter.StartUserAsync(this, _pendingConfig);
             SetStatus("Telegram через сервер: туннель запускается");
         }
         else

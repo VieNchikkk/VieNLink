@@ -18,7 +18,38 @@ internal static class CoreRuntime
 
     public static int ApiPort { get; private set; } = 20801;
 
-    public static string ApiSecret { get; private set; } = "vienlink";
+    /// <summary>
+    /// Пароль Clash API. Случайный на процесс: статический «vienlink» из исходников
+    /// позволял любому приложению на устройстве управлять селектором через localhost.
+    /// </summary>
+    public static string ApiSecret { get; private set; } = Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// Служба могла быть перезапущена системой с уже готовым конфигом из Intent:
+    /// берём секрет из конфига, чтобы ClashApiClient совпал с ядром.
+    /// </summary>
+    public static void AdoptSecretFromConfig(string configJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(configJson);
+            if (document.RootElement.TryGetProperty("experimental", out var experimental) &&
+                experimental.TryGetProperty("clash_api", out var clashApi) &&
+                clashApi.TryGetProperty("secret", out var secret) &&
+                secret.ValueKind == JsonValueKind.String &&
+                secret.GetString() is { Length: > 0 } value)
+            {
+                lock (Gate)
+                {
+                    ApiSecret = value;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Конфиг без clash_api или нечитаемый JSON — оставляем текущий секрет.
+        }
+    }
 
     /// <summary>Процесс :probe — отдельное ядро со своими портами и папкой кэша.</summary>
     public static bool IsProbeProcess { get; private set; }
@@ -123,7 +154,13 @@ internal static class CoreRuntime
                 TempPath = tempPath,
                 FixAndroidStack = true,
                 CommandServerListenPort = 0,
+                // Debug-логи ядра забивают logcat доменами пользователя и жгут CPU/батарею;
+                // для диагностики их можно включить в Debug-сборке.
+#if DEBUG
                 Debug = true,
+#else
+                Debug = false,
+#endif
             };
 
             Libbox.Libbox.Setup(options);

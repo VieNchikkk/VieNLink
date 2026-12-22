@@ -67,7 +67,7 @@ public sealed class TunnelWidget : AppWidgetProvider
         var status = bypass
             ? running ? "TUN-обход (бета)" : "Запускаю TUN-обход (бета)…"
             : running
-                ? TunnelService.IsConfirmed
+                ? TunnelService.IsConfirmed && !TunnelService.IsTestTunnel
                     ? "Подключено · " + server
                     : "Проверяю сервер… · " + server
                 : state == TunnelState.Starting

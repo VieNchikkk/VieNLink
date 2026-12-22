@@ -209,6 +209,23 @@ internal static class UpdateCenter
             UpdateNotifier.Progress(activity, release, 0);
             var downloaded = await AndroidUpdate.DownloadAsync(
                 release, path, progress, CancellationToken.None).ConfigureAwait(false);
+            // SHA-256 приходит с того же зеркала, что и APK; подпись — нет:
+            // без неё установка чужого APK невозможна даже при подмене обоих файлов.
+            if (!ApkSignatureVerifier.HasSameSigner(activity, downloaded))
+            {
+                try
+                {
+                    File.Delete(downloaded);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Write("update", "Не удалось удалить APK с чужой подписью", exception);
+                }
+
+                throw new InvalidDataException(
+                    "Подпись скачанного APK не совпадает с установленным VieNLink — файл отклонён.");
+            }
+
             WriteCacheMarker(release, downloaded);
             UpdateNotifier.Done(activity, release, downloaded);
             Report(activity, status, $"Версия {release.Tag} скачана.");

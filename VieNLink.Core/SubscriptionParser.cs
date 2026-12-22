@@ -548,7 +548,12 @@ internal static class SubscriptionParser
                 query["sid"] = shortId;
             }
 
-            query["fp"] ??= "chrome";
+            // Индексатор Dictionary бросает KeyNotFoundException, если ключа ещё нет:
+            // ??= на нём падал на каждом Reality-прокси без client-fingerprint.
+            if (!query.ContainsKey("fp"))
+            {
+                query["fp"] = "chrome";
+            }
         }
 
         if (ws is not null)

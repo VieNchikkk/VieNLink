@@ -30,10 +30,47 @@ internal static class VpnStarter
         StartForeground(context, new Intent(context, typeof(TunnelService)).SetAction(TunnelService.ActionAuto));
 
     /// <summary>
+    /// Пользовательский запуск сервера: сначала останавливает и дожидается фоновую
+    /// проверку отсева, чтобы она не перехватила туннель и не погасила его в конце.
+    /// </summary>
+    public static async Task StartUserAsync(Context context, string configJson)
+    {
+        RejectedBootCheckService.BeginUserConnect();
+        try
+        {
+            await WaitRejectedBootCheckAsync().ConfigureAwait(false);
+            TunnelService.EndTestTunnel();
+            Start(context, configJson);
+            await WaitForTunnelStartAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            RejectedBootCheckService.EndUserConnect();
+        }
+    }
+
+    /// <summary>Пользовательский автозапуск (плитка, --ez autoConnect, после перезагрузки).</summary>
+    public static async Task StartUserAutoAsync(Context context)
+    {
+        RejectedBootCheckService.BeginUserConnect();
+        try
+        {
+            await WaitRejectedBootCheckAsync().ConfigureAwait(false);
+            TunnelService.EndTestTunnel();
+            StartAuto(context);
+            await WaitForTunnelStartAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            RejectedBootCheckService.EndUserConnect();
+        }
+    }
+
+    /// <summary>
     /// Включение «как в прошлый раз»: если последним был TUN-обход — поднимаем его
     /// с пресетом текущей сети, иначе обычное подключение к серверу.
     /// </summary>
-    public static void StartPreferred(Context context)
+    public static async Task StartPreferredAsync(Context context)
     {
         if (AndroidSettingsStore.Current.LastRunWasBypass)
         {
@@ -44,7 +81,30 @@ internal static class VpnStarter
             return;
         }
 
-        StartAuto(context);
+        await StartUserAutoAsync(context).ConfigureAwait(false);
+    }
+
+    /// <summary>Ждёт завершения фоновой проверки отсева и гасит её тестовый туннель.</summary>
+    internal static async Task WaitRejectedBootCheckAsync()
+    {
+        if (RejectedBootCheckService.IsRunning)
+        {
+            // Внутри проверка останавливает свой TUN и ждёт до 12 с; даём запас.
+            await RejectedBootCheckService.CancelAndWaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Ждёт, пока служба перейдёт из Stopped в Starting/Running: пока идёт этот
+    /// переход, фоновая проверка отсева уже не должна успеть стартовать.
+    /// </summary>
+    internal static async Task WaitForTunnelStartAsync()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (TunnelService.State == TunnelState.Stopped && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(25).ConfigureAwait(false);
+        }
     }
 
     /// <summary>TUN-обход без сервера: служба поднимет форвардер и TUN-конфиг.</summary>

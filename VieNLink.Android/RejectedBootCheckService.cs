@@ -21,12 +21,35 @@ internal static class RejectedBootCheckService
     private static readonly object CancelGate = new();
     private static int _done;
     private static int _running;
+    private static int _userConnect;
     private static CancellationTokenSource? _runCts;
     private static bool _otherVpnDeferred;
     /// <summary>До этого времени не пытаемся поднять TUN: слот был занят чужим VPN.</summary>
     private static DateTime _otherVpnRetryUtc = DateTime.MinValue;
 
     public static bool IsRunning => Volatile.Read(ref _running) == 1;
+
+    /// <summary>
+    /// Пользователь запускает своё подключение (кнопка сервиса, «Сменить сервер»,
+    /// экран отсева, Telegram): фоновая проверка отсева не должна ни начинаться,
+    /// ни продолжать поднимать тестовый VPN — иначе она перехватит пользовательский
+    /// туннель, а его остановка в конце проверки погасит уже подключённый VPN.
+    /// </summary>
+    private static bool IsUserConnectActive => Volatile.Read(ref _userConnect) > 0;
+
+    public static void BeginUserConnect()
+    {
+        Interlocked.Increment(ref _userConnect);
+        CancelIfRunning();
+    }
+
+    public static void EndUserConnect()
+    {
+        if (Interlocked.Decrement(ref _userConnect) < 0)
+        {
+            Interlocked.Exchange(ref _userConnect, 0);
+        }
+    }
 
     /// <summary>Прервать фоновую проверку отсева (например, пользователь запустил подбор TUN).</summary>
     public static void CancelIfRunning()
@@ -67,7 +90,7 @@ internal static class RejectedBootCheckService
 
     public static async Task RunAsync(Android.Content.Context context)
     {
-        if (Volatile.Read(ref _done) == 1)
+        if (Volatile.Read(ref _done) == 1 || IsUserConnectActive)
         {
             return;
         }
@@ -108,10 +131,11 @@ internal static class RejectedBootCheckService
                 return;
             }
 
-            // Обычный VPN уже поднят — не трогаем его. Проверка отсева в этом случае
-            // доступна вручную через отдельный :probe на экране отсева.
-            if (TunnelService.IsBypassMode ||
-                TunnelService.State == TunnelState.Running ||
+            // Обычный VPN уже поднят (или запускается) — не трогаем его. Проверка отсева
+            // в этом случае доступна вручную через отдельный :probe на экране отсева.
+            if (IsUserConnectActive ||
+                TunnelService.IsBypassMode ||
+                TunnelService.State != TunnelState.Stopped ||
                 CoreRuntime.IsRunning)
             {
                 return;
@@ -144,6 +168,7 @@ internal static class RejectedBootCheckService
             foreach (var item in items)
             {
                 if (token.IsCancellationRequested ||
+                    IsUserConnectActive ||
                     BlockedByTunBypass ||
                     TunnelService.IsBypassMode ||
                     TunnelService.State != TunnelState.Stopped ||
@@ -173,6 +198,12 @@ internal static class RejectedBootCheckService
                     tunnel,
                     dnsThroughProxy: false,
                     explicitDns: true);
+                if (token.IsCancellationRequested || IsUserConnectActive)
+                {
+                    loopDone = false;
+                    break;
+                }
+
                 NodeStore.Select(node, persist: false);
                 testNode = node;
                 VpnStarter.Start(context, config);
@@ -345,6 +376,7 @@ internal static class RejectedBootCheckService
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 if (cancellationToken.IsCancellationRequested ||
+                    IsUserConnectActive ||
                     BlockedByTunBypass)
                 {
                     return false;
@@ -390,7 +422,7 @@ internal static class RejectedBootCheckService
                 return false;
             }
 
-            if (cancellationToken.IsCancellationRequested)
+            if (cancellationToken.IsCancellationRequested || IsUserConnectActive)
             {
                 return false;
             }

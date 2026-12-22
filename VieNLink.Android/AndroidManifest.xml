@@ -27,6 +27,20 @@
                android:supportsRtl="true"
                android:usesCleartextTraffic="false">
 
+    <!-- Android 14+: подтип foreground-службы specialUse для VPN-туннеля. Полное
+         объявление повторяет атрибуты [Service]/[IntentFilter] из TunnelService.cs:
+         манифест-мердж заменяет сгенерированный элемент ручным, поэтому здесь указаны
+         exported, permission, foregroundServiceType и intent-filter VpnService. -->
+    <service android:name="crc64701940d33722e542.TunnelService"
+             android:exported="true"
+             android:permission="android.permission.BIND_VPN_SERVICE"
+             android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="VPN tunnel" />
+      <intent-filter>
+        <action android:name="android.net.VpnService" />
+      </intent-filter>
+    </service>
+
     <!-- Виджет главного экрана: состояние и кнопки «Лучший»/«Отключить». -->
     <receiver android:name="com.vienlink.app.TunnelWidget" android:exported="false">
       <intent-filter>

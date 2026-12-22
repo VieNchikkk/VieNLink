@@ -857,8 +857,7 @@ public sealed class RejectedActivity : BaseActivity
             return;
         }
 
-        if (RejectedCheckService.IsRunning || NodeTester.IsRunning ||
-            RejectedBootCheckService.IsRunning)
+        if (RejectedCheckService.IsRunning || NodeTester.IsRunning)
         {
             SetStatus("Дождитесь окончания перепроверки отсева");
             return;
@@ -927,13 +926,15 @@ public sealed class RejectedActivity : BaseActivity
             return;
         }
 
+        var config = _pendingConfig;
         _connectedNode = _pendingNode;
         _downBytes = 0;
         _upBytes = 0;
         _autoReturnedNodeId = null;
         _connectedReturned = false;
-        TunnelService.EndTestTunnel();
-        VpnStarter.Start(this, _pendingConfig);
+        // Пользовательское подключение из отсева: отменяем фоновую автопроверку
+        // отсева и дожидаемся её тестового туннеля, иначе она погасит наш VPN.
+        _ = VpnStarter.StartUserAsync(this, config);
         _pendingConfig = null;
         _pendingNode = null;
         SetStatus("Запускаю VPN…");

@@ -3,7 +3,9 @@ using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace VieNLink;
 
@@ -14,6 +16,18 @@ namespace VieNLink;
 internal static class SingBoxCore
 {
     public const string Version = "1.14.4";
+
+    /// <summary>
+    /// Контрольные суммы проверенных zip-архивов ядра (SHA-256). Зеркала — сторонние
+    /// прокси: без этой проверки подменённый sing-box.exe запустился бы с первого
+    /// же `VerifyAsync`. Для новых версий хэш берётся из digest ассета GitHub API.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> KnownZipSha256 =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["1.14.4"] = "99185D75D314A07DBBA4A130C8AD986CBEB629A07927975636B341CA61F991DF",
+            ["1.14.10"] = "D7511909646E200C4E37CA518755D9C111D890EB41DB7314E88C92C5F8005A77",
+        };
 
     /// <summary>Зеркала для скачивания конкретной версии: GitHub и два прокси-зеркала.</summary>
     public static IEnumerable<string> DownloadUrls(string version) => new[]
@@ -112,6 +126,11 @@ internal static class SingBoxCore
 
         AppPaths.EnsureDirectories();
         var zipPath = Path.Combine(Path.GetTempPath(), $"vienlink-sing-box-{Version}.zip");
+        if (!KnownZipSha256.TryGetValue(Version, out var expectedSha256))
+        {
+            throw new InvalidOperationException("Нет контрольной суммы для встроенной версии ядра " + Version);
+        }
+
         Exception? lastError = null;
 
         foreach (var url in DownloadUrls(Version))
@@ -119,7 +138,7 @@ internal static class SingBoxCore
             try
             {
                 progress?.Report($"Скачивание ядра sing-box {Version}…");
-                await DownloadAsync(url, zipPath, progress, cancellationToken);
+                await DownloadAsync(url, zipPath, progress, cancellationToken, expectedSha256);
                 ExtractExecutable(zipPath);
                 await VerifyAsync(cancellationToken);
                 WriteInstalledVersion(Version);
@@ -207,6 +226,22 @@ internal static class SingBoxCore
     /// </summary>
     public static async Task UpdateAsync(string version, IProgress<string>? progress, CancellationToken cancellationToken)
     {
+        if (!Regex.IsMatch(version, @"^\d+\.\d+\.\d+$"))
+        {
+            throw new InvalidOperationException("Некорректная версия ядра: " + version);
+        }
+
+        // Хэш известной версии — из закреплённой таблицы, иначе — из digest ассета
+        // GitHub API (поле digest появилось у ассетов релизов).
+        var expectedSha256 = KnownZipSha256.TryGetValue(version, out var known)
+            ? known
+            : await FetchAssetSha256Async(version, cancellationToken);
+        if (string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            throw new InvalidOperationException(
+                "Не удалось получить контрольную сумму ядра " + version + " — обновление отменено.");
+        }
+
         var zipPath = Path.Combine(Path.GetTempPath(), $"vienlink-sing-box-{version}.zip");
         Exception? lastError = null;
         foreach (var url in DownloadUrls(version))
@@ -214,7 +249,7 @@ internal static class SingBoxCore
             try
             {
                 progress?.Report($"Скачивание ядра sing-box {version}…");
-                await DownloadAsync(url, zipPath, progress, cancellationToken);
+                await DownloadAsync(url, zipPath, progress, cancellationToken, expectedSha256);
                 ExtractExecutable(zipPath);
                 await VerifyAsync(AppPaths.SingBoxPath, cancellationToken);
                 WriteInstalledVersion(version);
@@ -278,7 +313,64 @@ internal static class SingBoxCore
         }
     }
 
-    private static async Task DownloadAsync(string url, string destination, IProgress<string>? progress, CancellationToken cancellationToken)
+    /// <summary>SHA-256 zip-ассета из GitHub API (прямой API и зеркала); null — не удалось.</summary>
+    private static async Task<string?> FetchAssetSha256Async(string version, CancellationToken cancellationToken)
+    {
+        var zipName = $"sing-box-{version}-windows-amd64.zip";
+        var apiUrls = new[]
+        {
+            $"https://api.github.com/repos/SagerNet/sing-box/releases/tags/v{version}",
+            $"https://ghfast.top/https://api.github.com/repos/SagerNet/sing-box/releases/tags/v{version}",
+        };
+        using var handler = new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10), AllowAutoRedirect = true };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("VieNLink/1.0");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        foreach (var url in apiUrls)
+        {
+            try
+            {
+                var text = await client.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
+                using var document = JsonDocument.Parse(text);
+                if (!document.RootElement.TryGetProperty("assets", out var assets) ||
+                    assets.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    var name = asset.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+                    if (!string.Equals(name, zipName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var digest = asset.TryGetProperty("digest", out var digestElement)
+                        ? digestElement.GetString()
+                        : null;
+                    if (digest is not null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var value = digest["sha256:".Length..].Trim();
+                        if (Regex.IsMatch(value, "^[0-9a-fA-F]{64}$"))
+                        {
+                            return value.ToUpperInvariant();
+                        }
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
+                                                 or JsonException)
+            {
+                AppLog.Write("core", $"Не удалось получить SHA-256 ядра через {new Uri(url).Host}", exception);
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task DownloadAsync(string url, string destination, IProgress<string>? progress,
+        CancellationToken cancellationToken, string? expectedSha256 = null)
     {
         using var handler = new SocketsHttpHandler
         {
@@ -311,6 +403,24 @@ internal static class SingBoxCore
                 progress?.Report($"Скачивание ядра: {percent}% ({copied / 1024 / 1024} МБ)");
             }
         }
+
+        await target.DisposeAsync();
+        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            var actual = await ComputeFileSha256Async(destination, cancellationToken).ConfigureAwait(false);
+            if (!actual.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                TryDelete(destination);
+                throw new InvalidDataException("Контрольная сумма скачанного ядра не совпала — файл отклонён.");
+            }
+        }
+    }
+
+    private static async Task<string> ComputeFileSha256Async(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexString(hash);
     }
 
     private static void ExtractExecutable(string zipPath)

@@ -28,7 +28,7 @@ public sealed class TunnelTileService : TileService
         }
         else
         {
-            VpnStarter.StartPreferred(this);
+            _ = VpnStarter.StartPreferredAsync(this);
         }
 
         UpdateTile();

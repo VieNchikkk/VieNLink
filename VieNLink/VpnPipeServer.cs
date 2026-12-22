@@ -35,8 +35,11 @@ internal static class VpnPipeServer
             NamedPipeServerStream? server = null;
             try
             {
+                // CurrentUserOnly: канал доступен только текущему пользователю Windows —
+                // другой пользователь ПК не должен управлять VPN и читать его состояние.
                 server = new NamedPipeServerStream(
-                    PipeName, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    PipeName, PipeDirection.InOut, 4, PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await server.WaitForConnectionAsync(token);
                 _ = HandleAsync(window, server);
                 server = null;
@@ -65,10 +68,17 @@ internal static class VpnPipeServer
                 AutoFlush = true,
             };
 
-            var line = await reader.ReadLineAsync();
+            // Клиент может подключиться и молчать: без таймаута он держал бы поток
+            // и один из четырёх экземпляров канала бесконечно.
+            using var readTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var line = await reader.ReadLineAsync(readTimeout.Token);
             var command = ParseCommand(line);
             await ExecuteAsync(window, command);
             await writer.WriteLineAsync(JsonSerializer.Serialize(Describe(window), JsonOptions));
+        }
+        catch (OperationCanceledException)
+        {
+            // Клиент не прислал команду за 10 секунд — закрываем соединение молча.
         }
         catch (Exception exception)
         {

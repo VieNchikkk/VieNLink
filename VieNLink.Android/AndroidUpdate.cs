@@ -408,16 +408,27 @@ internal static class AndroidUpdate
                 throw new InvalidDataException("Загрузка APK оборвалась: размер файла не совпал.");
             }
 
+            // Контрольная сумма обязательна: зеркала (ghfast.top, gh-proxy.com) —
+            // сторонние прокси, и без проверки подменённый APK дошёл бы до установки.
+            if (string.IsNullOrWhiteSpace(shaUrl))
+            {
+                throw new InvalidDataException(
+                    "В релизе нет файла контрольной суммы APK — загрузка отменена.");
+            }
+
             var expected = await ReadExpectedSha256Async(client, shaUrl, token)
                 .ConfigureAwait(false);
-            if (expected is not null)
+            if (string.IsNullOrWhiteSpace(expected))
             {
-                var actual = await ComputeSha256Async(tempPath, token).ConfigureAwait(false);
-                if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException(
-                        "Контрольная сумма APK не совпала: файл повреждён или подменён.");
-                }
+                throw new InvalidDataException(
+                    "Не удалось получить контрольную сумму APK — загрузка отменена.");
+            }
+
+            var actual = await ComputeSha256Async(tempPath, token).ConfigureAwait(false);
+            if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    "Контрольная сумма APK не совпала: файл повреждён или подменён.");
             }
 
             await EnsureZipAsync(tempPath, token).ConfigureAwait(false);
@@ -485,21 +496,13 @@ internal static class AndroidUpdate
             return null;
         }
 
-        // Файл контрольной суммы маленький; если GitHub не ответил за 15 секунд,
-        // не держим установку — продолжаем без проверки (APK всё равно пришёл по HTTPS).
+        // Ошибка/таймаут получения файла контрольной суммы — не повод продолжать без
+        // проверки: исключение даёт DownloadAsync попробовать следующее зеркало.
         using var shaTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        shaTimeout.CancelAfter(TimeSpan.FromSeconds(15));
-        try
-        {
-            var text = await client.GetStringAsync(shaUrl, shaTimeout.Token).ConfigureAwait(false);
-            var match = Regex.Match(text, "[0-9a-fA-F]{64}");
-            return match.Success ? match.Value : null;
-        }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
-        {
-            AppLog.Write("update", "Не удалось получить SHA-256 обновления", exception);
-            return null;
-        }
+        shaTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var text = await client.GetStringAsync(shaUrl, shaTimeout.Token).ConfigureAwait(false);
+        var match = Regex.Match(text, "[0-9a-fA-F]{64}");
+        return match.Success ? match.Value : null;
     }
 
     private static async Task<string> ComputeSha256Async(string path, CancellationToken cancellationToken)

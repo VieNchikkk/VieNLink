@@ -1678,7 +1678,7 @@ internal static class NodeSourceService
             }
         }
 
-        var nodes = SubscriptionParser.Parse(text, "Seed (встроенный)");
+        var nodes = SubscriptionParser.Parse(trimmed, "Seed (встроенный)");
         foreach (var node in nodes)
         {
             node.IsMine = true;

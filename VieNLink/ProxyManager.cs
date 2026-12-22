@@ -935,6 +935,9 @@ internal sealed class ProxyManager : IAsyncDisposable
         IsKillSwitchHeld = false;
         _connectedAtUtc = DateTime.UtcNow;
         _nextHealthCheckUtc = DateTime.UtcNow.AddSeconds(60);
+        // Счётчик провалов принадлежит прежнему серверу: новый не должен
+        // начинать с чужих 1–2 провалов и переключаться после первого сбоя.
+        _healthFailures = 0;
         AppLog.Write("proxy", $"Переключено без перезапуска ядра: {node.Name} ({node.Protocol}, {node.Server}:{node.Port})");
         StateChanged?.Invoke($"Подключено: {node.Name}");
         return true;
@@ -1361,7 +1364,9 @@ internal sealed class ProxyManager : IAsyncDisposable
             catch (Exception exception) when (exception is HttpRequestException or IOException
                                                  or ObjectDisposedException or InvalidOperationException)
             {
-                AppLog.Write("stats", "Поток статистики трафика прерван", exception);
+                // Ядро перезапустили/остановили — соединение статистики закрывается
+                // штатно. Без стектрейса, чтобы не засорять категорию «Ошибки».
+                AppLog.Write("stats", "Поток статистики трафика завершён: " + exception.Message);
             }
         }, token);
     }

@@ -124,6 +124,16 @@ $zipSize = if (Test-Path -LiteralPath $zipPath) {
 }
 else { 0 }
 
+# Контрольные суммы Windows-ассетов текущей версии. Раньше файл оставался от
+# прошлого релиза (clean.ps1 его не трогает) — на GitHub мог уйти старый SHA256SUMS.txt.
+$sumsPath = Join-Path $root 'release\SHA256SUMS.txt'
+$sums = New-Object System.Collections.Generic.List[string]
+$sums.Add((Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash + '  ' + (Split-Path -Leaf $setupPath))
+if (Test-Path -LiteralPath $zipPath) {
+    $sums.Add((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash + '  ' + (Split-Path -Leaf $zipPath))
+}
+[System.IO.File]::WriteAllLines($sumsPath, $sums, (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Host ''
 Write-Host 'Готово. Два варианта поставки:' -ForegroundColor Green
 Write-Host "  1) Портативный: $outDir (ZIP: $zipPath, $zipSize МБ)"
