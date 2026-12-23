@@ -78,14 +78,14 @@ internal sealed class LanPeerOptions
     public string DeviceName { get; set; } = "VieNLink";
     public string Platform { get; set; } = string.Empty;
 
-    /// <summary>Как часто рассылать hello (по умолчанию 2 минуты; на ТВ — раз в час).</summary>
-    public TimeSpan HelloInterval { get; set; } = TimeSpan.FromSeconds(120);
+    /// <summary>Как часто рассылать hello (по умолчанию 30 минут; на ТВ — раз в час).</summary>
+    public TimeSpan HelloInterval { get; set; } = TimeSpan.FromSeconds(1800);
 
-    /// <summary>Как часто забирать полный список у соседа (по умолчанию 10 минут; на ТВ — раз в час).</summary>
-    public TimeSpan PeerPullInterval { get; set; } = TimeSpan.FromSeconds(600);
+    /// <summary>Как часто забирать полный список у соседа (по умолчанию 30 минут; на ТВ — раз в час).</summary>
+    public TimeSpan PeerPullInterval { get; set; } = TimeSpan.FromSeconds(1800);
 
-    /// <summary>Сколько сосед считается живым после hello (по умолчанию 5 минут; на ТВ — 2 часа).</summary>
-    public TimeSpan PeerFresh { get; set; } = TimeSpan.FromSeconds(300);
+    /// <summary>Сколько сосед считается живым после hello (по умолчанию 90 минут; на ТВ — 2 часа).</summary>
+    public TimeSpan PeerFresh { get; set; } = TimeSpan.FromSeconds(5400);
 
     /// <summary>Какие рабочие серверы отдавать соседям (вызывается из сетевого потока).</summary>
     public Func<IReadOnlyList<LanSharedNode>>? GetSharedNodes { get; set; }
@@ -110,14 +110,15 @@ internal static class LanPeerService
     private const int MaxSharedNodes = 150;
     private const int MaxResponseBytes = 2 * 1024 * 1024;
 
-    // Обмен намеренно нечастый и с паузами: hello раз в 2 минуты — крошечный UDP-пакет
-    // без списка серверов; полный список (до 150 серверов) — по HTTP не чаще раза в
-    // 10 минут и только если состав у соседа изменился (см. Fingerprint). При запуске
-    // приложения, загрузке устройства и подключении Wi-Fi/Ethernet обмен запускается
-    // сразу (событийно), новый сосед опрашивается сразу, не дожидаясь таймера.
-    private static TimeSpan _helloInterval = TimeSpan.FromSeconds(120);
-    private static TimeSpan _peerPullInterval = TimeSpan.FromSeconds(600);
-    private static TimeSpan _peerFresh = TimeSpan.FromSeconds(300);
+    // Обмен намеренно нечастый и с паузами: hello раз в 30 минут (было 2 минуты —
+    // слишком частые пробуждения Wi-Fi/процесса), крошечный UDP-пакет без списка
+    // серверов; полный список (до 150 серверов) — по HTTP раз в 30 минут или сразу,
+    // если состав у соседа изменился (см. Fingerprint). При запуске приложения,
+    // загрузке устройства и подключении Wi-Fi/Ethernet обмен запускается сразу
+    // (событийно), новый сосед опрашивается сразу, не дожидаясь таймера.
+    private static TimeSpan _helloInterval = TimeSpan.FromSeconds(1800);
+    private static TimeSpan _peerPullInterval = TimeSpan.FromSeconds(1800);
+    private static TimeSpan _peerFresh = TimeSpan.FromSeconds(5400);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -191,9 +192,9 @@ internal static class LanPeerService
         }
 
         _options = options;
-        _helloInterval = options.HelloInterval > TimeSpan.Zero ? options.HelloInterval : TimeSpan.FromSeconds(120);
-        _peerPullInterval = options.PeerPullInterval > TimeSpan.Zero ? options.PeerPullInterval : TimeSpan.FromSeconds(600);
-        _peerFresh = options.PeerFresh > TimeSpan.Zero ? options.PeerFresh : TimeSpan.FromSeconds(300);
+        _helloInterval = options.HelloInterval > TimeSpan.Zero ? options.HelloInterval : TimeSpan.FromSeconds(1800);
+        _peerPullInterval = options.PeerPullInterval > TimeSpan.Zero ? options.PeerPullInterval : TimeSpan.FromSeconds(1800);
+        _peerFresh = options.PeerFresh > TimeSpan.Zero ? options.PeerFresh : TimeSpan.FromSeconds(5400);
         _deviceId = LoadOrCreateDeviceId();
         _deviceName = string.IsNullOrWhiteSpace(options.DeviceName) ? "VieNLink" : options.DeviceName.Trim();
         if (_deviceName.Length > 64)
@@ -656,12 +657,17 @@ internal static class LanPeerService
                     peer.NodeCount = packet.NodeCount;
                     peer.AdvertisedFingerprint = packet.Fingerprint ?? string.Empty;
                     peer.LastSeenUtc = DateTime.UtcNow;
-                    if (isNew || endpointChanged)
+                    // Состав у соседа изменился (в т.ч. при прежнем количестве) —
+                    // забираем серверы сразу при этой проверке, не дожидаясь таймера.
+                    var fingerprintChanged = peer.AdvertisedFingerprint.Length > 0 &&
+                        !string.Equals(peer.AdvertisedFingerprint, peer.LastHash,
+                            StringComparison.OrdinalIgnoreCase);
+                    if (isNew || endpointChanged || fingerprintChanged)
                     {
-                        // Сразу забираем список только у нового соседа или при смене его
-                        // адреса/порта. Изменение состава (в т.ч. при прежнем количестве)
-                        // увидим по отпечатку в hello и заберём не чаще раза в 10 минут.
+                        // Сразу забираем список у нового соседа, при смене адреса/порта
+                        // или при изменившемся отпечатке состава.
                         peer.NeedsPull = true;
+                        peer.LastPullUtc = DateTime.MinValue;
                         pullNow = true;
                     }
                 }

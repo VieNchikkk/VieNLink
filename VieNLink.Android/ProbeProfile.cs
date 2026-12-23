@@ -18,8 +18,9 @@ internal static class ProbeProfile
     public static int MinWorkingPerService =>
         DeviceProfile.IsTelevision ? NodeLimits.TvMinWorkingPerService : NodeLimits.MinWorkingPerService;
 
-    /// <summary>Партия фоновой перепроверки рабочих серверов.</summary>
-    public static int RecheckBatch => 20;
+    /// <summary>Партия фоновой перепроверки рабочих серверов (20 → 40, 23.12.2026:
+    /// реже перезапускаем :probe и реже будим сеть в фоне).</summary>
+    public static int RecheckBatch => 40;
 
     /// <summary>
     /// Партия поиска новых серверов в такте фоновой проверки — 200, но реже (раз в
@@ -53,11 +54,13 @@ internal static class ProbeProfile
     /// <summary>Минимальный интервал перепроверки рабочих, когда поиск не нужен.</summary>
     public static TimeSpan RecheckInterval => TimeSpan.FromMinutes(5);
 
-    /// <summary>Интервал перепроверки рабочих при погашенном экране или активном VPN.</summary>
-    public static TimeSpan RecheckIntervalIdle => TimeSpan.FromMinutes(15);
+    /// <summary>Интервал перепроверки рабочих при погашенном экране или активном VPN.
+    /// 15 → 60 минут (23.12.2026): в фоне не чаще раза в час, чтобы не будить сеть и CPU.</summary>
+    public static TimeSpan RecheckIntervalIdle => TimeSpan.FromMinutes(60);
 
-    /// <summary>Интервал поиска новых серверов при погашенном экране (не будить телефон).</summary>
-    public static TimeSpan SearchIntervalScreenOff => TimeSpan.FromMinutes(60);
+    /// <summary>Такт проверки в фоне при погашенном экране: не чаще раза в 15 минут,
+    /// чтобы не будить процесс и сеть каждую минуту.</summary>
+    public static TimeSpan TickIntervalIdle => TimeSpan.FromMinutes(15);
 
     /// <summary>
     /// Максимальная добавка к интервалу поиска, когда партии подряд не дают рабочих
@@ -75,6 +78,7 @@ internal static class ProbeProfile
     /// <summary>Такт автономного сбора MTProto (на ТВ не используется).</summary>
     public static TimeSpan MtProtoTick => TimeSpan.FromMinutes(2);
 
-    /// <summary>Интервал фонового обслуживания (будильник).</summary>
-    public static int MaintenanceIntervalMinutes => 30;
+    /// <summary>Интервал фонового обслуживания (будильник). 30 → 60 минут (23.12.2026):
+    /// реже будим процесс и запускаем фоновую проверку серверов.</summary>
+    public static int MaintenanceIntervalMinutes => 60;
 }

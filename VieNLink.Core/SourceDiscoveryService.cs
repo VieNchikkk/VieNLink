@@ -94,7 +94,7 @@ internal static class SourceDiscoveryService
         IReadOnlyList<SourceDefinition> existing,
         IProgress<string>? progress,
         CancellationToken cancellationToken,
-        int freshnessHours = 24,
+        int freshnessHours = 12,
         bool includeWeb = true)
     {
         var maximumAge = TimeSpan.FromHours(Math.Clamp(freshnessHours, 1, 168 * 24));

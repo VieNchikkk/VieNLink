@@ -142,10 +142,12 @@ internal static class LanSyncHost
             DeviceName = name,
             Platform = DeviceProfile.IsTelevision ? "Android TV" : "Android",
             // ТВ не ищет серверы сам: раз в час забирает рабочие с ПК и телефона.
-            // Телефон/планшет — тоже не чаще раза в 30 минут (по просьбе владельца).
-            HelloInterval = DeviceProfile.IsTelevision ? TimeSpan.FromHours(1) : TimeSpan.FromSeconds(120),
+            // Телефон/планшет — раз в 30 минут (по просьбе владельца 23.12.2026: UDP-hello
+            // было раз в 2 минуты — слишком частые пробуждения Wi-Fi/процесса в фоне).
+            // Сосед считается живым 90 минут (три интервала hello).
+            HelloInterval = DeviceProfile.IsTelevision ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(30),
             PeerPullInterval = DeviceProfile.IsTelevision ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(30),
-            PeerFresh = DeviceProfile.IsTelevision ? TimeSpan.FromHours(2) : TimeSpan.FromSeconds(300),
+            PeerFresh = DeviceProfile.IsTelevision ? TimeSpan.FromHours(2) : TimeSpan.FromMinutes(90),
             GetSharedNodes = GetSharedNodes,
             OnNodesReceived = OnReceived,
         });

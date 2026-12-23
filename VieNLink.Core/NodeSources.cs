@@ -743,7 +743,7 @@ internal static class NodeSourceService
         IProgress<string>? progress,
         CancellationToken cancellationToken,
         Action<FetchOutcome>? onSource = null,
-        int freshnessHours = 24)
+        int freshnessHours = 12)
     {
         var maximumAge = TimeSpan.FromHours(Math.Clamp(freshnessHours, 1, 168 * 24));
         // Источники из чёрного списка не собираем вовсе: иначе автопоиск или старый
@@ -1825,7 +1825,7 @@ internal sealed class SeedSource
 internal static class TelegramText
 {
     /// <summary>Сколько часов постов Telegram считаются свежими.</summary>
-    public const int FreshHours = 48;
+    public const int FreshHours = 12;
 
     private static readonly Regex ScriptStyleRegex = new(@"(?is)<(script|style)[^>]*>.*?</\1>", RegexOptions.Compiled);
     private static readonly Regex BreakRegex = new(@"(?i)<br\s*/?>|</p>|</div>", RegexOptions.Compiled);

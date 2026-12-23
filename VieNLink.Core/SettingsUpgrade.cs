@@ -82,6 +82,20 @@ internal static class SettingsUpgrade
             changed = true;
         }
 
+        if (settings.SchemaVersion < 7)
+        {
+            // Свежесть источников 12 часов (было 24): берём серверы только из источников,
+            // обновлённых за последние 12 часов. Старое умолчание 24 меняем на 12;
+            // иное значение — осознанный выбор пользователя — не трогаем.
+            if (settings.SourceFreshnessHours == 24)
+            {
+                settings.SourceFreshnessHours = 12;
+            }
+
+            settings.SchemaVersion = 7;
+            changed = true;
+        }
+
         if (settings.SchemaVersion > SchemaVersions.Settings)
         {
             AppLog.Write("settings",
@@ -91,7 +105,7 @@ internal static class SettingsUpgrade
 
         if (settings.SourceFreshnessHours < 1)
         {
-            settings.SourceFreshnessHours = 24;
+            settings.SourceFreshnessHours = 12;
             changed = true;
         }
 

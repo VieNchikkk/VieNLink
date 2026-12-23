@@ -12,8 +12,9 @@ internal static class Maintenance
 {
     private const int RequestCode = 4101;
 
-    /// <summary>Сколько партий по 150 серверов проверять за проход, пока нет сервера для YouTube.</summary>
-    private const int MaintenanceYouTubeBatches = 3;
+    /// <summary>Сколько партий по 80 серверов проверять за проход, пока нет сервера для YouTube.
+    /// Одна (было 3): обслуживание не должно гонять сотни серверов за один будильник.</summary>
+    private const int MaintenanceYouTubeBatches = 1;
 
     /// <summary>Сколько серверов проверять сразу после первого заполнения списка.</summary>
     private static int StartupProbeBatch => ProbeProfile.StartupBatch;
@@ -44,13 +45,13 @@ internal static class Maintenance
                 return;
             }
 
-            // Один будильник на 30 минут вместо SetInexactRepeating: SetAndAllowWhileIdle
-            // срабатывает и в Doze (ColorOS иначе откладывал обслуживание на часы),
+            // Один будильник на 60 минут вместо SetInexactRepeating, без RTC_WAKEUP:
+            // телефон не будим принудительно (в Doze сработает при ближайшем пробуждении),
             // а следующий ставится при каждом запуске приёмника — цепочка не рвётся,
             // даже если процесс убьют посередине работы.
             var minutes = ProbeProfile.MaintenanceIntervalMinutes;
             var trigger = Java.Lang.JavaSystem.CurrentTimeMillis() + minutes * 60_000L;
-            alarm.SetAndAllowWhileIdle(AlarmType.RtcWakeup, trigger, pending);
+            alarm.SetAndAllowWhileIdle(AlarmType.Rtc, trigger, pending);
             AppLog.Write("maintenance", $"Следующее фоновое обслуживание через {minutes} минут");
         }
         catch (Exception exception)
@@ -137,6 +138,19 @@ internal static class Maintenance
                 return;
             }
 
+            // Экран погашен: не будим сеть и не запускаем фоновые проверки серверов.
+            // Лёгкая чистка логов уже сделана выше, следующий будильник поставит
+            // MaintenanceReceiver. Тяжёлые работы (источники, MTProto, прогон партий)
+            // выполнятся, когда экран включён (будильник или такт планировщика).
+            var power = (Android.OS.PowerManager?)Application.Context.GetSystemService(Context.PowerService);
+            if (power is not null && !power.IsInteractive)
+            {
+                AppLog.Write("maintenance", "Экран погашен — фоновое обслуживание ограничено");
+                return;
+            }
+
+            var powerSave = power?.IsPowerSaveMode == true;
+
             // База параметров обхода: раз в сутки подтягиваем обновлённую из репозитория,
             // чтобы новые операторы появлялись без выпуска версии. Ошибки не мешают работе.
             try
@@ -218,7 +232,7 @@ internal static class Maintenance
 
             // Первый запуск (или список вычистили): не ждём двухминутного тика,
             // сразу проверяем партии, пока не наберём минимум рабочих серверов.
-            if (emptyList && settings.IdleTestEnabled && android.AutoProbe &&
+            if (emptyList && settings.IdleTestEnabled && android.AutoProbe && !powerSave &&
                 !TunnelService.IsBypassMode && NodeStore.Nodes.Count > 0 &&
                 !ProbeClient.IsManualRun && !ProbeClient.IsPaused)
             {
@@ -305,15 +319,16 @@ internal static class Maintenance
 
             MtProtoStore.Prune();
 
-            if (android.AutoProbe && settings.IdleTestEnabled && !TunnelService.IsBypassMode &&
+            if (android.AutoProbe && settings.IdleTestEnabled && !powerSave && !TunnelService.IsBypassMode &&
                 !ProbeClient.IsPaused && !ProbeClient.IsManualRun)
             {
                 try
                 {
                     // Стартовой перепроверки всех рабочих нет: минимум рабочих добираем
                     // сразу, а не ждём, пока поиск новых вытеснит последние результаты.
+                    // Одна партия за будильник (было до трёх): меньше FGS и CPU в фоне.
                     var working = await ProbeClient
-                        .EnsureWorkingQuotaAsync(3, NodeTester.MaxBatch, cancellationToken)
+                        .EnsureWorkingQuotaAsync(1, NodeTester.MaxBatch, cancellationToken)
                         .ConfigureAwait(false);
                     AppLog.Write("maintenance",
                         $"Фоновая проверка: рабочих {working} из {ProbeProfile.MinWorking}");

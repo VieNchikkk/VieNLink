@@ -20,6 +20,7 @@ internal static class ProbeScheduler
     private static int RecheckBatch => ProbeProfile.RecheckBatch;
 
     private static Timer? _timer;
+    private static volatile bool _active;
     private static DateTime _lastSearchUtc = DateTime.MinValue;
     private static DateTime _lastRecheckUtc = DateTime.MinValue;
     private static DateTime _lastServiceSearchUtc = DateTime.MinValue;
@@ -39,8 +40,20 @@ internal static class ProbeScheduler
             return;
         }
 
-        if (_timer is not null || IsProbeProcess() || SettingsStore.Current.AutomationPaused)
+        if (IsProbeProcess() || SettingsStore.Current.AutomationPaused)
         {
+            return;
+        }
+
+        if (_timer is not null)
+        {
+            // Планировщик уже работает (например, после возврата в приложение):
+            // не ждём 15 минут следующего такта, а будим его через 2 секунды.
+            if (_active)
+            {
+                Schedule(context, TimeSpan.FromSeconds(2));
+            }
+
             return;
         }
 
@@ -50,9 +63,14 @@ internal static class ProbeScheduler
         // обычный интервал от первого такта (список остаётся по прошлой проверке).
         _lastSearchUtc = DateTime.MinValue;
         Interlocked.Exchange(ref _searchNow, 0);
-        _timer = new Timer(_ => Tick(context), null, TimeSpan.FromSeconds(2), TickInterval);
+        _active = true;
+        // Один таймер на один такт: следующий такт планируется в конце текущего
+        // (1 мин при включённом экране, 15 мин при погашенном). Раньше периодический
+        // таймер будил процесс каждую минуту даже в фоне.
+        Schedule(context, TimeSpan.FromSeconds(2));
         AppLog.Write("probe",
             $"Фоновая проверка серверов запущена (такт {TickInterval.TotalMinutes:0} мин, " +
+            $"в покое {ProbeProfile.TickIntervalIdle.TotalMinutes:0} мин, " +
             $"рабочие — каждые {NetworkProfile.WorkingRecheckMinutes} мин)");
 
         // Результаты, записанные :probe перед тем, как основной процесс убили,
@@ -63,8 +81,16 @@ internal static class ProbeScheduler
     /// <summary>Останавливает фоновую проверку (кнопка «Остановить всю автоматику»).</summary>
     public static void Stop()
     {
+        _active = false;
         _timer?.Dispose();
         _timer = null;
+    }
+
+    /// <summary>Планирует один такт через указанную задержку (перепечатывает прошлый таймер).</summary>
+    private static void Schedule(Android.Content.Context context, TimeSpan delay)
+    {
+        _timer?.Dispose();
+        _timer = new Timer(_ => Tick(context), null, delay, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>Определяем процесс по cmdline: ApplicationInfo.ProcessName на Android ненадёжен.</summary>
@@ -90,6 +116,10 @@ internal static class ProbeScheduler
             return;
         }
 
+        var power = (Android.OS.PowerManager?)context.GetSystemService(Android.Content.Context.PowerService);
+        var interactive = power?.IsInteractive ?? true;
+        var powerSave = power?.IsPowerSaveMode ?? true;
+
         try
         {
             if (!IsProbeProcess())
@@ -99,7 +129,8 @@ internal static class ProbeScheduler
             }
 
             if (IsProbeProcess() || ProbeClient.IsRunning || TunnelService.IsBypassMode ||
-                ProbeClient.IsPaused || ProbeClient.IsManualRun || SettingsStore.Current.AutomationPaused)
+                ProbeClient.IsPaused || ProbeClient.IsManualRun || SettingsStore.Current.AutomationPaused ||
+                powerSave)
             {
                 return;
             }
@@ -112,34 +143,38 @@ internal static class ProbeScheduler
                 return;
             }
 
+            // При погашенном экране фоновые партии не запускаем: телефон не будим
+            // и не тратим батарею. Проверка возобновится при включении экрана
+            // (следующий такт или возврат в приложение — ProbeScheduler.Start).
+            if (!interactive)
+            {
+                return;
+            }
+
+            // Тестовый VPN для проверки отсева — самая дорогая операция: только при
+            // включённом экране (внутри RunAsync тоже есть эта проверка).
             await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
 
-            var power = (Android.OS.PowerManager?)context.GetSystemService(Android.Content.Context.PowerService);
-            var interactive = power?.IsInteractive ?? true;
             var vpnActive = TunnelService.State == TunnelState.Running && !TunnelService.IsBypassMode;
 
             var counts = NodeStore.Summary();
             // На ТВ Telegram и Discord не проверяются, поэтому их нулевые счётчики
             // не должны делать quotaMissing истинным и гонять поиск каждую минуту.
-            var quotaMissing =
-                counts.Working < ProbeProfile.MinWorking ||
-                counts.Youtube < ProbeProfile.MinWorkingPerService ||
-                (!DeviceProfile.IsTelevision && counts.Telegram < ProbeProfile.MinWorkingPerService) ||
-                (!DeviceProfile.IsTelevision && counts.Discord < ProbeProfile.MinWorkingPerService) ||
-                counts.Universal < ProbeProfile.MinWorkingPerService;
+            bool QuotaMissing((int Total, int Working, int Universal, int Youtube, int Telegram, int Discord) c) =>
+                c.Working < ProbeProfile.MinWorking ||
+                c.Youtube < ProbeProfile.MinWorkingPerService ||
+                (!DeviceProfile.IsTelevision && c.Telegram < ProbeProfile.MinWorkingPerService) ||
+                (!DeviceProfile.IsTelevision && c.Discord < ProbeProfile.MinWorkingPerService) ||
+                c.Universal < ProbeProfile.MinWorkingPerService;
+            var quotaMissing = QuotaMissing(counts);
 
             // Поиск новых серверов — реже; в остальные минуты только освежаем счётчики
-            // рабочих. При погашенном экране телефон не будим: поиск не чаще 15 минут,
-            // перепроверка — раз в 10 минут. При активном VPN (пользователь смотрит
-            // видео) тяжёлый поиск тоже реже — раз в 10 минут. Если партии подряд не
-            // дают рабочих (квота 50 на сервис недостижима), интервал растёт до 30 мин.
+            // рабочих. При активном VPN (пользователь смотрит видео) тяжёлый поиск
+            // тоже реже — раз в 10 минут. Если партии подряд не дают рабочих
+            // (квота не набрана), интервал растёт до 30 мин.
             var now = DateTime.UtcNow;
             var interval = quotaMissing ? SearchIntervalWhenFew : SearchInterval;
-            if (!interactive)
-            {
-                interval = ProbeProfile.SearchIntervalScreenOff;
-            }
-            else if (vpnActive && interval < TimeSpan.FromMinutes(10))
+            if (vpnActive && interval < TimeSpan.FromMinutes(10))
             {
                 interval = TimeSpan.FromMinutes(10);
             }
@@ -147,14 +182,8 @@ internal static class ProbeScheduler
             interval += _searchBackoff;
             var firstSearch = _lastSearchUtc == DateTime.MinValue;
             // Атомарно забираем запрос: RequestSearchNow из Maintenance между чтением
-            // и сбросом не должен теряться. При погашенном экране откладываем до включения.
-            var requestedFlag = Interlocked.Exchange(ref _searchNow, 0) == 1;
-            if (requestedFlag && !interactive)
-            {
-                Interlocked.Exchange(ref _searchNow, 1);
-            }
-
-            var requested = requestedFlag && interactive;
+            // и сбросом не должен теряться.
+            var requested = Interlocked.Exchange(ref _searchNow, 0) == 1;
             if (requested)
             {
                 _searchBackoff = TimeSpan.Zero;
@@ -216,19 +245,21 @@ internal static class ProbeScheduler
             else
             {
                 _lastSearchUtc = now;
-                if (summary.Working > 0)
+                // Сбрасываем backoff только когда квота реально набрана: пара найденных
+                // серверов при пустой квоте не повод снова искать каждые 10 минут.
+                if (summary.Working > 0 && !QuotaMissing(NodeStore.Summary()))
                 {
                     _searchBackoff = TimeSpan.Zero;
                 }
                 else
                 {
-                    // Пустая партия: квота не достигается, не долбим сеть каждые 5 минут.
+                    // Пустая партия или квота всё ещё не набрана: не долбим сеть каждые 5 минут.
                     _searchBackoff = _searchBackoff == TimeSpan.Zero
                         ? TimeSpan.FromMinutes(5)
                         : TimeSpan.FromTicks(Math.Min(_searchBackoff.Ticks * 2,
                             ProbeProfile.SearchBackoffMax.Ticks));
                     AppLog.Write("probe",
-                        $"Новых рабочих нет — следующий поиск не раньше чем через " +
+                        $"Новых рабочих нет или квота не набрана — следующий поиск не раньше чем через " +
                         $"{(interval + _searchBackoff).TotalMinutes:0} мин");
                 }
             }
@@ -241,11 +272,11 @@ internal static class ProbeScheduler
             }
 
             // Рабочих серверов должно быть не меньше квоты: пока их мало, проверяем
-            // партии подряд, но только когда экран включён и VPN не занимает сеть.
+            // одну партию, только когда экран включён и VPN не занимает сеть.
             if (interactive && !vpnActive && NodeStore.Summary().Working < ProbeProfile.MinWorking)
             {
                 var working = await ProbeClient
-                    .EnsureWorkingQuotaAsync(2, NodeTester.MaxBatch, CancellationToken.None)
+                    .EnsureWorkingQuotaAsync(1, NodeTester.MaxBatch, CancellationToken.None)
                     .ConfigureAwait(false);
                 AppLog.Write("probe",
                     $"Минимум рабочих серверов: {working} из {ProbeProfile.MinWorking}");
@@ -298,6 +329,12 @@ internal static class ProbeScheduler
         {
             Volatile.Write(ref _busy, 0);
             MemoryDiagnostics.Log("такт фоновой проверки");
+            // Следующий такт: раз в минуту при включённом экране и раз в 15 минут
+            // в покое. При выключенной автоматике/остановке таймер не возобновляем.
+            if (_active)
+            {
+                Schedule(context, interactive ? TickInterval : ProbeProfile.TickIntervalIdle);
+            }
         }
     }
 }

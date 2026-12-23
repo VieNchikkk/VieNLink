@@ -822,7 +822,7 @@ internal static class SchemaVersions
     ///     при следующей загрузке берутся более свежие.
     /// 6 — список серверов ограничен 400 (и ПК, и Android): меньше пачка — свежее данные.
     /// </summary>
-    public const int Settings = 6;
+    public const int Settings = 7;
 
 
     /// <summary>
@@ -1034,8 +1034,9 @@ internal sealed class AppSettings
     /// <summary>Периодическое обновление списков во время работы, в минутах (0 — выключено).</summary>
     public int AutoRefreshMinutes { get; set; } = 120;
 
-    /// <summary>Считать источник актуальным, если он обновлялся не позже этого числа часов.</summary>
-    public int SourceFreshnessHours { get; set; } = 24;
+    /// <summary>Считать источник актуальным, если он обновлялся не позже этого числа часов.
+    /// 12 часов (23.12.2026, было 24): берём только свежие серверы, чтобы не гонять мусор.</summary>
+    public int SourceFreshnessHours { get; set; } = 12;
 
     /// <summary>Искать новые источники серверов автоматически.</summary>
     public bool AutoDiscoverSources { get; set; } = true;
@@ -1241,20 +1242,21 @@ internal static class MtProtoRetention
 /// </summary>
 internal static class MtProtoSchedule
 {
-    /// <summary>Как часто читаем каналы через RSS (реже — меньше фоновой нагрузки).</summary>
-    public const int CollectMinutes = 15;
+    /// <summary>Как часто читаем каналы через RSS (реже — меньше фоновой нагрузки).
+    /// 15 → 60 минут (23.12.2026): сбор каналов реже, чтобы не будить сеть в фоне.</summary>
+    public const int CollectMinutes = 60;
 
     /// <summary>Если рабочих прокси меньше пяти, каналы читаем чаще.</summary>
-    public const int CollectMinutesWhenFew = 10;
+    public const int CollectMinutesWhenFew = 30;
 
-    /// <summary>Рабочие прокси проверяем чаще, чтобы быстро замечать умершие.</summary>
-    public const int WorkingRecheckMinutes = 15;
+    /// <summary>Рабочие прокси проверяем раз в час (было 15 минут) — меньше фоновых запросов.</summary>
+    public const int WorkingRecheckMinutes = 60;
 
     /// <summary>Нерабочие проверяем изредка — вдруг ожил.</summary>
     public const int DeadRecheckHours = 6;
 
     /// <summary>Только что упавший рабочий прокси перепроверяем быстро: возможно, была заминка.</summary>
-    public const int QuickRecheckMinutes = 20;
+    public const int QuickRecheckMinutes = 30;
 
     /// <summary>Сколько рабочих прокси проверяем за один проход.</summary>
     public const int WorkingBatch = 20;

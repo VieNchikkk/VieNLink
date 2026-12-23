@@ -1,8 +1,10 @@
 namespace VieNLink.Mobile;
 
 /// <summary>
-/// Автономное обслуживание MTProto, пока жив процесс приложения: раз в две минуты
-/// проверяет, не пора ли собрать каналы (10 минут) или перепроверить прокси (10 минут).
+/// Автономное обслуживание MTProto, пока жив процесс приложения и включён экран:
+/// раз в две минуты проверяет, не пора ли собрать каналы (60 минут, 30 при недоборе)
+/// или перепроверить прокси (60 минут). При погашенном экране и энергосбережении
+/// не выполняется, чтобы не тратить батарею в фоне (23.12.2026).
 /// Когда процесс убит, тот же проход делает <see cref="Maintenance"/> по будильнику.
 /// </summary>
 internal static class MtProtoScheduler
@@ -53,6 +55,14 @@ internal static class MtProtoScheduler
 
             var android = AndroidSettingsStore.Current;
             if (!android.AutoMtProto)
+            {
+                return;
+            }
+
+            // При погашенном экране и энергосбережении MTProto не собираем и не проверяем:
+            // в фоне это лишние пробуждения сети. Возобновится при включении экрана.
+            var power = (Android.OS.PowerManager?)context.GetSystemService(Android.Content.Context.PowerService);
+            if (power is not null && (!power.IsInteractive || power.IsPowerSaveMode))
             {
                 return;
             }
