@@ -1,4 +1,4 @@
-﻿namespace VieNLink.Mobile;
+namespace VieNLink.Mobile;
 
 /// <summary>Выбранный сервер переживает перезапуск приложения.</summary>
 internal sealed class SelectedNodeState
@@ -1089,7 +1089,12 @@ internal static class NodeStore
         }
 
         EnsureLoaded();
+        // На ТВ фоновой проверки нет: серверы от ПК/телефона (они уже отдают только
+        // рабочие) принимаем как рабочие, с их задержками и сервисами. На телефоне/ПК
+        // по-прежнему не доверяем результатам соседа — добавляем непроверенными.
+        var television = DeviceProfile.IsTelevision;
         var source = "LAN · " + (string.IsNullOrWhiteSpace(peerName) ? "устройство" : peerName.Trim());
+        var now = DateTime.UtcNow;
         var incoming = new List<ProxyNode>();
         var suppressed = 0;
         foreach (var item in shared)
@@ -1116,39 +1121,55 @@ internal static class NodeStore
                 continue;
             }
 
-            // Сервер уже не прошёл проверку на этом устройстве недавно (например,
-            // в другой сети он не работает): не добавляем его заново от соседа
-            // каждые 30 секунд, иначе мёртвый LAN-узел вечно занимает партию.
-            if (NodeNegativeCache.IsBlocked(node))
+            if (!television && NodeNegativeCache.IsBlocked(node))
             {
                 suppressed++;
                 continue;
             }
 
-            // Новый (не дубликат) сервер от соседа не доверяем: результаты соседа
-            // отбрасываем, добавляем как непроверенный и ставим в приоритетную
-            // проверку. В рабочие он попадёт только после успешной проверки на этом
-            // устройстве/в этой сети (требование владельца 22.12.2026).
             node.SourceName = source;
             node.IsLanShared = true;
             node.IsMine = false;
-            node.Status = NodeStatus.Unknown;
-            node.DelayMs = null;
-            node.SpeedMbps = null;
-            node.CheckedAtUtc = null;
-            node.TriedAtUtc = null;
-            node.LastSeenUtc = DateTime.UtcNow;
-            node.FailCount = 0;
-            node.YoutubeOk = null;
-            node.TelegramOk = null;
-            node.UniversalOk = null;
-            node.DiscordOk = null;
-            node.GooglevideoOk = null;
-            node.YoutubeDelayMs = null;
-            node.TelegramDelayMs = null;
-            node.DiscordDelayMs = null;
-            node.GooglevideoDelayMs = null;
-            node.OpenDomains = 0;
+            node.LastSeenUtc = now;
+            if (television)
+            {
+                node.Status = NodeStatus.Working;
+                node.DelayMs = item.DelayMs;
+                node.SpeedMbps = item.SpeedMbps;
+                node.CheckedAtUtc = item.CheckedAtUtc ?? now;
+                node.TriedAtUtc = null;
+                node.FailCount = 0;
+                node.YoutubeOk = item.YoutubeOk;
+                node.TelegramOk = item.TelegramOk;
+                node.UniversalOk = item.UniversalOk;
+                node.DiscordOk = item.DiscordOk;
+                node.GooglevideoOk = item.GooglevideoOk;
+                node.YoutubeDelayMs = item.YoutubeDelayMs;
+                node.TelegramDelayMs = item.TelegramDelayMs;
+                node.DiscordDelayMs = item.DiscordDelayMs;
+                node.GooglevideoDelayMs = item.GooglevideoDelayMs;
+                node.OpenDomains = item.OpenDomains;
+            }
+            else
+            {
+                node.Status = NodeStatus.Unknown;
+                node.DelayMs = null;
+                node.SpeedMbps = null;
+                node.CheckedAtUtc = null;
+                node.TriedAtUtc = null;
+                node.FailCount = 0;
+                node.YoutubeOk = null;
+                node.TelegramOk = null;
+                node.UniversalOk = null;
+                node.DiscordOk = null;
+                node.GooglevideoOk = null;
+                node.YoutubeDelayMs = null;
+                node.TelegramDelayMs = null;
+                node.DiscordDelayMs = null;
+                node.GooglevideoDelayMs = null;
+                node.OpenDomains = 0;
+            }
+
             incoming.Add(node);
         }
 
@@ -1164,6 +1185,7 @@ internal static class NodeStore
         }
 
         var added = 0;
+        var updated = 0;
         var alreadyKnown = 0;
         lock (Gate)
         {
@@ -1175,12 +1197,43 @@ internal static class NodeStore
 
             foreach (var node in incoming)
             {
-                if (map.ContainsKey(node.Id))
+                if (map.TryGetValue(node.Id, out var existing))
                 {
-                    // Уже есть на этом устройстве — рабочий, в очереди или уже проверялся.
-                    // Повторный LAN-импорт не сбрасывает его статус/TriedAtUtc/FailCount и
-                    // не ставит в очередь заново: проверяются только действительно новые Id.
-                    alreadyKnown++;
+                    if (television)
+                    {
+                        // ТВ: обновляем свежесть/задержки/сервисы от соседа, иначе
+                        // повторный сбор раз в час не обновлял бы статусы.
+                        existing.Status = NodeStatus.Working;
+                        existing.DelayMs = node.DelayMs;
+                        existing.SpeedMbps = node.SpeedMbps;
+                        existing.CheckedAtUtc = node.CheckedAtUtc;
+                        existing.TriedAtUtc = null;
+                        existing.FailCount = 0;
+                        existing.YoutubeOk = node.YoutubeOk;
+                        existing.TelegramOk = node.TelegramOk;
+                        existing.UniversalOk = node.UniversalOk;
+                        existing.DiscordOk = node.DiscordOk;
+                        existing.GooglevideoOk = node.GooglevideoOk;
+                        existing.YoutubeDelayMs = node.YoutubeDelayMs;
+                        existing.TelegramDelayMs = node.TelegramDelayMs;
+                        existing.DiscordDelayMs = node.DiscordDelayMs;
+                        existing.GooglevideoDelayMs = node.GooglevideoDelayMs;
+                        existing.OpenDomains = node.OpenDomains;
+                        existing.IsLanShared = true;
+                        existing.LastSeenUtc = now;
+                        updated++;
+                    }
+                    else
+                    {
+                        alreadyKnown++;
+                    }
+
+                    continue;
+                }
+
+                if (television && NodeNegativeCache.IsBlocked(node))
+                {
+                    suppressed++;
                     continue;
                 }
 
@@ -1189,7 +1242,7 @@ internal static class NodeStore
                 added++;
             }
 
-            if (added > 0)
+            if (added > 0 || updated > 0)
             {
                 // ВАЖНО: при списке меньше лимита NodeLimits.Trim возвращает тот же
                 // экземпляр списка (Nodes). Нельзя делать Clear() до AddRange от него:
@@ -1202,23 +1255,37 @@ internal static class NodeStore
                     Nodes.AddRange(trimmed);
                 }
 
-                _selected = null;
+                if (added > 0)
+                {
+                    _selected = null;
+                }
+
                 _snapshot = Nodes.ToArray();
-            InvalidateCounts();
+                InvalidateCounts();
                 MarkPoolDirty();
             }
         }
 
-        if (added > 0)
+        if (added > 0 || updated > 0)
         {
             SaveNodes(force: true);
-            AppLog.Write("lan",
-                $"LAN: добавлено новых непроверенных серверов от «{peerName}»: {added} (ставлю в приоритетную проверку), " +
-                $"уже были локально: {alreadyKnown}, всего в списке {_snapshot.Length}" +
-                (suppressed > 0 ? $", пропущено по кэшу провалов: {suppressed}" : string.Empty));
+            if (television)
+            {
+                AppLog.Write("lan",
+                    $"LAN: от «{peerName}» принято рабочих серверов: новых {added}, обновлено {updated}, " +
+                    $"всего в списке {_snapshot.Length} (лимит {Settings.MaxTotalNodes})" +
+                    (suppressed > 0 ? $", пропущено по кэшу провалов: {suppressed}" : string.Empty));
+            }
+            else if (added > 0)
+            {
+                AppLog.Write("lan",
+                    $"LAN: добавлено новых непроверенных серверов от «{peerName}»: {added} (ставлю в приоритетную проверку), " +
+                    $"уже были локально: {alreadyKnown}, всего в списке {_snapshot.Length}" +
+                    (suppressed > 0 ? $", пропущено по кэшу провалов: {suppressed}" : string.Empty));
+            }
         }
 
-        return added;
+        return added + updated;
     }
 
     /// <summary>

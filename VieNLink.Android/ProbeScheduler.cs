@@ -32,6 +32,13 @@ internal static class ProbeScheduler
 
     public static void Start(Android.Content.Context context)
     {
+        // На ТВ фонового поиска и проверки нет вообще: рабочие серверы приходят с ПК
+        // и телефона по LAN (раз в час и вручную), остальное — только по кнопкам.
+        if (DeviceProfile.IsTelevision)
+        {
+            return;
+        }
+
         if (_timer is not null || IsProbeProcess() || SettingsStore.Current.AutomationPaused)
         {
             return;

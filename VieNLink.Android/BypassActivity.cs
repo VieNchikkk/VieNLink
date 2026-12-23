@@ -69,6 +69,13 @@ public sealed class BypassActivity : BaseActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // В ТВ-сборке TUN-обход вырезан: экран не должен открываться даже случайно.
+        if (DeviceProfile.IsTelevision)
+        {
+            Finish();
+            return;
+        }
+
         BuildUi();
 
         var saved = NetworkPresets.ResolvePage(this);

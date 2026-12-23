@@ -462,10 +462,15 @@ internal static class NodeLimits
     /// пока сервис ниже порога, автопоиск ищет под него.</summary>
     public const int MinWorkingPerService = 20;
 
-    /// <summary>Квоты Android TV: те же 20 (проверяются только YouTube и Zona).</summary>
-    public const int TvMinWorkingNodes = 20;
+    /// <summary>Квоты Android TV: 50 серверов (по просьбе владельца 23.12.2026) —
+    /// ТВ не ищет сам, только принимает рабочие серверы с ПК/телефона по LAN.</summary>
+    public const int TvMinWorkingNodes = 50;
 
-    public const int TvMinWorkingPerService = 20;
+    public const int TvMinWorkingPerService = 50;
+
+    /// <summary>Лимит списка серверов на Android TV: только 50 самых свежих/лучших
+    /// (принимаются по LAN с ПК и телефона, фонового поиска на ТВ нет).</summary>
+    public const int TvMaxTotalNodes = 50;
 
     /// <summary>
     /// Как часто перепроверять сервер, который уже считается рабочим. 5 минут на Wi-Fi —
@@ -532,7 +537,9 @@ internal static class NodeLimits
     public static (List<ProxyNode> Nodes, int Trimmed) Trim(IEnumerable<ProxyNode> nodes, int max)
     {
         var list = nodes as List<ProxyNode> ?? nodes.ToList();
-        var cap = Math.Max(1000, max);
+        // Лимит уважаем как есть (400 на ПК/телефоне, 50 на ТВ). Раньше здесь стояло
+        // Math.Max(1000, max), из-за чего лимит меньше 1000 не работал вообще.
+        var cap = Math.Max(1, max);
         if (list.Count <= cap)
         {
             return (list, 0);
@@ -562,6 +569,9 @@ internal static class NodeLimits
             .ThenByDescending(node => node.Status == NodeStatus.Working || node.DelayMs is not null)
             .ThenBy(node => FromSlowSource(node) ? 1 : 0)
             .ThenByDescending(node => node.OpenDomains)
+            // Свежесть проверки важнее давности появления в списке (ТВ берёт самые
+            // свежие рабочие серверы с ПК/телефона и отбрасывает старые).
+            .ThenByDescending(node => node.CheckedAtUtc ?? DateTime.MinValue)
             .ThenByDescending(node => node.LastSeenUtc ?? DateTime.MinValue)
             .ThenByDescending(node => node.RankScore)
             .ThenBy(node => node.DelayMs ?? int.MaxValue)

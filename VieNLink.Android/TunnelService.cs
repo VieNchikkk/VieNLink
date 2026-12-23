@@ -277,6 +277,15 @@ public sealed class TunnelService : VpnService
 
         if (intent?.Action == ActionBypass)
         {
+            // В ТВ-сборке TUN-обход вырезан: службу не запускаем.
+            if (DeviceProfile.IsTelevision)
+            {
+                AppLog.Write("android", "TUN-обход отключён в ТВ-сборке");
+                StopTunnel();
+                StopSelf();
+                return StartCommandResult.NotSticky;
+            }
+
             if (State == TunnelState.Running && !_bypassMode)
             {
                 // Режимы взаимоисключающие: обход не поднимаем поверх прокси-сервера.
@@ -343,6 +352,13 @@ public sealed class TunnelService : VpnService
         {
             NodeStore.EnsureLoaded();
             var settings = AndroidSettingsStore.Current;
+            if (settings.LastRunWasBypass && DeviceProfile.IsTelevision)
+            {
+                // В ТВ-сборке TUN-обход вырезан — старый флаг сбрасываем.
+                settings.LastRunWasBypass = false;
+                AndroidSettingsStore.Save();
+            }
+
             if (settings.LastRunWasBypass)
             {
                 // Был включён TUN-обход — возвращаем его с сохранённой стратегией,
@@ -388,6 +404,14 @@ public sealed class TunnelService : VpnService
     /// </summary>
     private void StartBypass(StreamFragmentMode mode)
     {
+        if (DeviceProfile.IsTelevision)
+        {
+            AppLog.Write("tun-bypass", "TUN-обход отключён в ТВ-сборке");
+            StopTunnel();
+            StopSelf();
+            return;
+        }
+
         _bypassMode = true; IsBypassMode = true;
         AndroidSettingsStore.Current.LastRunWasBypass = true;
         NetworkPresets.SetPage(this, mode.ToString());
@@ -1787,6 +1811,11 @@ public sealed class TunnelService : VpnService
     /// </summary>
     private void ScheduleAutoTune()
     {
+        if (DeviceProfile.IsTelevision)
+        {
+            return;
+        }
+
         _autoTuneCts?.Cancel();
         _autoTuneCts?.Dispose();
         _autoTuneCts = new CancellationTokenSource();

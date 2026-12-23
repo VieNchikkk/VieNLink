@@ -15,7 +15,15 @@ internal static class SettingsStore
         {
             lock (Gate)
             {
-                return _current ??= Load();
+                var settings = _current ??= Load();
+                // ТВ: список серверов — не больше 50 самых свежих/лучших в любой момент
+                // (даже если settings.json пришёл с ПК/телефона с лимитом 400).
+                if (DeviceProfile.IsTelevision && settings.MaxTotalNodes > NodeLimits.TvMaxTotalNodes)
+                {
+                    settings.MaxTotalNodes = NodeLimits.TvMaxTotalNodes;
+                }
+
+                return settings;
             }
         }
     }
@@ -55,6 +63,14 @@ internal static class SettingsStore
         if (settings.MaxNodesInConfig > NodeStore.MobileMaxNodesInConfig)
         {
             settings.MaxNodesInConfig = NodeStore.MobileMaxNodesInConfig;
+            JsonFileStore.Write(AppPaths.SettingsPath, settings);
+        }
+
+        // На ТВ список серверов — только 50 самых свежих/лучших: фонового поиска нет,
+        // рабочие серверы приходят по LAN с ПК и телефона (раз в час и вручную).
+        if (DeviceProfile.IsTelevision && settings.MaxTotalNodes > NodeLimits.TvMaxTotalNodes)
+        {
+            settings.MaxTotalNodes = NodeLimits.TvMaxTotalNodes;
             JsonFileStore.Write(AppPaths.SettingsPath, settings);
         }
 

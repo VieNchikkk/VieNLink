@@ -47,6 +47,9 @@ public sealed partial class MainActivity
         Ui.Add(page, supportCard, 12);
 
         // Обход — сразу под шапкой: главное действие без сервера, не нужно искать вкладку.
+        // В ТВ-сборке TUN-обход вырезан полностью.
+        if (!DeviceProfile.IsTelevision)
+        {
         var bypass = VpnStarter.IsBypassRunning;
         var serverRunning = VpnStarter.IsServerRunning;
         var tunCard = Ui.Card(P, this);
@@ -122,6 +125,7 @@ public sealed partial class MainActivity
         tunCard.AddView(quicHint);
 
         Ui.Add(page, tunCard, 12);
+        }
 
         // Кнопки сервисов перенесены в шапку: здесь остаётся пояснение и MTProto.
         var explanation = Ui.Banner(P, this, P.Accent, "Быстрое подключение",
@@ -240,6 +244,11 @@ public sealed partial class MainActivity
 
     private void StartBypassFromMain()
     {
+        if (DeviceProfile.IsTelevision)
+        {
+            return;
+        }
+
         if (!VpnStarter.CanStartBypass(out var reason))
         {
             Ui.Toast(this, reason);
@@ -312,6 +321,11 @@ public sealed partial class MainActivity
     /// </summary>
     private async void TuneBypassFromMain()
     {
+        if (DeviceProfile.IsTelevision)
+        {
+            return;
+        }
+
         // Пока идёт подбор, эта же кнопка его останавливает.
         if (_tuneCts is not null)
         {
@@ -556,17 +570,40 @@ public sealed partial class MainActivity
             () => Open(typeof(AboutActivity)), P.Accent);
 
         page.AddView(Ui.Section(this, "Автоматика", P));
-        var discover = Ui.Pill(this, P, "Найти новые источники", UiButtonKind.Secondary,
-            () => _ = RunDiscoveryAsync(), Resource.Drawable.ic_globe);
-        page.AddView(discover);
+        if (DeviceProfile.IsTelevision)
+        {
+            // ТВ не ищет новые источники и не проверяет серверы в фоне: только сбор
+            // рабочих серверов с ПК/телефона по Wi-Fi (раз в час и по этой кнопке).
+            var lanRefresh = Ui.Pill(this, P, "Собрать серверы с устройств в сети",
+                UiButtonKind.Secondary, () =>
+                {
+                    var ok = LanSyncHost.RequestManualRefresh();
+                    AppLog.Write("lan", ok
+                        ? "Ручной сбор серверов с устройств в сети"
+                        : "LAN-обмен не запущен (нет Wi-Fi?)");
+                    Ui.Toast(this, ok
+                        ? "Ищу устройства в сети…"
+                        : "Wi-Fi сеть недоступна");
+                }, Resource.Drawable.ic_globe);
+            page.AddView(lanRefresh);
+        }
+        else
+        {
+            var discover = Ui.Pill(this, P, "Найти новые источники", UiButtonKind.Secondary,
+                () => _ = RunDiscoveryAsync(), Resource.Drawable.ic_globe);
+            page.AddView(discover);
+        }
+
         var export = Ui.Pill(this, P, "Экспорт профиля", UiButtonKind.Secondary,
             ExportProfile, Resource.Drawable.ic_export);
         Ui.Add(page, export, 8);
 
-        var auto = Ui.Banner(P, this, P.Accent, "Работает само",
+        var auto = Ui.Banner(P, this, P.Accent,
+            DeviceProfile.IsTelevision ? "Работает без фона" : "Работает само",
             DeviceProfile.IsTelevision
-                ? "Фоновое обслуживание раз в 30 минут обновляет устаревшие источники " +
-                  "и удаляет нерабочие записи. Проверка серверов идёт в отдельном процессе :probe."
+                ? "ТВ не ищет серверы в интернете и не проверяет их в фоне. Рабочие серверы " +
+                  "приходят с ПК и телефона по Wi-Fi раз в час и по кнопке «Собрать серверы с устройств в сети». " +
+                  "Подключение к серверу — вручную или кнопкой сервиса."
                 : "Фоновое обслуживание раз в 30 минут обновляет устаревшие источники, собирает MTProto " +
                   "и удаляет нерабочие записи. Проверка серверов идёт в отдельном процессе :probe.");
         Ui.Add(page, auto, 14);

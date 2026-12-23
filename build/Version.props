@@ -13,11 +13,12 @@
     При смене версии обязательно обновите VieNLinkVersionCode: он должен только расти.
   -->
   <PropertyGroup>
-    <VieNLinkVersion>1.4.6</VieNLinkVersion>
+    <VieNLinkVersion>1.4.61</VieNLinkVersion>
     <!-- 10502, а не 10403: на телефоне владельца стояла тестовая 1.5.1 (10501),
          Android не разрешает понижение versionCode без удаления данных. Дальше код
-         только растёт от 10502 (1.4.4 → 10503 и т.д.), versionName остаётся 1.4.x. -->
-    <VieNLinkVersionCode>10505</VieNLinkVersionCode>
+         только растёт от 10502 (1.4.4 → 10503 и т.д.), versionName остаётся 1.4.x.
+         1.4.61 — следующий шаг после 1.4.6 (versionCode 10506; 10461 был бы меньше 10505). -->
+    <VieNLinkVersionCode>10506</VieNLinkVersionCode>
     <VieNLinkIsBeta>true</VieNLinkIsBeta>
   </PropertyGroup>
 </Project>

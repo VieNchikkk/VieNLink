@@ -29,6 +29,8 @@ public partial class MainWindow
         {
             DeviceName = Environment.MachineName,
             Platform = "Windows",
+            // ПК тоже не забирает серверы у соседей чаще раза в 30 минут.
+            PeerPullInterval = TimeSpan.FromMinutes(30),
             GetSharedNodes = GetLanSharedNodesForPeer,
             OnNodesReceived = OnLanNodesReceived,
         });

@@ -58,9 +58,13 @@ public sealed class SourcesActivity : BaseActivity
         actions.AddView(refresh, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         Ui.Add(page, actions, 12);
 
-        var discover = Ui.Pill(this, P, "Найти новые источники", UiButtonKind.Secondary,
-            () => _ = RunDiscoveryAsync(), Resource.Drawable.ic_globe);
-        Ui.Add(page, discover, 8);
+        // На ТВ новые источники не ищутся: рабочие серверы приходят с ПК и телефона.
+        if (!DeviceProfile.IsTelevision)
+        {
+            var discover = Ui.Pill(this, P, "Найти новые источники", UiButtonKind.Secondary,
+                () => _ = RunDiscoveryAsync(), Resource.Drawable.ic_globe);
+            Ui.Add(page, discover, 8);
+        }
 
         // На ТВ управление чёрным списком не нужно: там минимум кнопок и нет ручного
         // добавления источников. Сам чёрный список в ядре работает на всех платформах.

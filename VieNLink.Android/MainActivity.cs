@@ -87,7 +87,12 @@ public sealed partial class MainActivity : BaseActivity
     private long _upBytes;
     private DateTime _lastTrafficUi = DateTime.MinValue;
 
-    private static readonly string[] TabTitles = { "Подключение", "Обход", "Инструменты", "Настройки" };
+    private static readonly string[] PhoneTabTitles = { "Подключение", "Обход", "Инструменты", "Настройки" };
+
+    // На ТВ TUN-обхода нет: вкладки «Обход» нет, остаются «Подключение», «Инструменты», «Настройки».
+    private static readonly string[] TvTabTitles = { "Подключение", "Инструменты", "Настройки" };
+
+    private static string[] TabTitles => DeviceProfile.IsTelevision ? TvTabTitles : PhoneTabTitles;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -342,6 +347,12 @@ public sealed partial class MainActivity : BaseActivity
     /// </summary>
     private async Task EnsureFreshCountersAsync(CancellationToken token)
     {
+        // На ТВ фонового поиска нет: счётчики берутся из кэша (LAN/ручные действия).
+        if (DeviceProfile.IsTelevision)
+        {
+            return;
+        }
+
         try
         {
             // Пауза нужна, чтобы тяжёлая работа не совпала с отрисовкой экрана после
@@ -506,12 +517,18 @@ public sealed partial class MainActivity : BaseActivity
         }
 
         var header = BuildHeader();
-        View page = _tab switch
-        {
-            0 => BuildConnectionPage(),
-            1 => BuildBypassPage(),
-            _ => BuildToolsPage(),
-        };
+        View page = DeviceProfile.IsTelevision
+            ? _tab switch
+            {
+                0 => BuildConnectionPage(),
+                _ => BuildToolsPage(),
+            }
+            : _tab switch
+            {
+                0 => BuildConnectionPage(),
+                1 => BuildBypassPage(),
+                _ => BuildToolsPage(),
+            };
 
         if (_headerHost is not null)
         {

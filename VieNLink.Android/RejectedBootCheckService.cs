@@ -92,6 +92,12 @@ internal static class RejectedBootCheckService
 
     public static async Task RunAsync(Android.Content.Context context)
     {
+        // На ТВ фоновой проверки отсева с тестовым VPN нет.
+        if (DeviceProfile.IsTelevision)
+        {
+            return;
+        }
+
         if (Volatile.Read(ref _done) == 1 || IsUserConnectActive)
         {
             return;

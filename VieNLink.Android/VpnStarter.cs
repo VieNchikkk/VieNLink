@@ -72,6 +72,13 @@ internal static class VpnStarter
     /// </summary>
     public static async Task StartPreferredAsync(Context context)
     {
+        // В ТВ-сборке TUN-обход вырезан: всегда обычный прокси-сервер.
+        if (AndroidSettingsStore.Current.LastRunWasBypass && DeviceProfile.IsTelevision)
+        {
+            AndroidSettingsStore.Current.LastRunWasBypass = false;
+            AndroidSettingsStore.Save();
+        }
+
         if (AndroidSettingsStore.Current.LastRunWasBypass)
         {
             var mode = Enum.TryParse<StreamFragmentMode>(NetworkPresets.ResolvePage(context), out var parsed)
@@ -108,10 +115,18 @@ internal static class VpnStarter
     }
 
     /// <summary>TUN-обход без сервера: служба поднимет форвардер и TUN-конфиг.</summary>
-    public static void StartBypass(Context context, StreamFragmentMode mode) =>
+    public static void StartBypass(Context context, StreamFragmentMode mode)
+    {
+        // В ТВ-сборке TUN-обход вырезан полностью.
+        if (DeviceProfile.IsTelevision)
+        {
+            return;
+        }
+
         StartForeground(context, new Intent(context, typeof(TunnelService))
             .SetAction(TunnelService.ActionBypass)
             .PutExtra(TunnelService.ExtraStrategy, mode.ToString()));
+    }
 
     private static void StartForeground(Context context, Intent intent)
     {
@@ -165,6 +180,12 @@ internal static class VpnStarter
     /// <summary>Режимы взаимоисключающие: обход нельзя включать поверх сервера.</summary>
     public static bool CanStartBypass(out string reason)
     {
+        if (DeviceProfile.IsTelevision)
+        {
+            reason = "TUN-обход отключён в ТВ-сборке";
+            return false;
+        }
+
         if (IsServerRunning)
         {
             reason = "Сначала отключите прокси-сервер";

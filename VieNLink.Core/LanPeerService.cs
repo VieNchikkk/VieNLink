@@ -78,6 +78,15 @@ internal sealed class LanPeerOptions
     public string DeviceName { get; set; } = "VieNLink";
     public string Platform { get; set; } = string.Empty;
 
+    /// <summary>Как часто рассылать hello (по умолчанию 2 минуты; на ТВ — раз в час).</summary>
+    public TimeSpan HelloInterval { get; set; } = TimeSpan.FromSeconds(120);
+
+    /// <summary>Как часто забирать полный список у соседа (по умолчанию 10 минут; на ТВ — раз в час).</summary>
+    public TimeSpan PeerPullInterval { get; set; } = TimeSpan.FromSeconds(600);
+
+    /// <summary>Сколько сосед считается живым после hello (по умолчанию 5 минут; на ТВ — 2 часа).</summary>
+    public TimeSpan PeerFresh { get; set; } = TimeSpan.FromSeconds(300);
+
     /// <summary>Какие рабочие серверы отдавать соседям (вызывается из сетевого потока).</summary>
     public Func<IReadOnlyList<LanSharedNode>>? GetSharedNodes { get; set; }
 
@@ -106,9 +115,9 @@ internal static class LanPeerService
     // 10 минут и только если состав у соседа изменился (см. Fingerprint). При запуске
     // приложения, загрузке устройства и подключении Wi-Fi/Ethernet обмен запускается
     // сразу (событийно), новый сосед опрашивается сразу, не дожидаясь таймера.
-    private const int HelloIntervalSeconds = 120;
-    private const int PeerPullIntervalSeconds = 600;
-    private const int PeerFreshSeconds = 300;
+    private static TimeSpan _helloInterval = TimeSpan.FromSeconds(120);
+    private static TimeSpan _peerPullInterval = TimeSpan.FromSeconds(600);
+    private static TimeSpan _peerFresh = TimeSpan.FromSeconds(300);
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -156,7 +165,7 @@ internal static class LanPeerService
     {
         lock (Gate)
         {
-            var cutoff = DateTime.UtcNow.AddSeconds(-PeerFreshSeconds);
+            var cutoff = DateTime.UtcNow - _peerFresh;
             return Peers.Values
                 .Where(peer => peer.LastSeenUtc >= cutoff)
                 .OrderByDescending(peer => peer.LastSeenUtc)
@@ -182,6 +191,9 @@ internal static class LanPeerService
         }
 
         _options = options;
+        _helloInterval = options.HelloInterval > TimeSpan.Zero ? options.HelloInterval : TimeSpan.FromSeconds(120);
+        _peerPullInterval = options.PeerPullInterval > TimeSpan.Zero ? options.PeerPullInterval : TimeSpan.FromSeconds(600);
+        _peerFresh = options.PeerFresh > TimeSpan.Zero ? options.PeerFresh : TimeSpan.FromSeconds(300);
         _deviceId = LoadOrCreateDeviceId();
         _deviceName = string.IsNullOrWhiteSpace(options.DeviceName) ? "VieNLink" : options.DeviceName.Trim();
         if (_deviceName.Length > 64)
@@ -306,6 +318,43 @@ internal static class LanPeerService
         }
 
         _ = Task.Run(() => BroadcastHelloAsync(CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Ручной сбор (кнопка на ТВ): разослать hello и сразу забрать списки у всех
+    /// найденных соседей, даже если отпечаток состава не менялся (обновит свежесть
+    /// и задержки). После рассылки даём соседям секунду ответить и опрашиваем.
+    /// </summary>
+    public static void RequestFullRefresh()
+    {
+        if (!IsRunning)
+        {
+            return;
+        }
+
+        lock (Gate)
+        {
+            foreach (var peer in Peers.Values)
+            {
+                peer.NeedsPull = true;
+                peer.LastPullUtc = DateTime.MinValue;
+                peer.LastHash = string.Empty;
+            }
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await BroadcastHelloAsync(CancellationToken.None).ConfigureAwait(false);
+                await Task.Delay(1500).ConfigureAwait(false);
+                await PullPeersAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                AppLog.Write("lan", "Ручной сбор серверов у соседей не удался", exception);
+            }
+        });
     }
 
     public static LanSharedNode ToShared(ProxyNode node) => new()
@@ -532,7 +581,7 @@ internal static class LanPeerService
             await PullPeersAsync(token).ConfigureAwait(false);
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(HelloIntervalSeconds), token).ConfigureAwait(false);
+                await Task.Delay(_helloInterval, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -585,6 +634,7 @@ internal static class LanPeerService
                     ? received.RemoteEndPoint.Address.MapToIPv4()
                     : received.RemoteEndPoint.Address;
                 var isNew = false;
+                var endpointChanged = false;
                 var pullNow = false;
                 lock (Gate)
                 {
@@ -596,7 +646,7 @@ internal static class LanPeerService
                     }
 
                     var addressText = address.ToString();
-                    var endpointChanged =
+                    endpointChanged =
                         !string.Equals(peer.Address, addressText, StringComparison.Ordinal) ||
                         peer.HttpPort != packet.HttpPort;
                     peer.Name = string.IsNullOrWhiteSpace(packet.Name) ? "VieNLink" : packet.Name.Trim();
@@ -644,14 +694,19 @@ internal static class LanPeerService
                     }
                 }
 
-                // Отвечаем unicast-hello, чтобы сосед сразу узнал о нас, не дожидаясь своего broadcast.
-                try
+                // Отвечаем unicast-hello только новому соседу или при смене его адреса:
+                // ответ на каждый hello порождал бесконечный пинг-понг hello между
+                // устройствами (постоянный CPU и трафик, на ТВ — до 90% ядра).
+                if (isNew || endpointChanged)
                 {
-                    var reply = JsonSerializer.SerializeToUtf8Bytes(BuildHello(GetSharedSnapshot()), Json);
-                    await udp.SendAsync(reply, reply.Length, received.RemoteEndPoint).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
-                {
+                    try
+                    {
+                        var reply = JsonSerializer.SerializeToUtf8Bytes(BuildHello(GetSharedSnapshot()), Json);
+                        await udp.SendAsync(reply, reply.Length, received.RemoteEndPoint).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+                    {
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -708,13 +763,17 @@ internal static class LanPeerService
         {
             foreach (var peer in Peers.Values)
             {
-                if (peer.LastSeenUtc < now.AddSeconds(-PeerFreshSeconds) ||
+                if (peer.LastSeenUtc < now - _peerFresh ||
                     peer.HttpPort <= 0 || peer.Address.Length == 0)
                 {
                     continue;
                 }
 
-                var due = peer.NeedsPull || now - peer.LastPullUtc >= TimeSpan.FromSeconds(PeerPullIntervalSeconds);
+                // Списки соседей забираем не чаще интервала (телефон/ПК — 30 минут,
+                // ТВ — час); сразу — только первый опрос (LastPullUtc ещё не ставился),
+                // чтобы новый сосед подхватился при старте/подключении сети.
+                var due = peer.LastPullUtc == DateTime.MinValue ||
+                          now - peer.LastPullUtc >= _peerPullInterval;
                 if (!due)
                 {
                     continue;

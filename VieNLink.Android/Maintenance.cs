@@ -119,6 +119,24 @@ internal static class Maintenance
                 AppLog.Write("maintenance", "Не удалось очистить старые журналы", exception);
             }
 
+            if (DeviceProfile.IsTelevision)
+            {
+                // ТВ не собирает серверы из интернета, не ищет новые источники и не
+                // проверяет серверы в фоне: только LAN-обмен (раз в час/вручную) и
+                // редкая проверка обновления приложения.
+                try
+                {
+                    await UpdateCenter.CheckInBackgroundAsync(context).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    AppLog.Write("maintenance", "Проверка обновления не удалась", exception);
+                }
+
+                LanSyncHost.SyncState(context);
+                return;
+            }
+
             // База параметров обхода: раз в сутки подтягиваем обновлённую из репозитория,
             // чтобы новые операторы появлялись без выпуска версии. Ошибки не мешают работе.
             try

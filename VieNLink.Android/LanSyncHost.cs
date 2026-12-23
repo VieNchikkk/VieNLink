@@ -141,6 +141,11 @@ internal static class LanSyncHost
         {
             DeviceName = name,
             Platform = DeviceProfile.IsTelevision ? "Android TV" : "Android",
+            // ТВ не ищет серверы сам: раз в час забирает рабочие с ПК и телефона.
+            // Телефон/планшет — тоже не чаще раза в 30 минут (по просьбе владельца).
+            HelloInterval = DeviceProfile.IsTelevision ? TimeSpan.FromHours(1) : TimeSpan.FromSeconds(120),
+            PeerPullInterval = DeviceProfile.IsTelevision ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(30),
+            PeerFresh = DeviceProfile.IsTelevision ? TimeSpan.FromHours(2) : TimeSpan.FromSeconds(300),
             GetSharedNodes = GetSharedNodes,
             OnNodesReceived = OnReceived,
         });
@@ -156,6 +161,23 @@ internal static class LanSyncHost
         LanPeerService.Stop();
         ReleaseMulticastLock();
         _started = false;
+    }
+
+    /// <summary>Ручной сбор рабочих серверов с устройств в сети (кнопка на ТВ и в «Инструментах»).</summary>
+    public static bool RequestManualRefresh()
+    {
+        if (!LanPeerService.IsRunning)
+        {
+            SyncState(Android.App.Application.Context);
+        }
+
+        if (!LanPeerService.IsRunning)
+        {
+            return false;
+        }
+
+        LanPeerService.RequestFullRefresh();
+        return true;
     }
 
     private static IReadOnlyList<LanSharedNode> GetSharedNodes()
@@ -175,15 +197,23 @@ internal static class LanSyncHost
 
     private static void OnReceived(LanPeerImport import)
     {
-        // Дубликаты уже известных локально серверов MergeLanNodes отбрасывает.
-        // Новые добавляются непроверенными; в рабочие — только после успешной проверки.
+        // На ТВ MergeLanNodes принимает серверы соседа как рабочие (фоновой проверки
+        // там нет), на телефоне/ПК — как непроверенные для приоритетной проверки.
         var added = NodeStore.MergeLanNodes(import.Nodes, import.PeerName);
         if (added > 0)
         {
-            // Ближайший такт поиска: LAN-серверы идут первыми (IsLanShared).
-            ProbeScheduler.RequestSearchNow();
-            AppLog.Write("lan",
-                $"От «{import.PeerName}» ({import.Address}) принято новых серверов: {added} — ставлю в приоритетную проверку");
+            if (DeviceProfile.IsTelevision)
+            {
+                AppLog.Write("lan",
+                    $"От «{import.PeerName}» ({import.Address}) принято рабочих серверов: {added}");
+            }
+            else
+            {
+                // Ближайший такт поиска: LAN-серверы идут первыми (IsLanShared).
+                ProbeScheduler.RequestSearchNow();
+                AppLog.Write("lan",
+                    $"От «{import.PeerName}» ({import.Address}) принято новых серверов: {added} — ставлю в приоритетную проверку");
+            }
         }
     }
 
