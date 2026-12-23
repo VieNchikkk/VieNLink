@@ -462,6 +462,50 @@ internal static class ProbeClient
         }
     }
 
+    /// <summary>
+    /// Проверка по явному действию пользователя (добавленный вручную сервер, импорт
+    /// списка из файла): отменяет фоновую партию, чтобы :probe не был занят, снимает
+    /// прежнюю остановку поиска и не даёт планировщику перехватить проверку.
+    /// Иначе импорт получал «Проверка уже идёт» и серверы оставались непроверенными.
+    /// </summary>
+    public static async Task<NodeTestSummary> RunUserAsync(
+        IReadOnlyList<ProxyNode> nodes,
+        CancellationToken cancellationToken,
+        IProgress<ProbeProgress>? progress = null)
+    {
+        var previousManualRun = _manualRun;
+        _manualRun = true;
+        try
+        {
+            Resume();
+            if (IsRunning)
+            {
+                Cancel();
+                for (var wait = 0; wait < 40 && IsRunning; wait++)
+                {
+                    await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            // Cancel() прежней фоновой партии ставит паузу — снимаем её для своей проверки.
+            Resume();
+            for (var attempt = 0; ; attempt++)
+            {
+                var summary = await RunAsync(nodes, cancellationToken, progress).ConfigureAwait(false);
+                if (summary.Error != BusyError || attempt >= 8)
+                {
+                    return summary;
+                }
+
+                await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _manualRun = previousManualRun;
+        }
+    }
+
     public static async Task<(NodeTestSummary Summary, int Batches)> RunBatchesAsync(
         int batches,
         int batchSize,

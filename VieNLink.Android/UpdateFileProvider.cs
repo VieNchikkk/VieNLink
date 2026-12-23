@@ -5,9 +5,10 @@ using Android.OS;
 namespace VieNLink.Mobile;
 
 /// <summary>
-/// Отдаёт скачанный APK системному установщику по content:// — без доступа
-/// к общей памяти и без FileProvider из AndroidX. Файл лежит в cache/updates,
-/// доступ выдаётся только на один Intent через FLAG_GRANT_READ_URI_PERMISSION.
+/// Отдаёт файлы по content:// без доступа к общей памяти и без FileProvider из
+/// AndroidX: скачанный APK системному установщику (cache/updates) и список рабочих
+/// серверов для «Поделиться» (cache/share). Доступ выдаётся только на один Intent
+/// через FLAG_GRANT_READ_URI_PERMISSION.
 /// </summary>
 [ContentProvider(
     new[] { UpdateFileProvider.Authority },
@@ -24,21 +25,28 @@ public sealed class UpdateFileProvider : ContentProvider
     {
         if (!string.Equals(mode, "r", StringComparison.Ordinal))
         {
-            throw new Java.IO.FileNotFoundException("APK открывается только для чтения.");
+            throw new Java.IO.FileNotFoundException("Файл открывается только для чтения.");
         }
 
         var name = Path.GetFileName(uri.LastPathSegment ?? string.Empty);
-        var directory = new Java.IO.File(Context!.CacheDir, "updates");
+        var isApk = name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase);
+        var directory = new Java.IO.File(Context!.CacheDir, isApk ? "updates" : "share");
         var file = new Java.IO.File(directory, name);
         if (string.IsNullOrWhiteSpace(name) || !file.Exists())
         {
-            throw new Java.IO.FileNotFoundException("APK обновления не найден.");
+            throw new Java.IO.FileNotFoundException("Файл не найден.");
         }
 
         return ParcelFileDescriptor.Open(file, ParcelFileMode.ReadOnly);
     }
 
-    public override string? GetType(Android.Net.Uri uri) => "application/vnd.android.package-archive";
+    public override string? GetType(Android.Net.Uri uri)
+    {
+        var name = uri.LastPathSegment ?? string.Empty;
+        return name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)
+            ? "application/vnd.android.package-archive"
+            : "text/plain";
+    }
 
     public override ICursor? Query(
         Android.Net.Uri uri,

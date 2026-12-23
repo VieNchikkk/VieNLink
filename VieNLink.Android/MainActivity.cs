@@ -27,9 +27,16 @@ namespace VieNLink.Mobile;
     new[] { Intent.ActionSend },
     Categories = new[] { Intent.CategoryDefault },
     DataMimeType = "text/plain")]
+[IntentFilter(
+    new[] { Intent.ActionSend },
+    Categories = new[] { Intent.CategoryDefault },
+    DataMimeType = "application/octet-stream")]
 public sealed partial class MainActivity : BaseActivity
 {
     private const int VpnRequestCode = 1001;
+
+    /// <summary>Выбор файла со списком рабочих серверов (кнопка «Добавить серверы» → «Из файла»).</summary>
+    private const int ImportFileRequestCode = 1002;
 
     private LinearLayout? _pageHost;
     /// <summary>Планшет/ТВ: левая колонка с шапкой; на телефоне null — шапка в странице.</summary>
@@ -874,8 +881,8 @@ public sealed partial class MainActivity : BaseActivity
             utilityRow.AddView(new Space(this), new LinearLayout.LayoutParams(Ui.Dp(this, 8), 1));
         }
 
-        _addServerButton = Ui.Pill(this, P,
-            tv ? "Добавить сервер" : DeviceProfile.IsTablet ? "Добавить сервер" : "Добавить",
+        // Кнопка принимает и одну ссылку, и файл со списком рабочих серверов.
+        _addServerButton = Ui.Pill(this, P, "Добавить серверы",
             UiButtonKind.Accent, ShowAddServerDialog, Resource.Drawable.ic_add);
         CompactHeaderUtilityButton(_addServerButton);
         StyleHeaderAction(_addServerButton, P.Positive, filled: false);
@@ -900,8 +907,9 @@ public sealed partial class MainActivity : BaseActivity
         _actionsRow2.SetPadding(0, Ui.Dp(this, 6), 0, 0);
         _autoButton = Ui.Pill(this, P, Ui.IsCompactLayout ? "Авто: вкл" : "Авто-проверка: вкл",
             UiButtonKind.Secondary, ToggleAutoCheck, Resource.Drawable.ic_refresh);
-        _shareButton = Ui.Pill(this, P, Ui.IsCompactLayout ? "Поделиться" : "Поделиться сервером",
-            UiButtonKind.Secondary, ShareCurrentNode, Resource.Drawable.ic_export);
+        // Отправляет файл со всем списком рабочих серверов (в мессенджеры и др.).
+        _shareButton = Ui.Pill(this, P, "Поделиться списком",
+            UiButtonKind.Secondary, ShareWorkingServers, Resource.Drawable.ic_export);
         CompactWrapHeaderButton(_autoButton);
         CompactWrapHeaderButton(_shareButton);
         _autoButton.TextSize = Ui.Sp(12f);
@@ -916,7 +924,7 @@ public sealed partial class MainActivity : BaseActivity
         card.AddView(_actionsRow2);
 
         // «Сменить сервер» теперь в строке состояния, рядом с «Отключить/Отмена».
-        // «Добавить сервер» — в общем ряду служебных кнопок выше (вместе с MTProto).
+        // «Добавить серверы» — в общем ряду служебных кнопок выше (вместе с MTProto).
 
         var probeStatusRow = Ui.Row(this);
         probeStatusRow.SetPadding(0, Ui.Dp(this, 8), 0, 0);
@@ -2408,19 +2416,39 @@ public sealed partial class MainActivity : BaseActivity
         {
             Hint = "vless://… или 1.2.3.4:443",
         };
-        input.SetSingleLine(true);
+        input.SetSingleLine(false);
+        input.SetMaxLines(4);
         Ui.StyleSystemText(input, 14.5f);
         input.SetTextColor(P.TextSoft());
         input.SetHintTextColor(P.Muted);
         var dialog = new AlertDialog.Builder(this)
-            .SetTitle("Добавить сервер")
-            .SetMessage("Вставьте ссылку с ключом (vless://, vmess://, trojan://, ss://, hysteria2://) " +
-                        "или IP:порт сервера, который уже есть в списках.")
+            .SetTitle("Добавить серверы")
+            .SetMessage("Вставьте ссылку с ключом (vless://, vmess://, trojan://, ss://, hysteria2://), " +
+                        "IP:порт сервера из списков или выберите файл со списком рабочих серверов VieNLink " +
+                        "(vienlink-working-servers.txt). Добавленные серверы сразу проверяются.")
             .SetView(input)
             .SetPositiveButton("Добавить и проверить", (_, _) => _ = AddServerAndConnectAsync(input.Text))
+            .SetNeutralButton("Из файла", (_, _) => PickServersFile())
             .SetNegativeButton("Отмена", (_, _) => { })
             .Create();
         dialog.Show();
+    }
+
+    /// <summary>Список рабочих серверов (файл .txt): выбор через системный файловый диалог.</summary>
+    private void PickServersFile()
+    {
+        try
+        {
+            var pick = new Intent(Intent.ActionOpenDocument)
+                .AddCategory(Intent.CategoryOpenable)
+                .SetType("*/*");
+            StartActivityForResult(pick, ImportFileRequestCode);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("android", "Не удалось открыть выбор файла", exception);
+            Ui.Toast(this, "Не удалось открыть выбор файла: " + exception.Message);
+        }
     }
 
     private async Task AddServerAndConnectAsync(string? text)
@@ -2428,6 +2456,13 @@ public sealed partial class MainActivity : BaseActivity
         var raw = (text ?? string.Empty).Trim();
         if (raw.Length == 0)
         {
+            return;
+        }
+
+        // Несколько строк или несколько ссылок — это уже список: импортируем и проверяем все.
+        if (raw.Contains('\n') || raw.Contains('\r') || CountSchemeLinks(raw) > 1)
+        {
+            await ImportServersTextAsync(raw);
             return;
         }
 
@@ -2485,7 +2520,7 @@ public sealed partial class MainActivity : BaseActivity
 
             ReportConnect("Проверяю добавленный сервер…");
             var progress = new Progress<ProbeProgress>(state => ReportConnect(state.Describe()));
-            var summary = await ProbeClient.RunAsync(candidates, cts.Token, progress);
+            var summary = await ProbeClient.RunUserAsync(candidates, cts.Token, progress);
             if (summary.Error is not null && summary.Tested == 0)
             {
                 ReportConnect(summary.Error);
@@ -2548,64 +2583,365 @@ public sealed partial class MainActivity : BaseActivity
         }
     }
 
-    /// <summary>Поделиться ссылкой подключённого (или выбранного) сервера.</summary>
-    private void ShareCurrentNode()
+    private static int CountSchemeLinks(string text)
     {
-        var node = NodeStore.Selected;
-        if (node is null)
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf("://", index, StringComparison.Ordinal)) >= 0)
         {
-            Ui.Toast(this, "Нет сервера для отправки");
-            return;
+            count++;
+            index += 3;
         }
 
-        // Владелец просил делиться только адресом сервера, без длинной ссылки
-        // с параметрами и названием: IP (или домен) и порт.
-        var endpoint = string.IsNullOrWhiteSpace(node.Server)
-            ? node.Name
-            : $"{node.Server}:{node.Port}";
-        if (string.IsNullOrWhiteSpace(endpoint))
+        return count;
+    }
+
+    /// <summary>
+    /// Ссылка на файл из входящего Intent (шаринг файла из мессенджера или «Открыть с
+    /// помощью»): content:// или file://. Ссылки vienlink:// и обычный текст — не файл.
+    /// </summary>
+    private static Android.Net.Uri? GetSharedFileUri(Intent? intent)
+    {
+        if (intent is null)
         {
-            Ui.Toast(this, "Не удалось определить адрес сервера");
-            return;
+            return null;
         }
 
+        Android.Net.Uri? uri = null;
+        if (intent.Action == Intent.ActionSend)
+        {
+            try
+            {
+                uri = intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
+            }
+            catch (Exception)
+            {
+                uri = null;
+            }
+
+            if (uri is null && intent.ClipData is { ItemCount: > 0 })
+            {
+                uri = intent.ClipData.GetItemAt(0)?.Uri;
+            }
+        }
+        else if (intent.Action == Intent.ActionView)
+        {
+            uri = intent.Data;
+        }
+
+        if (uri is null)
+        {
+            return null;
+        }
+
+        var scheme = uri.Scheme ?? string.Empty;
+        return scheme.Equals("content", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("file", StringComparison.OrdinalIgnoreCase)
+            ? uri
+            : null;
+    }
+
+    /// <summary>Читает файл со списком серверов и сразу проверяет их (лучший — подключает).</summary>
+    private async Task ImportServersFromUriAsync(Android.Net.Uri uri)
+    {
+        string text;
         try
         {
-            var send = new Intent(Intent.ActionSend)
-                .SetType("text/plain")
-                .PutExtra(Intent.ExtraSubject, "VieNLink — сервер")
-                .PutExtra(Intent.ExtraText, endpoint);
-            var handlers = PackageManager?.QueryIntentActivities(send, 0)?.Count ?? 0;
-            AppLog.Write("android", $"Поделиться сервером: обработчиков {handlers}");
-            if (handlers > 0)
+            using var stream = ContentResolver!.OpenInputStream(uri);
+            if (stream is null)
             {
-                var chooser = Intent.CreateChooser(send, "Поделиться сервером");
+                Ui.Toast(this, "Не удалось открыть файл");
+                return;
+            }
+
+            using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+            var buffer = new char[64 * 1024];
+            var builder = new System.Text.StringBuilder();
+            int read;
+            while ((read = await reader.ReadAsync(buffer, 0, buffer.Length)) > 0)
+            {
+                builder.Append(buffer, 0, read);
+                if (builder.Length > 2_000_000)
+                {
+                    break;
+                }
+            }
+
+            text = builder.ToString();
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("android", "Не удалось прочитать файл со списком серверов", exception);
+            Ui.Toast(this, "Не удалось прочитать файл: " + exception.Message);
+            return;
+        }
+
+        await ImportServersTextAsync(text);
+    }
+
+    /// <summary>Разбирает файл списка: JSON seed или текстовый/base64 список ссылок.</summary>
+    private static List<ProxyNode> ParseImportedServers(string text)
+    {
+        var trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return new List<ProxyNode>();
+        }
+
+        if (trimmed.StartsWith('[') || trimmed.StartsWith('{'))
+        {
+            try
+            {
+                var seed = NodeSourceService.ParseSeedLinks(trimmed);
+                if (seed.Count > 0)
+                {
+                    return seed.DistinctBy(node => node.Id).ToList();
+                }
+            }
+            catch (Exception)
+            {
+                // Не JSON — пробуем как список ссылок ниже.
+            }
+        }
+
+        var nodes = new List<ProxyNode>();
+        try
+        {
+            nodes.AddRange(SubscriptionParser.Parse(trimmed, "файл"));
+        }
+        catch (Exception)
+        {
+            // Построчный разбор ниже.
+        }
+
+        if (nodes.Count == 0)
+        {
+            foreach (var line in trimmed.Replace("\r\n", "\n").Replace('\r', '\n')
+                         .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                         .Distinct(StringComparer.Ordinal))
+            {
+                if (!line.Contains("://", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var node = LinkParser.Parse(line, "файл")
+                               ?? SubscriptionParser.Parse(line, "файл").FirstOrDefault();
+                    if (node is not null)
+                    {
+                        nodes.Add(node);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Битая строка — пропускаем.
+                }
+            }
+        }
+
+        return nodes
+            .GroupBy(node => node.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .ToList();
+    }
+
+    /// <summary>
+    /// Импорт списка серверов (из файла или вставленного текста): добавляет их как
+    /// «мои», сразу проверяет вне общей очереди и подключает лучший рабочий.
+    /// </summary>
+    private async Task ImportServersTextAsync(string text)
+    {
+        if (_connecting)
+        {
+            Ui.Toast(this, "Подключение уже идёт");
+            return;
+        }
+
+        _connecting = true;
+        var cts = new CancellationTokenSource();
+        _connectCts = cts;
+        try
+        {
+            ReportConnect("Разбираю список серверов…");
+            var nodes = await Task.Run(() => ParseImportedServers(text), cts.Token);
+            if (nodes.Count == 0)
+            {
+                ReportConnect("В списке не найдено ссылок на серверы");
+                Ui.Toast(this, "В файле не найдено ссылок на серверы");
+                return;
+            }
+
+            await Task.Run(() => NodeStore.EnsureLoaded(), cts.Token);
+            var added = await Task.Run(() => NodeStore.AddManualBatch(nodes), cts.Token);
+            AppLog.Write("android",
+                $"Импорт списка серверов: в списке {nodes.Count}, добавлено {added} — проверяю");
+            ReportConnect($"Проверяю серверы из списка: {nodes.Count}…");
+            var progress = new Progress<ProbeProgress>(state => ReportConnect(state.Describe()));
+            var summary = await ProbeClient.RunUserAsync(nodes, cts.Token, progress);
+            if (summary.Error is not null && summary.Tested == 0)
+            {
+                ReportConnect(summary.Error);
+                Ui.Toast(this, summary.Error);
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            var ids = nodes.Select(node => node.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var usable = NodeStore.Snapshot()
+                .Where(node => ids.Contains(node.Id) &&
+                               NodeAvailability.IsUsable(
+                                   node, NetworkProfile.WorkingRecheckMinutes,
+                                   NodeStore.Settings.ConnectOnlyMine, now))
+                .OrderByDescending(node => NodeRanking.QualityStars(node))
+                .ThenBy(node => node.DelayMs ?? int.MaxValue)
+                .ThenByDescending(node => node.OpenDomains)
+                .FirstOrDefault();
+            var result = $"Проверено {summary.Tested}: рабочих {summary.Working}";
+            AppLog.Write("android", "Импорт списка серверов: " + result);
+            RefreshHeader();
+            if (usable is null)
+            {
+                ReportConnect(result + " — рабочих серверов нет");
+                Ui.Toast(this, result + " · рабочих серверов нет");
+                return;
+            }
+
+            NodeStore.Select(usable);
+            var built = await Task.Run(() =>
+            {
+                var config = NodeStore.BuildTunnelConfig(out var error);
+                return (Config: config, Error: error);
+            });
+            ReportConnect(result + $" · лучший {usable.Server}:{usable.Port} · {usable.DisplayDelay}");
+            Ui.Toast(this, result + $" · подключаюсь: {usable.DisplayDelay}");
+            if (built.Config is null)
+            {
+                ReportConnect(built.Error ?? "Не удалось собрать конфиг");
+                return;
+            }
+
+            _speedMeasured = false;
+            _activeService = null;
+            await StartWithConfigAsync(built.Config);
+        }
+        catch (System.OperationCanceledException)
+        {
+            ReportConnect("Проверка отменена");
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("android", "Импорт списка серверов не удался", exception);
+            ReportConnect("Ошибка: " + exception.Message);
+        }
+        finally
+        {
+            _connecting = false;
+            _connectText = null;
+            if (ReferenceEquals(_connectCts, cts))
+            {
+                _connectCts = null;
+            }
+
+            cts.Dispose();
+            ScheduleHeaderRefresh();
+        }
+    }
+
+    /// <summary>
+    /// Поделиться списком: упаковывает ВСЕ текущие рабочие серверы в текстовый файл
+    /// (по ссылке на строку) и отдаёт его через «Поделиться» в мессенджеры.
+    /// Принимается кнопкой «Добавить серверы» → «Из файла» или шарингом файла в VieNLink.
+    /// </summary>
+    private void ShareWorkingServers()
+    {
+        List<ProxyNode> nodes;
+        try
+        {
+            nodes = NodeStore.Snapshot()
+                .Where(node => node.Status == NodeStatus.Working &&
+                               node.FailCount <= 0 &&
+                               NodeAvailability.HasSuccess(node) &&
+                               !string.IsNullOrWhiteSpace(node.RawLink))
+                .OrderByDescending(node => node.OpenDomains)
+                .ThenBy(node => node.DelayMs ?? int.MaxValue)
+                .ThenByDescending(node => node.SpeedMbps ?? 0)
+                .ToList();
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("android", "Не удалось собрать список рабочих серверов", exception);
+            Ui.Toast(this, "Не удалось собрать список серверов");
+            return;
+        }
+
+        if (nodes.Count == 0)
+        {
+            Ui.Toast(this, "Нет рабочих серверов для отправки");
+            return;
+        }
+
+        var text = string.Join('\n', nodes.Select(node => node.RawLink.Trim()));
+        const string fileName = "vienlink-working-servers.txt";
+        Android.Net.Uri? uri = null;
+        try
+        {
+            var dir = new Java.IO.File(CacheDir, "share");
+            dir.Mkdirs();
+            var file = new Java.IO.File(dir, fileName);
+            File.WriteAllText(file.AbsolutePath, text + "\n", new System.Text.UTF8Encoding(false));
+            uri = Android.Net.Uri.Parse($"content://{BuildInfo.UpdateAuthority}/{fileName}");
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("android", "Не удалось создать файл списка серверов", exception);
+        }
+
+        if (uri is not null)
+        {
+            try
+            {
+                var send = new Intent(Intent.ActionSend)
+                    .SetType("text/plain")
+                    .PutExtra(Intent.ExtraSubject, $"VieNLink — рабочие серверы ({nodes.Count})")
+                    .PutExtra(Intent.ExtraStream, uri)
+                    .PutExtra(Intent.ExtraText, $"Рабочие серверы VieNLink: {nodes.Count} (файл {fileName})")
+                    .AddFlags(ActivityFlags.GrantReadUriPermission);
+                send.ClipData = ClipData.NewUri(ContentResolver, "VieNLink servers", uri);
+                var handlers = PackageManager?.QueryIntentActivities(send, 0)?.Count ?? 0;
+                AppLog.Write("android",
+                    $"Поделиться списком: рабочих {nodes.Count}, файл {fileName}, обработчиков {handlers}");
+                // Проверка QueryIntentActivities на Android 11+ видит не все приложения:
+                // открываем системный выбор напрямую и откатываемся в буфер только при ошибке.
+                var chooser = Intent.CreateChooser(send, "Поделиться списком серверов");
                 if (chooser is not null)
                 {
+                    chooser.AddFlags(ActivityFlags.GrantReadUriPermission);
                     StartActivity(chooser);
                     return;
                 }
             }
-        }
-        catch (Exception exception)
-        {
-            AppLog.Write("android", "Не удалось открыть «Поделиться»", exception);
+            catch (Exception exception)
+            {
+                AppLog.Write("android", "Не удалось открыть «Поделиться списком»", exception);
+            }
         }
 
-        // Запасной путь: буфер обмена, если на устройстве нет обработчика Intent.Send.
+        // Запасной путь: буфер обмена со списком ссылок (если нет обработчика файла).
         try
         {
             var clipboard = (ClipboardManager?)GetSystemService(ClipboardService);
             if (clipboard is not null)
             {
-                clipboard.PrimaryClip = ClipData.NewPlainText("VieNLink", endpoint);
-                Ui.Toast(this, "Адрес сервера скопирован");
+                clipboard.PrimaryClip = ClipData.NewPlainText("VieNLink", text);
+                Ui.Toast(this, $"Список рабочих серверов ({nodes.Count}) скопирован");
             }
         }
         catch (Exception exception)
         {
-            AppLog.Write("android", "Не удалось скопировать адрес сервера", exception);
-            Ui.Toast(this, "Не удалось поделиться сервером");
+            AppLog.Write("android", "Не удалось скопировать список серверов", exception);
+            Ui.Toast(this, "Не удалось поделиться списком серверов");
         }
     }
 
@@ -2637,6 +2973,16 @@ public sealed partial class MainActivity : BaseActivity
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode == ImportFileRequestCode)
+        {
+            if (resultCode == Result.Ok && data?.Data is { } fileUri)
+            {
+                _ = ImportServersFromUriAsync(fileUri);
+            }
+
+            return;
+        }
+
         if (requestCode != VpnRequestCode)
         {
             return;
@@ -2786,6 +3132,14 @@ public sealed partial class MainActivity : BaseActivity
 
     private void HandleImport(Intent? intent)
     {
+        // Файл, переданный через «Поделиться» из мессенджера или «Открыть с помощью»:
+        // список рабочих серверов VieNLink — читаем и сразу проверяем.
+        if (GetSharedFileUri(intent) is { } sharedFile)
+        {
+            _ = ImportServersFromUriAsync(sharedFile);
+            return;
+        }
+
         // Массовый импорт: extra «linksB64» (base64 от списка ссылок, по одной в строке)
         // или «link»/ActionSend с несколькими строками. Один вызов am start вместо
         // десятков — перенос рабочих серверов и источников с ПК за секунды.
