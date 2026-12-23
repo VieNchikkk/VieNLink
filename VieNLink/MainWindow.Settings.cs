@@ -20,7 +20,7 @@ public partial class MainWindow
         _settings.MixedPort = ParseInt(PortBox, _settings.MixedPort, 1024, 65500);
         _settings.ApiPort = ParseInt(ApiPortBox, _settings.ApiPort, 1024, 65500);
         _settings.MaxNodesInConfig = ParseInt(MaxNodesBox, _settings.MaxNodesInConfig, 20, 5000);
-        _settings.MaxTotalNodes = ParseInt(MaxTotalNodesBox, _settings.MaxTotalNodes, 1000, 100000);
+        _settings.MaxTotalNodes = ParseInt(MaxTotalNodesBox, _settings.MaxTotalNodes, 400, 100000);
         _settings.MaxDelayMs = ParseInt(MaxDelayBox, _settings.MaxDelayMs, 100, 20000);
         _settings.TestUrl = string.IsNullOrWhiteSpace(TestUrlBox.Text) ? "https://www.youtube.com/" : TestUrlBox.Text.Trim();
         _settings.ProxyBypass = BypassBox.Text.Trim();

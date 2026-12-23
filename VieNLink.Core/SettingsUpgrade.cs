@@ -69,6 +69,19 @@ internal static class SettingsUpgrade
             changed = true;
         }
 
+        if (settings.SchemaVersion < 6)
+        {
+            // Список ограничен 400 серверами (по просьбе владельца 23.12.2026): меньше
+            // пачка — свежее информация, меньше памяти; старые вытесняются при загрузке.
+            if (settings.MaxTotalNodes > NodeLimits.DefaultMaxTotal)
+            {
+                settings.MaxTotalNodes = NodeLimits.DefaultMaxTotal;
+            }
+
+            settings.SchemaVersion = 6;
+            changed = true;
+        }
+
         if (settings.SchemaVersion > SchemaVersions.Settings)
         {
             AppLog.Write("settings",
