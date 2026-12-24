@@ -228,16 +228,7 @@ public sealed class TelegramActivity : BaseActivity
         return card;
     }
 
-    private static string ExpiryText(MtProtoProxy proxy)
-    {
-        if (proxy.DeadAtUtc is not { } deadAt)
-        {
-            return "нерабочий";
-        }
-
-        var left = TimeSpan.FromHours(MtProtoRetention.DeadHours) - (DateTime.UtcNow - deadAt);
-        return left.TotalHours <= 0 ? "удаляется" : $"осталось {Math.Ceiling(left.TotalHours)} ч";
-    }
+    private static string ExpiryText(MtProtoProxy proxy) => "не хранится";
 
     private void ToggleCollect()
     {

@@ -50,7 +50,12 @@ public partial class MainWindow
         {
             _lastMtProtoCollectUtc = now;
             var found = await CollectMtProtoCoreAsync(token, forceRss: true);
-            AppendLog($"Автосбор MTProto через RSS: новых {found}, всего {_mtprotoRows.Count + _mtprotoDeadRows.Count}");
+            AppendLog($"Автосбор MTProto через RSS: собрано {found}, в списке {_mtprotoRows.Count}");
+            // Свежую порцию проверяем сразу, как и серверы, — мёртвые не остаются ждать.
+            if (_mtprotoRows.Any(row => row.Proxy.CheckedAtUtc is null))
+            {
+                await AutoCheckMtProtoAsync(batchScale: _mtprotoRows.Count > 0 ? 3 : 1);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -105,48 +110,38 @@ public partial class MainWindow
         var token = _mtprotoCheckCts.Token;
         try
         {
-            // Пока рабочих прокси меньше пяти, проверяем несколько партий подряд,
-            // а не ждём следующего такта.
-            for (var round = 1; round <= 3; round++)
+            // Пока рабочих прокси меньше пяти, проверяем несколько партий подряд;
+            // свежие непроверенные прокси проверяем все, не дожидаясь следующего такта
+            // (порция ограничена MtProtoRetention.MaxProxies).
+            for (var round = 1; round <= 8; round++)
             {
                 var workingCount = _mtprotoRows.Count(row => row.Proxy.Status == MtProtoStatus.Working);
-                if (round > 1 && workingCount >= MtProtoSchedule.MinWorking)
+                var pending = _mtprotoRows.Count(row => row.Proxy.CheckedAtUtc is null);
+                if (round > 1 && workingCount >= MtProtoSchedule.MinWorking && pending == 0)
                 {
                     break;
                 }
 
                 var now = DateTime.UtcNow;
                 var workingCutoff = now.AddMinutes(-MtProtoSchedule.WorkingRecheckMinutes);
-                var deadCutoff = now.AddHours(-MtProtoSchedule.DeadRecheckHours);
                 var scale = workingCount < MtProtoSchedule.MinWorking
                     ? Math.Max(batchScale, 3)
                     : Math.Max(1, batchScale);
 
-                var working = _mtprotoRows
+                var batch = _mtprotoRows
                     .Select(row => row.Proxy)
-                    .Where(proxy => proxy.CheckedAtUtc is null || proxy.CheckedAtUtc < workingCutoff)
+                    .Where(proxy => proxy.Status != MtProtoStatus.Dead &&
+                                    (proxy.CheckedAtUtc is null || proxy.CheckedAtUtc < workingCutoff))
                     .OrderBy(proxy => proxy.CheckedAtUtc ?? DateTime.MinValue)
                     .Take(MtProtoSchedule.WorkingBatch * scale)
                     .ToList();
 
-                var dead = _mtprotoDeadRows
-                    .Select(row => row.Proxy)
-                    .Where(proxy => proxy.CheckedAtUtc is null ||
-                                    proxy.CheckedAtUtc < deadCutoff ||
-                                    // Недавно упавший рабочий проверяем быстро: возможно, это была заминка.
-                                    (proxy.FailCount <= 1 &&
-                                     proxy.CheckedAtUtc < now.AddMinutes(-MtProtoSchedule.QuickRecheckMinutes)))
-                    .OrderBy(proxy => proxy.CheckedAtUtc ?? DateTime.MinValue)
-                    .Take(MtProtoSchedule.DeadBatch * scale)
-                    .ToList();
-
-                var batch = working.Concat(dead).ToList();
                 if (batch.Count == 0)
                 {
                     break;
                 }
 
-                AppendLog($"MTProto: автопроверка {batch.Count} (рабочих {working.Count}, нерабочих {dead.Count})");
+                AppendLog($"MTProto: автопроверка {batch.Count} (рабочих {workingCount}, ждут проверки {pending})");
                 await MtProtoService.TestAsync(
                     batch,
                     null,
@@ -157,7 +152,8 @@ public partial class MainWindow
                 RepartitionMtProtoAndSave();
 
                 if (_mtprotoRows.Count(row => row.Proxy.Status == MtProtoStatus.Working) >=
-                    MtProtoSchedule.MinWorking)
+                        MtProtoSchedule.MinWorking &&
+                    _mtprotoRows.All(row => row.Proxy.CheckedAtUtc is not null))
                 {
                     break;
                 }
@@ -179,19 +175,37 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Удаляет нерабочие MTProto, пролежавшие больше суток.</summary>
+    /// <summary>
+    /// Убирает нерабочие MTProto: они не хранятся (только сутки не проверяются заново).
+    /// Возвращает число удалённых.
+    /// </summary>
     private int PruneExpiredMtProto()
     {
         var all = _mtprotoRows.Concat(_mtprotoDeadRows).Select(row => row.Proxy).ToList();
-        var removed = all.RemoveAll(proxy => MtProtoRetention.IsExpired(proxy, DateTime.UtcNow));
+        var removed = 0;
+        var kept = new List<MtProtoProxy>(all.Count);
+        foreach (var proxy in all)
+        {
+            if (proxy.Status == MtProtoStatus.Dead)
+            {
+                MtProtoNegativeCache.RecordDead(proxy);
+                removed++;
+            }
+            else
+            {
+                kept.Add(proxy);
+            }
+        }
+
         if (removed == 0)
         {
             return 0;
         }
 
-        RebuildMtProtoRows(all);
-        MtProtoService.SaveCache(all);
-        AppendLog($"MTProto: удалено {removed} нерабочих старше {MtProtoRetention.DeadHours} ч");
+        RebuildMtProtoRows(kept);
+        MtProtoService.SaveCache(kept);
+        MtProtoNegativeCache.Flush();
+        AppendLog($"MTProto: убрано нерабочих {removed} — они не хранятся");
         return removed;
     }
 
@@ -241,38 +255,69 @@ public partial class MainWindow
         return found.Count;
     }
 
+    /// <summary>
+    /// Заменяет MTProto-список свежей порцией из источников (как серверы на ПК): в списке
+    /// только текущие рабочие прокси и свежие из этого сбора (не больше
+    /// <see cref="MtProtoRetention.MaxProxies"/>), без старых непроверенных и мёртвых.
+    /// Проверенные мёртвые запоминаются в негативном кэше и сутки не проверяются заново.
+    /// </summary>
     private void MergeMtProto(IEnumerable<MtProtoProxy> proxies)
     {
         var incoming = proxies.ToList();
-        if (incoming.Count == 0)
+        // Один и тот же прокси мог прийти из двух источников — дубли отбрасываем.
+        // Рабочих держим не больше лимита: если старый кэш накопил больше — остаются
+        // самые быстрые.
+        var working = new Dictionary<string, MtProtoProxy>(StringComparer.OrdinalIgnoreCase);
+        foreach (var proxy in MtProtoRetention.BestWorking(
+                     _mtprotoRows.Concat(_mtprotoDeadRows).Select(row => row.Proxy),
+                     MtProtoRetention.MaxProxies))
         {
-            return;
+            working[proxy.Id] = proxy;
         }
 
-        // Один и тот же прокси мог оказаться и в рабочих, и в нерабочих строках
-        // (или прийти из двух источников): ToDictionary на дубликате Id падал
-        // с ArgumentException и срывал весь автосбор MTProto.
-        var map = _mtprotoRows.Concat(_mtprotoDeadRows)
-            .GroupBy(r => r.Proxy.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First().Proxy, StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var fresh = new List<MtProtoProxy>(incoming.Count);
+        var blocked = 0;
         foreach (var proxy in incoming)
         {
-            if (map.TryGetValue(proxy.Id, out var existing))
+            if (string.IsNullOrWhiteSpace(proxy.Server) || string.IsNullOrWhiteSpace(proxy.Secret) ||
+                !seen.Add(proxy.Id))
             {
-                proxy.DelayMs ??= existing.DelayMs;
-                proxy.CheckedAtUtc ??= existing.CheckedAtUtc;
-                proxy.Status = existing.Status;
-                proxy.DeadAtUtc = existing.DeadAtUtc;
-                // Счётчик провалов — часть решения о частоте перепроверки: без него
-                // мёртвый прокси с FailCount=5 снова проверялся бы каждые 20 минут.
-                proxy.FailCount = existing.FailCount;
+                continue;
             }
 
-            map[proxy.Id] = proxy;
+            if (MtProtoNegativeCache.IsBlocked(proxy))
+            {
+                blocked++;
+                continue;
+            }
+
+            fresh.Add(proxy);
         }
 
-        RebuildMtProtoRows(map.Values);
-        MtProtoService.SaveCache(map.Values);
+        var limit = Math.Max(0, MtProtoRetention.MaxProxies - working.Count);
+        var selected = MtProtoRetention.SelectFresh(fresh, limit);
+        var result = new Dictionary<string, MtProtoProxy>(working, StringComparer.OrdinalIgnoreCase);
+        foreach (var proxy in selected)
+        {
+            if (working.TryGetValue(proxy.Id, out var existing))
+            {
+                proxy.DelayMs = existing.DelayMs;
+                proxy.CheckedAtUtc = existing.CheckedAtUtc;
+                proxy.FailCount = existing.FailCount;
+                proxy.Status = existing.Status;
+                proxy.DeadAtUtc = null;
+            }
+
+            result[proxy.Id] = proxy;
+        }
+
+        RebuildMtProtoRows(result.Values);
+        MtProtoService.SaveCache(result.Values);
+        MtProtoNegativeCache.Flush();
+        AppLog.Write("mtproto",
+            $"MTProto: собрано {incoming.Count}, отобрано {selected.Count} (пропущено по кэшу {blocked}), " +
+            $"в списке {result.Count} (рабочих {working.Count})");
     }
 
     /// <summary>Раскладывает прокси по подвкладкам «Собранные» и «Нерабочие».</summary>
@@ -282,6 +327,8 @@ public partial class MainWindow
         _mtprotoRows.Clear();
         _mtprotoDeadRows.Clear();
 
+        // Нерабочие не хранятся: запоминаем их в негативном кэше (сутки не проверяем
+        // заново) и в список не добавляем.
         foreach (var proxy in all
                      .Where(p => p.Status != MtProtoStatus.Dead)
                      .OrderByDescending(p => p.DelayMs is not null)
@@ -291,12 +338,9 @@ public partial class MainWindow
             _mtprotoRows.Add(new MtProtoRow(proxy));
         }
 
-        foreach (var proxy in all
-                     .Where(p => p.Status == MtProtoStatus.Dead)
-                     .OrderByDescending(p => p.DeadAtUtc ?? DateTime.MinValue)
-                     .ThenBy(p => p.Server, StringComparer.OrdinalIgnoreCase))
+        foreach (var proxy in all.Where(p => p.Status == MtProtoStatus.Dead))
         {
-            _mtprotoDeadRows.Add(new MtProtoRow(proxy));
+            MtProtoNegativeCache.RecordDead(proxy);
         }
 
         UpdateMtProtoSummary();
@@ -304,12 +348,19 @@ public partial class MainWindow
 
     private void RepartitionMtProtoAndSave()
     {
-        var all = _mtprotoRows.Concat(_mtprotoDeadRows).Select(r => r.Proxy).ToList();
+        var all = _mtprotoRows.Concat(_mtprotoDeadRows)
+            .Select(r => r.Proxy)
+            .Where(p => p.Status != MtProtoStatus.Dead)
+            .ToList();
         RebuildMtProtoRows(all);
         MtProtoService.SaveCache(all);
+        MtProtoNegativeCache.Flush();
     }
 
-    /// <summary>Прокси проверен: обновляем строку и сразу переносим её на нужную подвкладку.</summary>
+    /// <summary>
+    /// Прокси проверен: обновляем строку; нерабочий сразу удаляется из списка (сутки
+    /// не проверяется — записан в негативный кэш), рабочий остаётся в «Собранных».
+    /// </summary>
     private void ApplyTestedMtProto(MtProtoProxy proxy)
     {
         var row = _mtprotoRows.Concat(_mtprotoDeadRows).FirstOrDefault(r => r.Proxy.Id == proxy.Id);
@@ -318,18 +369,19 @@ public partial class MainWindow
             return;
         }
 
-        row.Refresh();
-
-        var current = _mtprotoRows.Contains(row)
-            ? _mtprotoRows
-            : _mtprotoDeadRows.Contains(row)
-                ? _mtprotoDeadRows
-                : null;
-        var target = proxy.Status == MtProtoStatus.Dead ? _mtprotoDeadRows : _mtprotoRows;
-        if (current is not null && !ReferenceEquals(current, target))
+        if (proxy.Status == MtProtoStatus.Dead)
         {
-            current.Remove(row);
-            target.Add(row);
+            _mtprotoRows.Remove(row);
+            _mtprotoDeadRows.Remove(row);
+            MtProtoNegativeCache.RecordDead(proxy);
+            UpdateMtProtoSummary();
+            return;
+        }
+
+        row.Refresh();
+        if (_mtprotoDeadRows.Remove(row))
+        {
+            _mtprotoRows.Add(row);
         }
 
         UpdateMtProtoSummary();
@@ -346,7 +398,7 @@ public partial class MainWindow
         MtProtoWorkingTab.Header = $"Собранные ({_mtprotoRows.Count})";
         MtProtoDeadTab.Header = $"Нерабочие ({_mtprotoDeadRows.Count})";
         MtProtoSummary.Text =
-            $"Рабочих {alive} · ждут проверки {_mtprotoRows.Count - alive} · нерабочих {_mtprotoDeadRows.Count}";
+            $"Рабочих {alive} · ждут проверки {_mtprotoRows.Count - alive}";
 
         if (MtProtoEmpty is not null)
         {
@@ -355,7 +407,8 @@ public partial class MainWindow
 
         if (MtProtoDeadSummary is not null)
         {
-            MtProtoDeadSummary.Text = $"Нерабочих {_mtprotoDeadRows.Count} · удаляются через {MtProtoRetention.DeadHours} ч";
+            MtProtoDeadSummary.Text =
+                "Нерабочие не хранятся: удаляются после проверки и сутки не проверяются заново";
         }
 
         if (MtProtoDeadEmpty is not null)
@@ -399,9 +452,8 @@ public partial class MainWindow
                 _operation!.Token);
 
             var alive = proxies.Count(p => p.Status == MtProtoStatus.Working);
-            StatusDetail.Text = dead
-                ? $"Заработало {alive} из {proxies.Count} — они вернулись в «Собранные»"
-                : $"Работают {alive} из {proxies.Count} (Telegram ответил); остальные перенесены в «Нерабочие»";
+            StatusDetail.Text = $"Работают {alive} из {proxies.Count} (Telegram ответил); " +
+                                $"нерабочие удалены и {MtProtoRetention.DeadTtlHours} ч не проверяются";
         }
         catch (OperationCanceledException)
         {
@@ -447,7 +499,7 @@ public partial class MainWindow
 
             StatusDetail.Text = proxy.Status == MtProtoStatus.Working
                 ? $"Работает: {proxy.Server}:{proxy.Port} — Telegram ответил"
-                : $"Не работает: {proxy.Server}:{proxy.Port} — перенесён в «Нерабочие»";
+                : $"Не работает: {proxy.Server}:{proxy.Port} — удалён (сутки не проверяется)";
         }
         catch (OperationCanceledException)
         {

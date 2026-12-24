@@ -213,6 +213,9 @@ public abstract class BaseActivity : Activity
         }
 
         DeviceProfile.Initialize(this);
+        // После обновления APK или смены конфигурации прошивка иногда сбрасывает
+        // запрошенную ориентацию — подтверждаем её снова: телефон всегда портрет.
+        ApplyOrientation();
         P = ThemeManager.Palette;
         ThemeManager.ApplyWindow(this, P);
         OnLayoutConfigurationChanged();

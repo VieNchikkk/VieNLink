@@ -952,10 +952,13 @@ internal static class NodeStore
         EnsureLoaded();
 
         // Не копим десятки тысяч: из всего собранного отбираем порцию под свободные
-        // места лимита (занятые рабочими не трогаем), и её же сразу проверяем.
+        // места лимита (занятые рабочими и личными/LAN не трогаем), и её же сразу
+        // проверяем. Старые непроверенные из прошлого списка заменяются этой порцией,
+        // как на ПК, а не смешиваются с ней.
         var before = Snapshot();
         var workingBefore = before.Count(node => node.Status == NodeStatus.Working);
-        var collectLimit = Math.Max(1, Settings.MaxTotalNodes - workingBefore);
+        var privateBefore = before.Count(node => node.Status != NodeStatus.Working && IsPinned(node));
+        var collectLimit = Math.Max(1, Settings.MaxTotalNodes - workingBefore - privateBefore);
         var collected = await NodeSourceService
             .CollectAsync(Sources, progress, cancellationToken, null, Settings.SourceFreshnessHours,
                 collectLimit, before)
@@ -982,20 +985,108 @@ internal static class NodeStore
             }
         }
 
-        Merge(collected.Nodes);
+        var kept = ReplaceFromCollected(collected.Nodes);
 
         lock (Gate)
         {
             NodeSourceService.SaveSources(Sources);
         }
 
-        var snapshot = _snapshot;
-        var working = snapshot.Count(node => node.Status == NodeStatus.Working);
-        var summary = $"Источники: собрано {collected.CollectedCount}, отобрано {collected.Nodes.Count}, " +
-                      $"в списке {snapshot.Length}, рабочих {working}";
+        var working = kept.Count(node => node.Status == NodeStatus.Working);
+        var summary = $"Источники: загружено {kept.Length} серверов (из {collected.CollectedCount} " +
+                      $"собранных отобрано {kept.Length}, лимит {Settings.MaxTotalNodes}), рабочих {working}";
         AppLog.Write("sources", summary);
         progress?.Report(summary);
         return summary;
+    }
+
+    /// <summary>Сервер не из публичных списков: личный или пришедший по LAN — его не вытесняем.</summary>
+    private static bool IsPinned(ProxyNode node) =>
+        node.IsMine || node.IsLanShared ||
+        (node.SourceName.Length > 0 && node.SourceName.StartsWith("LAN · ", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Заменяет список свежей порцией из источников (как ReplaceNodes на ПК): старые
+    /// непроверенные больше не хранятся, остаются только отобранные сейчас, прежние
+    /// рабочие и личные/LAN-серверы. Проверки и флаги переносятся по Id.
+    /// </summary>
+    private static ProxyNode[] ReplaceFromCollected(IReadOnlyCollection<ProxyNode> incoming)
+    {
+        ProxyNode[] result;
+        lock (Gate)
+        {
+            var now = DateTime.UtcNow;
+            var old = new Dictionary<string, ProxyNode>(StringComparer.OrdinalIgnoreCase);
+            foreach (var node in Nodes)
+            {
+                old[node.Id] = node;
+            }
+
+            var map = new Dictionary<string, ProxyNode>(StringComparer.OrdinalIgnoreCase);
+            foreach (var node in incoming)
+            {
+                node.LastSeenUtc ??= now;
+
+                if (old.TryGetValue(node.Id, out var existing))
+                {
+                    node.DelayMs ??= existing.DelayMs;
+                    node.CheckedAtUtc ??= existing.CheckedAtUtc;
+                    node.TriedAtUtc ??= existing.TriedAtUtc;
+                    node.IsMine |= existing.IsMine;
+                    node.IsLanShared |= existing.IsLanShared;
+
+                    if (node.Status == NodeStatus.Unknown)
+                    {
+                        node.YoutubeOk = existing.YoutubeOk;
+                        node.TelegramOk = existing.TelegramOk;
+                        node.UniversalOk = existing.UniversalOk;
+                        node.DiscordOk = existing.DiscordOk;
+                        node.YoutubeDelayMs = existing.YoutubeDelayMs;
+                        node.TelegramDelayMs = existing.TelegramDelayMs;
+                        node.DiscordDelayMs = existing.DiscordDelayMs;
+                        node.GooglevideoOk = existing.GooglevideoOk;
+                        node.GooglevideoDelayMs = existing.GooglevideoDelayMs;
+                        node.OpenDomains = existing.OpenDomains;
+                        node.FailCount = existing.FailCount;
+                        node.SpeedMbps = existing.SpeedMbps;
+                        node.Status = existing.Status;
+                    }
+
+                    if (existing.LastSeenUtc is { } seen &&
+                        (node.LastSeenUtc is null || seen > node.LastSeenUtc))
+                    {
+                        node.LastSeenUtc = seen;
+                    }
+                }
+
+                map[node.Id] = node;
+            }
+
+            // Прежние рабочие, личные и LAN-серверы, не попавшие в текущий сбор,
+            // остаются: это не старые непроверенные из публичных списков.
+            foreach (var node in Nodes)
+            {
+                if (!map.ContainsKey(node.Id) &&
+                    (node.Status == NodeStatus.Working || IsPinned(node)))
+                {
+                    map[node.Id] = node;
+                }
+            }
+
+            var merged = NodeDedup.Collapse(map.Values);
+            var (trimmed, _) = NodeLimits.Trim(merged, Settings.MaxTotalNodes);
+
+            Nodes.Clear();
+            Nodes.AddRange(trimmed);
+            _selected = null;
+            _snapshot = Nodes.ToArray();
+            result = _snapshot;
+            InvalidateCounts();
+            MarkPoolDirty();
+        }
+
+        SaveNodes(force: true);
+        return result;
     }
 
     /// <summary>

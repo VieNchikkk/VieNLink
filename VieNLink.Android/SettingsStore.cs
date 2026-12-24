@@ -74,53 +74,11 @@ internal static class SettingsStore
             JsonFileStore.Write(AppPaths.SettingsPath, settings);
         }
 
-        // Фоновая проверка и автосбор включаются переключателями в «Настройках»;
-        // проверка задержек после обновления списков и показ трафика — по умолчанию.
-        var changed = false;
-        if (!settings.TestAfterRefresh) { settings.TestAfterRefresh = true; changed = true; }
-        if (!settings.ShowTraffic) { settings.ShowTraffic = true; changed = true; }
-        if (!settings.ShowExitInfo) { settings.ShowExitInfo = true; changed = true; }
-
-        // Всё, что убрано из «Настроек», тоже работает по умолчанию и автоматически.
-        var defaults = new AppSettings();
-        void Use<T>(Func<T> get, Action<T> set, T value)
-        {
-            if (!EqualityComparer<T>.Default.Equals(get(), value))
-            {
-                set(value);
-                changed = true;
-            }
-        }
-
-        Use(() => settings.MaxNodesInConfig, value => settings.MaxNodesInConfig = value,
-            NodeStore.MobileMaxNodesInConfig);
-        // Телевизор тоже ограничен общим лимитом (1000 серверов): кэш и старт легче.
-        Use(() => settings.MaxTotalNodes, value => settings.MaxTotalNodes = value,
-            defaults.MaxTotalNodes);
-        Use(() => settings.MaxDelayMs, value => settings.MaxDelayMs = value, defaults.MaxDelayMs);
-        Use(() => settings.KeepUnseenNodeDays, value => settings.KeepUnseenNodeDays = value,
-            defaults.KeepUnseenNodeDays);
-        Use(() => settings.AutoUpdateHours, value => settings.AutoUpdateHours = value, defaults.AutoUpdateHours);
-        Use(() => settings.AutoRefreshMinutes, value => settings.AutoRefreshMinutes = value,
-            defaults.AutoRefreshMinutes);
-        Use(() => settings.AutoDiscoverHours, value => settings.AutoDiscoverHours = value,
-            defaults.AutoDiscoverHours);
-        Use(() => settings.IdleRecheckHours, value => settings.IdleRecheckHours = value,
-            defaults.IdleRecheckHours);
-        Use(() => settings.IdleTestBatch, value => settings.IdleTestBatch = value, defaults.IdleTestBatch);
-        Use(() => settings.ConnectOnlyVerified, value => settings.ConnectOnlyVerified = value,
-            defaults.ConnectOnlyVerified);
-        Use(() => settings.ConnectOnlyMine, value => settings.ConnectOnlyMine = value, defaults.ConnectOnlyMine);
-        Use(() => settings.TlsFragment, value => settings.TlsFragment = value, defaults.TlsFragment);
-        Use(() => settings.TlsRecordFragment, value => settings.TlsRecordFragment = value,
-            defaults.TlsRecordFragment);
-        Use(() => settings.TunStrictRoute, value => settings.TunStrictRoute = value, defaults.TunStrictRoute);
-
-        if (changed)
-        {
-            JsonFileStore.Write(AppPaths.SettingsPath, settings);
-        }
-
+        // Пользовательские настройки (включая туннелирование: TunStrictRoute,
+        // TlsFragment, TlsRecordFragment, лимиты и интервалы) не перезаписываем
+        // значениями по умолчанию при каждой загрузке — иначе они «слетали» после
+        // обновления/перезапуска. Новые значения по умолчанию применяются только к
+        // новому файлу (выше) и разовым миграциям SettingsUpgrade.Apply.
         return settings;
     }
 }

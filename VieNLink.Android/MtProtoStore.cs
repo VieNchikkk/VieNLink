@@ -119,24 +119,26 @@ internal static class MtProtoStore
                 }
             }
 
-            var before = Snapshot().Count;
-            var added = Merge(collected);
+            // Как и серверы, прокси не копятся: в списке только текущие рабочие и свежая
+            // порция из этого сбора (не больше MtProtoRetention.MaxProxies), мёртвые
+            // не хранятся — сутки не проверяются через негативный кэш.
+            var (selectedCount, blocked, added) = ReplaceFromCollected(collected);
             AndroidSettingsStore.Current.LastMtProtoCollectUtc = DateTime.UtcNow;
             AndroidSettingsStore.Save();
+            MtProtoNegativeCache.Flush();
             Save();
 
             var summary = collected.Count == 0
                 ? "Прокси в каналах не найдены"
-                : $"Найдено {collected.Count}, новых {added}, всего {Snapshot().Count}";
+                : $"Найдено {collected.Count}, отобрано {selectedCount} (пропущено по кэшу {blocked}), " +
+                  $"в списке {Snapshot().Count}";
             AppLog.Write("mtproto", "Сбор MTProto: " + summary);
             progress?.Report(summary);
 
             if (added > 0)
             {
-                // Первый запуск: проверяем сразу большую партию, иначе список
-                // остаётся «непроверенным» и рабочие прокси не появляются вовремя.
-                await TestAsync(progress, cancellationToken, includeDead: false,
-                    batchScale: before == 0 ? 4 : 1).ConfigureAwait(false);
+                // Свежую порцию проверяем сразу: мёртвые удаляются, рабочие остаются.
+                await TestAsync(progress, cancellationToken, includeDead: false).ConfigureAwait(false);
             }
 
             return summary;
@@ -163,12 +165,15 @@ internal static class MtProtoStore
         {
             string? summary = null;
 
-            // Пока рабочих прокси меньше пяти, проверяем партии подряд.
-            for (var round = 1; round <= 3; round++)
+            // Пока рабочих прокси меньше пяти, проверяем партии подряд; свежие
+            // непроверенные проверяем все (порция ограничена MtProtoRetention.MaxProxies).
+            for (var round = 1; round <= 8; round++)
             {
                 var snapshot = Snapshot();
                 var workingCount = snapshot.Count(proxy => proxy.Status == MtProtoStatus.Working);
-                if (round > 1 && workingCount >= MtProtoSchedule.MinWorking)
+                var pending = snapshot.Count(proxy => proxy.Status != MtProtoStatus.Dead &&
+                                                     proxy.CheckedAtUtc is null);
+                if (round > 1 && workingCount >= MtProtoSchedule.MinWorking && pending == 0)
                 {
                     break;
                 }
@@ -184,14 +189,6 @@ internal static class MtProtoStore
                     .Take(MtProtoSchedule.WorkingBatch * scale)
                     .ToList();
 
-                if (includeDead)
-                {
-                    working.AddRange(snapshot
-                        .Where(proxy => proxy.Status == MtProtoStatus.Dead)
-                        .OrderBy(proxy => proxy.CheckedAtUtc ?? DateTime.MinValue)
-                        .Take(MtProtoSchedule.DeadBatch * scale));
-                }
-
                 if (working.Count == 0)
                 {
                     summary ??= "MTProto-прокси не собраны";
@@ -201,14 +198,18 @@ internal static class MtProtoStore
                 await MtProtoService.TestAsync(working, progress, null, cancellationToken).ConfigureAwait(false);
                 AndroidSettingsStore.Current.LastMtProtoTestUtc = DateTime.UtcNow;
                 AndroidSettingsStore.Save();
-                Save();
+                MtProtoNegativeCache.Flush();
+                // Нерабочие не храним: удаляем из списка и кэша сразу после проверки.
+                RemoveDeadAndSave();
 
                 var alive = working.Count(proxy => proxy.Status == MtProtoStatus.Working);
                 summary = $"Проверено {working.Count}: рабочих {alive}";
                 progress?.Report(summary);
 
-                if (Snapshot().Count(proxy => proxy.Status == MtProtoStatus.Working) >=
-                    MtProtoSchedule.MinWorking)
+                var now = Snapshot();
+                if (now.Count(proxy => proxy.Status == MtProtoStatus.Working) >=
+                        MtProtoSchedule.MinWorking &&
+                    now.All(proxy => proxy.CheckedAtUtc is not null))
                 {
                     break;
                 }
@@ -231,7 +232,10 @@ internal static class MtProtoStore
             return 0;
         }
 
-        var added = Merge(list);
+        // Автопоиск тоже не копит: свежая порция заменяет прежние непроверенные,
+        // рабочие и негативный кэш мёртвых сохраняются.
+        var (_, _, added) = ReplaceFromCollected(list);
+        MtProtoNegativeCache.Flush();
         if (added > 0)
         {
             Save();
@@ -240,27 +244,85 @@ internal static class MtProtoStore
         return added;
     }
 
-    private static int Merge(IEnumerable<MtProtoProxy> incoming)    {
+    /// <summary>
+    /// Заменяет список свежей порцией из источников (как серверы на ПК и телефоне):
+    /// остаются текущие рабочие прокси и свежие из этого сбора (не больше
+    /// <see cref="MtProtoRetention.MaxProxies"/>). Старые непроверенные и мёртвые
+    /// не хранятся; проверенные мёртвые сутки не проверяются через негативный кэш.
+    /// </summary>
+    private static (int Selected, int Blocked, int Added) ReplaceFromCollected(
+        IEnumerable<MtProtoProxy> incoming)
+    {
         lock (Gate)
         {
             EnsureLoaded();
-            var byId = _items!.ToDictionary(proxy => proxy.Id, StringComparer.OrdinalIgnoreCase);
-            var added = 0;
+            // Рабочих держим не больше лимита: из старых накопленных остаются самые быстрые.
+            var working = new Dictionary<string, MtProtoProxy>(StringComparer.OrdinalIgnoreCase);
+            foreach (var proxy in MtProtoRetention.BestWorking(_items!, MtProtoRetention.MaxProxies))
+            {
+                working[proxy.Id] = proxy;
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var fresh = new List<MtProtoProxy>();
+            var blocked = 0;
             foreach (var proxy in incoming)
             {
-                if (byId.TryGetValue(proxy.Id, out var existing))
+                if (string.IsNullOrWhiteSpace(proxy.Server) || string.IsNullOrWhiteSpace(proxy.Secret) ||
+                    !seen.Add(proxy.Id))
                 {
-                    existing.SourceName = MergeSource(existing.SourceName, proxy.SourceName);
                     continue;
                 }
 
-                _items.Add(proxy);
-                byId[proxy.Id] = proxy;
-                added++;
+                if (MtProtoNegativeCache.IsBlocked(proxy))
+                {
+                    blocked++;
+                    continue;
+                }
+
+                fresh.Add(proxy);
             }
 
-            PruneCore();
-            return added;
+            var limit = Math.Max(0, MtProtoRetention.MaxProxies - working.Count);
+            var selected = MtProtoRetention.SelectFresh(fresh, limit);
+            var map = new Dictionary<string, MtProtoProxy>(working, StringComparer.OrdinalIgnoreCase);
+            var added = 0;
+            foreach (var proxy in selected)
+            {
+                if (working.TryGetValue(proxy.Id, out var existing))
+                {
+                    proxy.DelayMs = existing.DelayMs;
+                    proxy.CheckedAtUtc = existing.CheckedAtUtc;
+                    proxy.FailCount = existing.FailCount;
+                    proxy.Status = existing.Status;
+                    proxy.DeadAtUtc = null;
+                    proxy.SourceName = MergeSource(proxy.SourceName, existing.SourceName);
+                }
+                else
+                {
+                    added++;
+                }
+
+                map[proxy.Id] = proxy;
+            }
+
+            _items = map.Values.ToList();
+            return (selected.Count, blocked, added);
+        }
+    }
+
+    private static int RemoveDeadAndSave()
+    {
+        lock (Gate)
+        {
+            EnsureLoaded();
+            var removed = _items!.RemoveAll(proxy => proxy.Status == MtProtoStatus.Dead);
+            if (removed > 0)
+            {
+                Save();
+            }
+
+            return removed;
         }
     }
 
@@ -292,15 +354,26 @@ internal static class MtProtoStore
                 Save();
             }
 
+            MtProtoNegativeCache.Flush();
             return removed;
         }
     }
 
     private static int PruneCore()
     {
-        var now = DateTime.UtcNow;
-        var removed = _items!.RemoveAll(proxy => MtProtoRetention.IsExpired(proxy, now));
-        removed += MtProtoRetention.TrimDead(_items);
+        // Нерабочие не хранятся: запоминаем в негативном кэше и убираем из списка.
+        var removed = 0;
+        for (var index = _items!.Count - 1; index >= 0; index--)
+        {
+            var proxy = _items[index];
+            if (proxy.Status == MtProtoStatus.Dead)
+            {
+                MtProtoNegativeCache.RecordDead(proxy);
+                _items.RemoveAt(index);
+                removed++;
+            }
+        }
+
         return removed;
     }
 

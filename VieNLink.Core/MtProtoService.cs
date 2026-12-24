@@ -425,12 +425,14 @@ internal static class MtProtoService
                 proxy.Status = MtProtoStatus.Working;
                 proxy.FailCount = 0;
                 proxy.DeadAtUtc = null;
+                MtProtoNegativeCache.Forget(proxy);
             }
             else
             {
                 proxy.Status = MtProtoStatus.Dead;
                 proxy.FailCount++;
                 proxy.DeadAtUtc ??= DateTime.UtcNow;
+                MtProtoNegativeCache.RecordDead(proxy);
             }
 
             proxy.CheckedAtUtc = DateTime.UtcNow;
@@ -443,6 +445,7 @@ internal static class MtProtoService
         });
 
         await Task.WhenAll(tasks);
+        MtProtoNegativeCache.Flush();
     }
 
     public static void SaveCache(IEnumerable<MtProtoProxy> proxies) =>
@@ -467,7 +470,44 @@ internal static class MtProtoService
                 $"Кэш MTProto новее приложения (схема {cache.SchemaVersion}, поддерживается {SchemaVersions.MtProtoCache}).");
         }
 
-        return MigrateLegacyStatuses(cache.Items);
+        // Как и серверы, прокси не копятся: нерабочие не храним (только запоминаем в
+        // негативном кэше, чтобы сутки не проверять заново), непроверенные из старого
+        // кэша тоже убираем — свежий сбор принесёт актуальные.
+        var all = MigrateLegacyStatuses(cache.Items);
+        var cleaned = new List<MtProtoProxy>(all.Count);
+        var changed = false;
+        foreach (var proxy in all)
+        {
+            if (proxy.Status == MtProtoStatus.Unknown)
+            {
+                changed = true;
+                continue;
+            }
+
+            if (proxy.Status == MtProtoStatus.Dead)
+            {
+                MtProtoNegativeCache.RecordDead(proxy);
+                changed = true;
+                continue;
+            }
+
+            cleaned.Add(proxy);
+        }
+
+        // Старый кэш мог накопить рабочих больше лимита — оставляем самых быстрых.
+        if (cleaned.Count > MtProtoRetention.MaxProxies)
+        {
+            cleaned = MtProtoRetention.BestWorking(cleaned, MtProtoRetention.MaxProxies);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            MtProtoNegativeCache.Flush();
+            SaveCache(cleaned);
+        }
+
+        return cleaned;
     }
 
     /// <summary>Старый кэш не знал поля Status: выводим его из задержки и даты проверки.</summary>

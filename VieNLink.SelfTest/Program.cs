@@ -4292,21 +4292,61 @@ internal static class Program
             listener.Stop();
         }
 
-        Check(MtProtoRetention.IsExpired(new MtProtoProxy { Status = MtProtoStatus.Dead, DeadAtUtc = now.AddHours(-25) }, now),
-            "нерабочий MTProto старше 24 часов удаляется");
-        Check(!MtProtoRetention.IsExpired(new MtProtoProxy { Status = MtProtoStatus.Dead, DeadAtUtc = now.AddHours(-23) }, now),
-            "свежий нерабочий MTProto остаётся");
-        Check(!MtProtoRetention.IsExpired(new MtProtoProxy { Status = MtProtoStatus.Working, DeadAtUtc = now.AddDays(-30) }, now),
-            "рабочий MTProto не удаляется");
         Check(MtProtoSchedule.WorkingRecheckMinutes < MtProtoSchedule.DeadRecheckHours * 60,
             "рабочие MTProto проверяются чаще нерабочих");
-        Check(MtProtoRetention.DeadHours == 24, "нерабочий MTProto хранится 24 часа");
+        Check(MtProtoRetention.MaxProxies > 0 && MtProtoRetention.MaxProxies <= 200 &&
+              MtProtoRetention.DeadTtlHours == 24,
+            "MTProto: в списке ограниченная порция, мёртвый не проверяется сутки");
 
-        var deadOverflow = Enumerable.Range(0, 4)
-            .Select(i => new MtProtoProxy { Status = MtProtoStatus.Dead, DeadAtUtc = now.AddHours(-i) })
-            .ToList();
-        var trimmedDead = MtProtoRetention.TrimDead(deadOverflow, 2);
-        Check(trimmedDead == 2 && deadOverflow.Count == 2, "лимит MTProto: лишние нерабочие удаляются");
+        // Отбор свежей порции: источники чередуются, дубли и лишнее отбрасываются.
+        var freshA1 = new MtProtoProxy { Server = "a1.example", Port = 443, Secret = "s1", SourceName = "A" };
+        var freshA2 = new MtProtoProxy { Server = "a2.example", Port = 443, Secret = "s2", SourceName = "A" };
+        var freshB1 = new MtProtoProxy { Server = "b1.example", Port = 443, Secret = "s3", SourceName = "B" };
+        var freshB2 = new MtProtoProxy { Server = "b2.example", Port = 443, Secret = "s4", SourceName = "B" };
+        var picked = MtProtoRetention.SelectFresh(
+            new[] { freshA1, freshA2, freshB1, freshB2, freshB1 }, 3);
+        Check(picked.Count == 3 && picked[0].Server == "a1.example" && picked[1].Server == "b1.example" &&
+              picked[2].Server == "a2.example",
+            "MTProto: свежая порция чередует источники, дубли и лишнее отбрасываются");
+        Check(MtProtoRetention.SelectFresh(new[] { freshA1 }, 0).Count == 0,
+            "MTProto: при нулевом лимите порция пустая");
+
+        // Негативный кэш мёртвых MTProto: в списке не храним, но сутки не проверяем заново.
+        var mtDeadDir = Path.Combine(Path.GetTempPath(), "vienlink-selftest-mtdead-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(mtDeadDir);
+        try
+        {
+            MtProtoNegativeCache.ResetForTests(Path.Combine(mtDeadDir, "mtproto-dead.json"), now);
+            var deadProxy = new MtProtoProxy { Server = "dead.example", Port = 443, Secret = "deadsecret" };
+            var aliveProxy = new MtProtoProxy { Server = "alive.example", Port = 443, Secret = "alivesecret" };
+            MtProtoNegativeCache.RecordDead(deadProxy);
+            Check(MtProtoNegativeCache.IsBlocked(deadProxy) && !MtProtoNegativeCache.IsBlocked(aliveProxy),
+                "MTProto: проверенный мёртвый прокси не берётся снова, соседний — берётся");
+            MtProtoNegativeCache.NowOverride = now.AddHours(23);
+            Check(MtProtoNegativeCache.IsBlocked(deadProxy),
+                "MTProto: мёртвый прокси держится в негативном кэше сутки");
+            MtProtoNegativeCache.NowOverride = now.AddHours(25);
+            Check(!MtProtoNegativeCache.IsBlocked(deadProxy),
+                "MTProto: через сутки мёртвый прокси можно проверить снова");
+            MtProtoNegativeCache.NowOverride = now;
+            MtProtoNegativeCache.RecordDead(deadProxy);
+            MtProtoNegativeCache.Forget(deadProxy);
+            Check(!MtProtoNegativeCache.IsBlocked(deadProxy),
+                "MTProto: ответивший прокси снимает блокировку");
+            MtProtoNegativeCache.Flush();
+        }
+        finally
+        {
+            MtProtoNegativeCache.ResetForTests();
+            try
+            {
+                Directory.Delete(mtDeadDir, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Временная папка не критична для теста.
+            }
+        }
 
         await manager.DisconnectAsync();
     }

@@ -149,18 +149,15 @@ internal static class AndroidSettingsStore
 
                 AppPaths.EnsureDirectories();
                 var loaded = JsonFileStore.Read<AndroidSettings>(Path) ?? new AndroidSettings();
-                // Старый split-tunnel (SplitTunnel=true) ломал подключение: приложения вне
-                // списка ходили напрямую, и YouTube/браузер «не работали при рабочем сервере».
-                // Сбрасываем в «все приложения через сервер» один раз при загрузке.
+                // Устаревшее поле SplitTunnel (старый split-tunnel) больше не используется:
+                // маршрутизация приложений теперь в AppRouteMode. Сбрасываем только это
+                // поле, а пользовательский выбор (AppRouteMode, AllowedPackages) и
+                // стратегии TUN-обхода не трогаем — настройки должны сохраняться.
                 var healed = false;
                 if (!loaded.RoutingReset)
                 {
-                    // Один раз после обновления: в старых настройках мог остаться список
-                    // приложений, из-за которого весь трафик шёл напрямую.
                     loaded.RoutingReset = true;
                     loaded.SplitTunnel = false;
-                    loaded.AppRouteMode = AppRouteMode.All;
-                    loaded.AllowedPackages.Clear();
                     healed = true;
                 }
 

@@ -18,18 +18,6 @@
     "IsMine": false
   },
   {
-    "Name": "Au1rxx/free-vpn-subscriptions \u00B7 output/protocol/vless/s\u2026",
-    "Url": "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/protocol/vless/singbox-0002.json",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
-    "Name": "AutoAiVPN",
-    "Url": "https://raw.githubusercontent.com/penhandev/AutoAiVPN/main/allConfigs.txt",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
     "Name": "aviamastersgh/vpn-free-russia \u00B7 all_configs.txt",
     "Url": "https://raw.githubusercontent.com/aviamastersgh/vpn-free-russia/main/all_configs.txt",
     "Kind": 1,
@@ -38,12 +26,6 @@
   {
     "Name": "awesome-vpn (\u0435\u0436\u0435\u0434\u043D\u0435\u0432\u043D\u043E)",
     "Url": "https://raw.githubusercontent.com/awesome-vpn/awesome-vpn/master/clash.yaml",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
-    "Name": "barry-far vless (GitHub)",
-    "Url": "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
     "Kind": 1,
     "IsMine": false
   },
@@ -78,12 +60,6 @@
     "IsMine": false
   },
   {
-    "Name": "FlareFeed Top500",
-    "Url": "https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/Top500.txt",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
     "Name": "Free-servers (\u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0430)",
     "Url": "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
     "Kind": 2,
@@ -105,18 +81,6 @@
     "Name": "jafarm83/ConfigV2Ray \u00B7 singbox.json",
     "Url": "https://raw.githubusercontent.com/jafarm83/ConfigV2Ray/main/singbox.json",
     "Kind": 1,
-    "IsMine": false
-  },
-  {
-    "Name": "Mahdi0024 ProxyCollector",
-    "Url": "https://raw.githubusercontent.com/Mahdi0024/ProxyCollector/master/sub/proxies.txt",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
-    "Name": "Mehinator Derafsh (\u043F\u043E\u0434\u043F\u0438\u0441\u043A\u0430)",
-    "Url": "https://raw.githubusercontent.com/Mehinator/Derafsh/main/derafsh_sub.txt",
-    "Kind": 2,
     "IsMine": false
   },
   {
@@ -222,18 +186,6 @@
     "IsMine": false
   },
   {
-    "Name": "SoliSpirit all configs",
-    "Url": "https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/all_configs.txt",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
-    "Name": "SoliSpirit configs",
-    "Url": "https://raw.githubusercontent.com/SoliSpirit/v2ray-configs/main/Protocols/vless.txt",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
     "Name": "splatedk-web/vless-splate-configs-country \u00B7 subscriptions/vless.txt",
     "Url": "https://raw.githubusercontent.com/splatedk-web/vless-splate-configs-country/main/subscriptions/vless.txt",
     "Kind": 1,
@@ -273,18 +225,6 @@
     "Name": "Telegram: @v2rayng_config",
     "Url": "https://t.me/s/v2rayng_config",
     "Kind": 3,
-    "IsMine": false
-  },
-  {
-    "Name": "tvbs8366-glitch/all-sub \u00B7 combined-sub",
-    "Url": "https://raw.githubusercontent.com/tvbs8366-glitch/all-sub/main/combined-sub",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
-    "Name": "V2ray-Collector (Bahemmat)",
-    "Url": "https://raw.githubusercontent.com/MohammadBahemmat/V2ray-Collector/main/servers/vless_servers.txt",
-    "Kind": 1,
     "IsMine": false
   },
   {

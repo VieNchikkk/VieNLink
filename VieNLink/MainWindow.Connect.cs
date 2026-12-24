@@ -1089,9 +1089,9 @@ public partial class MainWindow
         var nodes = _rows.Count + _workingRows.Count;
         var mtproto = _mtprotoRows.Count + _mtprotoDeadRows.Count;
         CacheSummaryText.Text =
-            $"Кэш: {nodes} серверов · MTProto {mtproto} (нерабочих {_mtprotoDeadRows.Count}). " +
+            $"Кэш: {nodes} серверов · MTProto {mtproto}. " +
             $"Непроверенные серверы удаляются после первой неудачной проверки, уже рабочие — после {NodeLimits.RemoveAfterFailures} провалов подряд; " +
-            $"нерабочие MTProto: лимит {MtProtoRetention.MaxDead}, старше {MtProtoRetention.DeadHours} ч удаляются автоматически.";
+            $"нерабочие MTProto не хранятся: удаляются после проверки и {MtProtoRetention.DeadTtlHours} ч не проверяются заново.";
     }
 
     /// <summary>Ручная очистка: убирает нерабочие MTProto, серверы остаются.</summary>
@@ -1100,7 +1100,7 @@ public partial class MainWindow
         var dead = _mtprotoDeadRows.Count;
         if (dead == 0)
         {
-            MessageBox.Show(this, "Лишнего в кэше нет: нерабочие MTProto уже пусты.",
+            MessageBox.Show(this, "Лишнего в кэше нет: нерабочие MTProto не хранятся.",
                 "VieNLink", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }

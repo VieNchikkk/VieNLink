@@ -96,20 +96,8 @@ internal sealed class MtProtoRow : INotifyPropertyChanged
 
     public string DeadAtLabel => Proxy.DeadAtUtc is null ? "—" : Proxy.DeadAtUtc.Value.ToLocalTime().ToString("dd.MM HH:mm");
 
-    /// <summary>Сколько часов осталось лежать в «Нерабочих» (храним 24 часа).</summary>
-    public string DeadExpiresLabel
-    {
-        get
-        {
-            if (Proxy.DeadAtUtc is null)
-            {
-                return "—";
-            }
-
-            var left = MtProtoRetention.DeadHours - (int)(DateTime.UtcNow - Proxy.DeadAtUtc.Value).TotalHours;
-            return left <= 0 ? "удалить" : left + " ч.";
-        }
-    }
+    /// <summary>Нерабочие MTProto не хранятся — удаляются сразу после проверки.</summary>
+    public string DeadExpiresLabel => "не хранится";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

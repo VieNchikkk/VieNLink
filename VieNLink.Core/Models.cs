@@ -1172,7 +1172,7 @@ internal sealed class MtProtoProxy
     /// <summary>Не проверялся, отвечает или уже признан нерабочим.</summary>
     public MtProtoStatus Status { get; set; } = MtProtoStatus.Unknown;
 
-    /// <summary>Когда прокси перестал отвечать; через 24 часа такие удаляются.</summary>
+    /// <summary>Когда прокси перестал отвечать. Нерабочие не хранятся: прокси удаляется сразу.</summary>
     public DateTime? DeadAtUtc { get; set; }
 
     /// <summary>Сколько настоящих проверок подряд прокси не ответил Telegram.</summary>
@@ -1193,35 +1193,102 @@ internal enum MtProtoStatus
     Dead,
 }
 
-/// <summary>Сроки хранения нерабочих MTProto-прокси.</summary>
+/// <summary>
+/// Сроки хранения MTProto-прокси. Как и серверы, прокси не копятся: в списке только
+/// рабочие и свежая порция из последнего сбора, нерабочие не хранятся.
+/// </summary>
 internal static class MtProtoRetention
 {
-    /// <summary>Нерабочий прокси удаляется через сутки: за это время он ещё может ожить.</summary>
-    public const int DeadHours = 24;
+    /// <summary>Сколько прокси держим в списке: рабочие и свежие непроверенные из последнего сбора.</summary>
+    public const int MaxProxies = 100;
 
-    /// <summary>Сколько нерабочих MTProto-прокси держим максимум.</summary>
-    public const int MaxDead = 500;
+    /// <summary>
+    /// Сколько суток не проверяем заново проверенный мёртвый прокси (негативный кэш).
+    /// Сам прокси в списке и кэше не хранится.
+    /// </summary>
+    public const int DeadTtlHours = 24;
 
-    public static bool IsExpired(MtProtoProxy proxy, DateTime nowUtc) =>
-        proxy.Status == MtProtoStatus.Dead &&
-        proxy.DeadAtUtc is { } dead &&
-        nowUtc - dead > TimeSpan.FromHours(DeadHours);
-
-    /// <summary>Оставляет не больше max самых свежих нерабочих прокси; возвращает число удалённых.</summary>
-    public static int TrimDead(List<MtProtoProxy> proxies, int max = MaxDead)
-    {
-        var dead = proxies
-            .Where(p => p.Status == MtProtoStatus.Dead)
-            .OrderByDescending(p => p.DeadAtUtc ?? DateTime.MinValue)
+    /// <summary>
+    /// Оставляет не больше <paramref name="max"/> рабочих прокси — самых быстрых по
+    /// задержке (при равной задержке — свежее проверенных). Нужно и для старых кэшей,
+    /// где рабочих могло накопиться больше лимита.
+    /// </summary>
+    public static List<MtProtoProxy> BestWorking(IEnumerable<MtProtoProxy> proxies, int max) =>
+        proxies
+            .Where(proxy => proxy.Status == MtProtoStatus.Working)
+            .OrderBy(proxy => proxy.DelayMs ?? int.MaxValue)
+            .ThenByDescending(proxy => proxy.CheckedAtUtc ?? DateTime.MinValue)
+            .Take(Math.Max(0, max))
             .ToList();
-        if (dead.Count <= max)
+
+    /// <summary>
+    /// Отбирает свежую порцию прокси: без дублей, источники чередуются по кругу (как у
+    /// серверов), чтобы один большой список не занимал всю порцию. Порядок внутри
+    /// источника сохраняется — свежие публикации идут первыми.
+    /// </summary>
+    public static List<MtProtoProxy> SelectFresh(IEnumerable<MtProtoProxy> fresh, int max)
+    {
+        var result = new List<MtProtoProxy>();
+        if (max <= 0)
         {
-            return 0;
+            return result;
         }
 
-        var drop = dead.Skip(max).ToHashSet();
-        proxies.RemoveAll(p => drop.Contains(p));
-        return drop.Count;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var bySource = new Dictionary<string, Queue<MtProtoProxy>>(StringComparer.OrdinalIgnoreCase);
+        var order = new List<string>();
+        foreach (var proxy in fresh)
+        {
+            if (string.IsNullOrWhiteSpace(proxy.Server) || string.IsNullOrWhiteSpace(proxy.Secret) ||
+                !seen.Add(proxy.Id))
+            {
+                continue;
+            }
+
+            var rawSource = proxy.SourceName ?? string.Empty;
+            var comma = rawSource.IndexOf(',');
+            var key = (comma >= 0 ? rawSource[..comma] : rawSource).Trim();
+            if (key.Length == 0)
+            {
+                key = "—";
+            }
+
+            if (!bySource.TryGetValue(key, out var queue))
+            {
+                queue = new Queue<MtProtoProxy>();
+                bySource[key] = queue;
+                order.Add(key);
+            }
+
+            queue.Enqueue(proxy);
+        }
+
+        while (result.Count < max)
+        {
+            var added = false;
+            foreach (var key in order)
+            {
+                var queue = bySource[key];
+                if (queue.Count == 0)
+                {
+                    continue;
+                }
+
+                result.Add(queue.Dequeue());
+                added = true;
+                if (result.Count >= max)
+                {
+                    break;
+                }
+            }
+
+            if (!added)
+            {
+                break;
+            }
+        }
+
+        return result;
     }
 }
 

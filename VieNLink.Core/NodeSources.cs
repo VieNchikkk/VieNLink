@@ -770,8 +770,9 @@ internal static class NodeSourceService
             progress?.Report(outcome.Skipped
                 ? $"{source.Name}: пропущен — {outcome.Error}"
                 : outcome.Error is null
-                    ? $"{source.Name}: {outcome.Nodes.Count} серверов" +
-                      (outcome.Suppressed > 0 ? $", пропущено по кэшу {outcome.Suppressed}" : string.Empty)
+                    ? $"{source.Name}: источник отдал {outcome.Nodes.Count} серверов" +
+                      (outcome.Suppressed > 0 ? $", отсеяно по кэшу {outcome.Suppressed}" : string.Empty) +
+                      " — в проверку идёт только отобранная порция"
                     : $"{source.Name}: ошибка — {outcome.Error}");
             onSource?.Invoke(outcome);
             return outcome;

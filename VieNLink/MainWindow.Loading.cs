@@ -294,16 +294,6 @@ public partial class MainWindow
                       "Новые появятся после проверки накопленных");
         }
 
-        if (snapshot.ExpiredMtProto > 0)
-        {
-            AppendLog($"Из «Нерабочих» MTProto удалено {snapshot.ExpiredMtProto} прокси старше {MtProtoRetention.DeadHours} ч");
-        }
-
-        if (snapshot.TrimmedMtProto > 0)
-        {
-            AppendLog($"Из «Нерабочих» MTProto удалено {snapshot.TrimmedMtProto} самых старых (лимит {MtProtoRetention.MaxDead})");
-        }
-
         RebuildMtProtoRows(snapshot.MtProto);
 
         if (snapshot.Nodes.Count > 0)
@@ -321,8 +311,6 @@ public partial class MainWindow
         List<SourceDefinition> Sources,
         List<ProxyNode> Nodes,
         List<MtProtoProxy> MtProto,
-        int ExpiredMtProto,
-        int TrimmedMtProto,
         int DroppedNodes,
         int DuplicateNodes,
         int TrimmedNodes,
@@ -357,19 +345,15 @@ public partial class MainWindow
             NodeCacheWriter.Save(nodes, force: true);
         }
 
+        // LoadCache сам убирает нерабочие и старые непроверенные MTProto: они не хранятся,
+        // мёртвые запоминаются в негативном кэше на сутки.
         var mtproto = MtProtoService.LoadCache();
-        var expired = mtproto.RemoveAll(p => MtProtoRetention.IsExpired(p, DateTime.UtcNow));
-        var trimmed = MtProtoRetention.TrimDead(mtproto);
-        if (expired > 0 || trimmed > 0)
-        {
-            MtProtoService.SaveCache(mtproto);
-        }
 
         var cacheTime = File.Exists(AppPaths.NodesPath)
             ? File.GetLastWriteTime(AppPaths.NodesPath)
             : DateTime.Now;
         return new CacheSnapshot(
-            sources, nodes, mtproto, expired, trimmed, droppedNodes, duplicateNodes, trimmedNodes, cacheTime);
+            sources, nodes, mtproto, droppedNodes, duplicateNodes, trimmedNodes, cacheTime);
     }
 
     /// <summary>Все строки: непроверенные и рабочие.</summary>

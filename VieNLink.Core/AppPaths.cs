@@ -78,6 +78,12 @@ internal static class AppPaths
     /// <summary>Конфиг скрытого пробного ядра: проверка серверов не мешает основному подключению.</summary>
     public static string ProbeConfigPath { get; } = Path.Combine(RuntimeDirectory, "probe-config.json");
     public static string MtProtoPath { get; } = Path.Combine(DataDirectory, "mtproto.json");
+
+    /// <summary>
+    /// Негативный кэш MTProto: проверенные мёртвые прокси. Сами прокси не хранятся —
+    /// только их Id и срок, чтобы не проверять одни и те же мёртвые каждый сбор.
+    /// </summary>
+    public static string MtProtoDeadPath { get; } = Path.Combine(DataDirectory, "mtproto-dead.json");
     public static string ProxyBackupPath { get; } = Path.Combine(DataDirectory, "proxy-backup.json");
     public static string ZapretHistoryPath { get; } = Path.Combine(DataDirectory, "zapret-history.json");
 
