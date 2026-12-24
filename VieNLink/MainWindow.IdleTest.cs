@@ -263,6 +263,11 @@ public partial class MainWindow
                     var barren = searchNew
                         ? NodeSourceStats.BarrenSources(AllRows.Select(row => row.Node))
                         : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    // Сколько рабочих даёт каждый источник: источники, которые уже
+                    // подтверждали доступ, получают приоритет и больше слотов.
+                    var workingBySource = NodeSourceStats.WorkingBySource(AllRows.Select(row => row.Node));
+                    int WorkingScore(ProxyNode node) =>
+                        NodeFailover.BestSourceScore(workingBySource, node.SourceName);
                     var ordered = AllRows
                         .Select(row => row.Node)
                         .Where(node => searchNew
@@ -279,10 +284,18 @@ public partial class MainWindow
                         // Серверы из локальной сети (с телефона/ТВ/другого ПК) — первыми,
                         // пока они не провалили проверку.
                         .ThenByDescending(node => node.IsLanShared && node.FailCount == 0)
+                        // Как на Android: при нехватке сервиса — источники под этот сервис,
+                        // иначе вообще источники, которые уже дают рабочих. Раньше на ПК
+                        // без фокуса сервиса сортировка была случайной, и партия уходила
+                        // в большой мёртвый список.
                         .ThenByDescending(node => serviceScores is not null
                             ? NodeFailover.BestSourceScore(serviceScores, node.SourceName)
-                            : 0)
+                            : WorkingScore(node))
                         .ThenBy(node => node.CheckedAtUtc ?? DateTime.MinValue)
+                        // Сначала ещё не пробованные, затем давно пробованные: провалившиеся
+                        // не должны навсегда заслонять свежие серверы.
+                        .ThenBy(node => node.TriedAtUtc ?? DateTime.MinValue)
+                        .ThenByDescending(node => node.LastSeenUtc ?? DateTime.MinValue)
                         .ToList();
 
                     // Рабочие — первыми. Новые серверы перемежаем по источникам: иначе
@@ -303,7 +316,14 @@ public partial class MainWindow
                         var score = serviceScores is null
                             ? 0
                             : NodeFailover.BestSourceScore(serviceScores, node.SourceName);
-                        return score <= 0 ? 3 : score < 50 ? 6 : 10;
+                        if (score > 0)
+                        {
+                            return score < 50 ? 6 : 10;
+                        }
+
+                        // Источник, который уже даёт рабочих, получает больше слотов,
+                        // чем большой список без единого рабочего.
+                        return WorkingScore(node) > 0 ? 6 : 3;
                     }
 
                     candidates = working

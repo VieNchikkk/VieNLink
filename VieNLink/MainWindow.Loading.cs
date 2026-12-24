@@ -384,8 +384,15 @@ public partial class MainWindow
 
     private int NodeCount => _rows.Count + _workingRows.Count;
 
-    /// <summary>Список заполнен: новые серверы не добавляем, пока накопленные не проверены.</summary>
-    private bool AtNodeLimit => NodeCount >= Math.Max(1000, _settings.MaxTotalNodes);
+    /// <summary>
+    /// Новым непроверенным некуда встать: все места заняты рабочими и личными серверами.
+    /// Пока лимит держит только непроверенные, обновление источников разрешено — Trim
+    /// заменит их свежей выборкой (раньше порог Math.Max(1000, …) не срабатывал при
+    /// лимите 400, а при жёстком пороге 400 обновление заблокировалось бы навсегда).
+    /// </summary>
+    private bool AtNodeLimit =>
+        NodeCount >= Math.Max(1, _settings.MaxTotalNodes) &&
+        !AllRows.Any(row => row.Node.Status != NodeStatus.Working && !row.Node.IsMine);
 
     private DateTime _limitNoticeUtc;
 

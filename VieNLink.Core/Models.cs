@@ -530,8 +530,9 @@ internal static class NodeLimits
 
     /// <summary>
     /// Оставляет не больше <paramref name="max"/> серверов: сначала личные, затем проверенные
-    /// (рабочие), затем серверы источников с нормальной медианой задержки, затем самые свежие,
-    /// затем лучшие по маскировке и задержке.
+    /// (рабочие), затем непроверенные — с перемежением по источникам, чтобы один большой
+    /// список не занимал весь лимит; источники, уже дающие рабочих, идут первыми.
+    /// Внутри источника — по медиане задержки, свежести, маскировке и задержке.
     /// Возвращает число отброшенных.
     /// </summary>
     public static (List<ProxyNode> Nodes, int Trimmed) Trim(IEnumerable<ProxyNode> nodes, int max)
@@ -564,7 +565,7 @@ internal static class NodeLimits
             return best != int.MaxValue && best >= TrimBadSourceMedianMs;
         }
 
-        var kept = list
+        var ordered = list
             .OrderByDescending(node => node.IsMine)
             .ThenByDescending(node => node.Status == NodeStatus.Working || node.DelayMs is not null)
             .ThenBy(node => FromSlowSource(node) ? 1 : 0)
@@ -575,8 +576,58 @@ internal static class NodeLimits
             .ThenByDescending(node => node.LastSeenUtc ?? DateTime.MinValue)
             .ThenByDescending(node => node.RankScore)
             .ThenBy(node => node.DelayMs ?? int.MaxValue)
-            .Take(cap)
             .ToList();
+
+        // Личные и проверенные серверы оставляем как есть: их немного, и они важнее
+        // любых непроверенных.
+        var priorityCount = 0;
+        while (priorityCount < ordered.Count && priorityCount < cap &&
+               (ordered[priorityCount].IsMine ||
+                ordered[priorityCount].Status == NodeStatus.Working ||
+                ordered[priorityCount].DelayMs is not null))
+        {
+            priorityCount++;
+        }
+
+        var kept = ordered.GetRange(0, priorityCount);
+        if (kept.Count >= cap)
+        {
+            return (kept, list.Count - kept.Count);
+        }
+
+        // Остальные места отдаём непроверенным, но перемежаем их по источникам:
+        // иначе один большой список с самыми «красивыми» конфигами занимает весь
+        // лимит, а из остальных источников не проверяется ни один сервер. Источники,
+        // которые уже дают рабочих, идут первыми.
+        var workingBySource = NodeSourceStats.WorkingBySource(list);
+        int WorkingOf(ProxyNode node)
+        {
+            var count = 0;
+            foreach (var source in NodeFailover.SplitSources(node.SourceName))
+            {
+                if (workingBySource.TryGetValue(source, out var working) && working > 0)
+                {
+                    count += working;
+                }
+            }
+
+            return count;
+        }
+
+        var proven = new List<ProxyNode>();
+        var fresh = new List<ProxyNode>();
+        for (var index = priorityCount; index < ordered.Count; index++)
+        {
+            var node = ordered[index];
+            (WorkingOf(node) > 0 ? proven : fresh).Add(node);
+        }
+
+        if (proven.Count > 1)
+        {
+            proven = proven.OrderByDescending(WorkingOf).ToList();
+        }
+
+        kept.AddRange(NodeFailover.InterleaveBySource(proven.Concat(fresh), cap - kept.Count));
         return (kept, list.Count - kept.Count);
     }
 }

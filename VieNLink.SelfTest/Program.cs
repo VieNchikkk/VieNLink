@@ -4103,6 +4103,43 @@ internal static class Program
               trimmed.Count(node => node.SourceName == "быстрый") == 995,
             "обрезка до лимита выбрасывает первыми серверы источника с плохой медианой");
 
+        // 9в. Непроверенные сверх лимита перемежаются по источникам: один большой
+        // список с самыми «красивыми» конфигами не должен занимать весь лимит,
+        // а источник, который уже даёт рабочего, получает приоритет.
+        ProxyNode UnknownNode(string source, int index, string outbound) => new()
+        {
+            Identity = source + "-u" + index,
+            Tag = source + "-u" + index,
+            Name = source + "-u" + index,
+            Server = "example.org",
+            Port = 443,
+            SourceName = source,
+            OutboundJson = outbound,
+            Status = NodeStatus.Unknown,
+            LastSeenUtc = trimNow,
+        };
+        const string beautiful = "{\"type\":\"vless\",\"tls\":{\"enabled\":true,\"reality\":{\"enabled\":true},\"utls\":{\"enabled\":true}},\"flow\":\"xtls-rprx-vision\"}";
+        const string plain = "{\"type\":\"vless\"}";
+        var interleavePool = new List<ProxyNode> { TrimNode("живой", 1, 120) };
+        for (var index = 0; index < 300; index++)
+        {
+            interleavePool.Add(UnknownNode("новый", index, beautiful));
+        }
+
+        for (var index = 0; index < 300; index++)
+        {
+            interleavePool.Add(UnknownNode("живой", index + 10, plain));
+        }
+
+        var (mixedTrim, mixedDropped) = NodeLimits.Trim(interleavePool, 100);
+        var keptAlive = mixedTrim.Count(node => node.SourceName == "живой");
+        var keptNew = mixedTrim.Count(node => node.SourceName == "новый");
+        Check(mixedTrim.Count == 100 && mixedDropped == 501 &&
+              keptAlive >= 40 && keptNew >= 40 &&
+              mixedTrim.Any(node => node.Status == NodeStatus.Working),
+            "обрезка до лимита перемежает непроверенные по источникам, а не отдаёт всё " +
+            "одному большому списку (живой=" + keptAlive + ", новый=" + keptNew + ")");
+
         var now = DateTime.UtcNow;
 
         // 4. Выбор для подключения — только свежая проверка: устаревший кэш

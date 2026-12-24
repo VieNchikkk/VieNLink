@@ -323,10 +323,17 @@ public partial class MainWindow : Window
         var refreshDue = _settings.AutoCollectServers && _settings.AutoRefreshMinutes > 0 &&
                          now - _settings.LastAutoRefreshUtc >= TimeSpan.FromMinutes(_settings.AutoRefreshMinutes);
         if (!refreshDue && poorList && _settings.AutoCollectServers &&
-            _settings.AutoRefreshMinutes > 0 &&
-            now - _settings.LastAutoRefreshUtc >= TimeSpan.FromMinutes(30))
+            _settings.AutoRefreshMinutes > 0)
         {
-            refreshDue = true;
+            // Непроверенные серверы выгорают за пару партий. Если их не осталось, а квота
+            // не набрана, ждать полчаса нечего: пул больше не пополняется, и поиск стоит
+            // до следующего сбора. Собираем источники снова через 5 минут.
+            var hasUnchecked = AllRows.Any(row => row.Node.Status == NodeStatus.Unknown);
+            var waitMinutes = hasUnchecked ? 30 : 5;
+            if (now - _settings.LastAutoRefreshUtc >= TimeSpan.FromMinutes(waitMinutes))
+            {
+                refreshDue = true;
+            }
         }
 
         if (!refreshDue && emptyList && _settings.AutoCollectServers &&

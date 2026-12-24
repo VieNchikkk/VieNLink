@@ -142,6 +142,19 @@ public partial class MainWindow
             }
         }
 
+        // Старый рабочий сервер, не попавший в текущий сбор (источник пропущен по свежести
+        // или временно не ответил), не должен исчезать из списка: переносим его как есть,
+        // как это делает Android при объединении. Иначе обновление источников молча
+        // выкидывало живые серверы вместе с их проверками.
+        var collectedIds = new HashSet<string>(nodes.Select(node => node.Id), StringComparer.OrdinalIgnoreCase);
+        foreach (var old in oldById.Values)
+        {
+            if (old.Status == NodeStatus.Working && collectedIds.Add(old.Id))
+            {
+                nodes.Add(old);
+            }
+        }
+
         _sources = _sources.OrderBy(s => s.Name).ToList();
         ReplaceNodes(nodes);
         NodeSourceService.SaveSources(_sources);
@@ -173,7 +186,9 @@ public partial class MainWindow
             await RunTestAsync(batch, "Автопроверка");
         }
 
-        return nodes.Count;
+        // Фактически в списке после лимита, а не сколько собрано из источников:
+        // «обновлено: серверов 37710» при лимите 400 сбивало с толку.
+        return kept.Count;
     }
 
     private async void OnTestClick(object sender, RoutedEventArgs e)
