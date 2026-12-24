@@ -351,7 +351,6 @@ internal static class SourceDiscoveryService
                     LastPublishedUtc = candidate.PublishedAt,
                     IsTrusted = true,
                 };
-                source.RegisterNodes(nodes);
 
                 result.Sources.Add(source);
                 result.Nodes.AddRange(nodes);
@@ -458,7 +457,6 @@ internal static class SourceDiscoveryService
                         LastPublishedUtc = ExtractPublishedDate(candidate) ?? ExtractPublishedDate(article) ?? DateTime.UtcNow,
                         IsTrusted = true,
                     };
-                    source.RegisterNodes(nodes);
 
                     result.Sources.Add(source);
                     result.Nodes.AddRange(nodes);

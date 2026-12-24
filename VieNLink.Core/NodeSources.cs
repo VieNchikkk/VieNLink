@@ -76,36 +76,6 @@ internal static class NodeSourceStats
     }
 
     /// <summary>
-    /// Учитывает сервер как «хотя бы раз рабочий» у всех источников, из которых он пришёл.
-    /// Вызывается после проверки, когда сервер открыл сайт через себя.
-    /// </summary>
-    public static bool RegisterWorking(IEnumerable<SourceDefinition> sources, ProxyNode node)
-    {
-        if (node.Status != NodeStatus.Working)
-        {
-            return false;
-        }
-
-        var changed = false;
-        foreach (var name in NodeFailover.SplitSources(node.SourceName))
-        {
-            foreach (var source in sources)
-            {
-                if (!string.Equals(source.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                var before = source.TotalWorkingNodeCount;
-                source.RegisterWorkingId(node.Id);
-                changed |= source.TotalWorkingNodeCount != before;
-            }
-        }
-
-        return changed;
-    }
-
-    /// <summary>
     /// Источники, которые уже проверялись, но не дали ни одного рабочего сервера.
     /// Продолжать их проверять бессмысленно: партия уходит на заведомо мёртвые адреса,
     /// а живые серверы из других источников ждут очереди. Непроверенные серверы в
@@ -168,7 +138,8 @@ internal static class NodeSourceStats
     /// </summary>
     public static (List<SourceDefinition> Disable, List<SourceDefinition> Remove) RotateBarrenSources(
         IEnumerable<SourceDefinition> sources,
-        DateTime nowUtc)
+        DateTime nowUtc,
+        IReadOnlyDictionary<string, int>? workingBySource = null)
     {
         var disable = new List<SourceDefinition>();
         var remove = new List<SourceDefinition>();
@@ -180,8 +151,10 @@ internal static class NodeSourceStats
                 continue;
             }
 
-            // Источник дал хотя бы один рабочий сервер — он не бесплодный, карантин снимаем.
-            if (source.TotalWorkingNodeCount > 0)
+            // Источник даёт рабочих в текущем списке — он не бесплодный, карантин снимаем.
+            // Считаем по актуальным рабочим, а не по накопленной истории.
+            if (workingBySource is not null &&
+                workingBySource.TryGetValue(source.Name, out var working) && working > 0)
             {
                 source.BarrenSinceUtc = null;
                 continue;
@@ -202,9 +175,11 @@ internal static class NodeSourceStats
                 continue;
             }
 
-            // Кандидат: прожил достаточно, серверов много, рабочих ноль.
+            // Кандидат: прожил достаточно, в последнем сборе было много серверов
+            // (с учётом отсеянных по негативному кэшу), рабочих ноль.
+            var offered = source.LastNodeCount + source.LastSuppressedCount;
             if (source.Enabled &&
-                source.TotalNodeCount >= NodeLimits.BarrenMinNodes &&
+                offered >= NodeLimits.BarrenMinNodes &&
                 source.FirstSeenUtc != default &&
                 nowUtc - source.FirstSeenUtc >= NodeLimits.BarrenDisableAfter)
             {
@@ -302,11 +277,6 @@ internal static class NodeSourceStats
             return candidate.IsTrusted;
         }
 
-        if (candidate.TotalWorkingNodeCount != current.TotalWorkingNodeCount)
-        {
-            return candidate.TotalWorkingNodeCount > current.TotalWorkingNodeCount;
-        }
-
         var candidateSeen = candidate.FirstSeenUtc != default;
         var currentSeen = current.FirstSeenUtc != default;
         if (candidateSeen != currentSeen)
@@ -365,61 +335,6 @@ internal static class NodeSourceStats
         }
 
         return (remove, skip);
-    }
-
-    /// <summary>
-    /// Первичное заполнение «всего зарегистрировано» по уже загруженному кэшу:
-    /// без этого у старых источников счётчик начинался бы с нуля до следующего сбора.
-    /// Возвращает true, если что-то добавилось и источники стоит сохранить.
-    /// </summary>
-    public static bool SeedTotals(
-        IEnumerable<SourceDefinition> sources,
-        IEnumerable<ProxyNode> nodes)
-    {
-        var byName = new Dictionary<string, List<SourceDefinition>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in sources)
-        {
-            if (string.IsNullOrWhiteSpace(source.Name))
-            {
-                continue;
-            }
-
-            if (!byName.TryGetValue(source.Name, out var list))
-            {
-                list = new List<SourceDefinition>();
-                byName[source.Name] = list;
-            }
-
-            list.Add(source);
-        }
-
-        var changed = false;
-        foreach (var node in nodes)
-        {
-            foreach (var name in NodeFailover.SplitSources(node.SourceName))
-            {
-                if (!byName.TryGetValue(name, out var matches))
-                {
-                    continue;
-                }
-
-                foreach (var source in matches)
-                {
-                    var before = source.TotalNodeCount;
-                    source.RegisterId(node.Id);
-                    changed |= source.TotalNodeCount != before;
-
-                    if (node.Status == NodeStatus.Working)
-                    {
-                        var beforeWorking = source.TotalWorkingNodeCount;
-                        source.RegisterWorkingId(node.Id);
-                        changed |= source.TotalWorkingNodeCount != beforeWorking;
-                    }
-                }
-            }
-        }
-
-        return changed;
     }
 }
 
@@ -910,7 +825,10 @@ internal static class NodeSourceService
 
         // Ротация «бесплодных» источников: давние и ни разу не давшие рабочего сервера
         // отключаются, а затем удаляются — на их место автопоиск подберёт новые.
-        var (barrenDisable, barrenRemove) = NodeSourceStats.RotateBarrenSources(allSources, DateTime.UtcNow);
+        var (barrenDisable, barrenRemove) = NodeSourceStats.RotateBarrenSources(
+            allSources,
+            DateTime.UtcNow,
+            knownNodes is null ? null : NodeSourceStats.WorkingBySource(knownNodes));
 
         // Карантин: источники без даты публикации отключаем, не вернувшихся — удаляем.
         var quarantine = batches.Where(outcome => outcome.Quarantine).Select(outcome => outcome.Source).ToList();
@@ -923,7 +841,7 @@ internal static class NodeSourceService
             if (!source.IsMine)
             {
                 SourceBlacklist.BlockAuto(source, "barren",
-                    $"0 рабочих на {source.TotalNodeCount} серверов — источник бесплоден",
+                    $"0 рабочих на {source.LastNodeCount + source.LastSuppressedCount} серверов — источник бесплоден",
                     TimeSpan.FromDays(30));
             }
         }
@@ -999,7 +917,6 @@ internal static class NodeSourceService
                 node.IsMine = source.IsMine;
             }
 
-            source.RegisterNodes(imported);
             return new FetchOutcome { Source = source, Nodes = imported };
         }
 
@@ -1039,12 +956,6 @@ internal static class NodeSourceService
         }
 
         source.LastSuppressedCount = suppressed;
-        source.SuppressedNodeCount += suppressed;
-
-        // «Всего зарегистрировано» — уникальные серверы за всё время, а не за этот сбор.
-        // Пропущенные по кэшу не регистрируем: иначе мёртвый источник продолжает
-        // выглядеть большим, а его выход занижается.
-        source.RegisterNodes(nodes);
 
         string? error = null;
         if (candidates.Count == 0 && parsed.Count > 0)

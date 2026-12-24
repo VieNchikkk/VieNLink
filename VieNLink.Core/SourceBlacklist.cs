@@ -200,8 +200,8 @@ internal static class SourceBlacklist
             Manual = false,
             AddedUtc = UtcNow,
             ExpiresUtc = UtcNow + (ttl ?? TimeSpan.FromDays(30)),
-            Nodes = nodes ?? source.TotalNodeCount,
-            Working = working ?? source.TotalWorkingNodeCount,
+            Nodes = nodes ?? source.LastNodeCount,
+            Working = working ?? 0,
         };
         return Upsert(entry, replaceManual: false);
     }
@@ -234,8 +234,8 @@ internal static class SourceBlacklist
             Manual = true,
             AddedUtc = UtcNow,
             ExpiresUtc = null,
-            Nodes = source.TotalNodeCount,
-            Working = source.TotalWorkingNodeCount,
+            Nodes = source.LastNodeCount,
+            Working = 0,
         };
         return Upsert(entry, replaceManual: true);
     }

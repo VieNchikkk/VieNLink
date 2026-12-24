@@ -208,11 +208,6 @@ internal sealed class SourceRow : INotifyPropertyChanged
 
     public string CountLabel => Source.LastNodeCount > 0 ? Source.LastNodeCount.ToString() : "—";
 
-    /// <summary>Всего уникальных серверов, когда-либо собранных из источника.</summary>
-    public string TotalLabel => Source.TotalNodeCount > 0
-        ? Source.TotalNodeCount.ToString()
-        : CountLabel;
-
     private int _workingCount;
     private bool _workingCountSet;
 
@@ -268,11 +263,6 @@ internal sealed class SourceRow : INotifyPropertyChanged
     public string PingLabel => SourceKinds.IsProxy(Source)
         ? "—"
         : _pingMs is { } ms ? ms + " мс" : "—";
-
-    /// <summary>Сколько уникальных серверов источника хотя бы раз были рабочими.</summary>
-    public string TotalWorkingLabel => SourceKinds.IsProxy(Source)
-        ? "—"
-        : Source.TotalWorkingNodeCount.ToString();
 
     /// <summary>Сколько серверов последнего сбора пропущено по негативному кэшу.</summary>
     public string SuppressedLabel => SourceKinds.IsProxy(Source) || Source.LastSuppressedCount <= 0

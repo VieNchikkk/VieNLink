@@ -36,7 +36,6 @@ internal static class NodeStore
     private static readonly TimeSpan PoolDirtyInterval = TimeSpan.FromSeconds(60);
     private static DateTime _lastPoolSaveUtc = DateTime.MinValue;
     private static volatile bool _poolDirty;
-    private static volatile bool _sourceTotalsDirty;
 
     /// <summary>
     /// Страховочное окно стартового показа ранее рабочих серверов. Обычно снимается
@@ -217,13 +216,6 @@ internal static class NodeStore
                 Nodes.AddRange(LoadAndroidSeed());
             }
 
-            // Старые источники получают «всего зарегистрировано» по всему кэшу,
-            // ещё до подрезки лимитом: иначе часть истории потерялась бы.
-            if (NodeSourceStats.SeedTotals(Sources, Nodes))
-            {
-                NodeSourceService.SaveSources(Sources);
-            }
-
             // Кэш мог быть записан старой версией с большим лимитом: подрезаем сразу
             // при чтении, иначе телефон держит в памяти лишние тысячи серверов.
             var (trimmed, overLimit) = NodeLimits.Trim(Nodes, settings.MaxTotalNodes);
@@ -385,23 +377,6 @@ internal static class NodeStore
     /// Читаем опубликованный снимок без блокировки.
     /// </summary>
     public static Dictionary<string, int> WorkingBySource() => NodeSourceStats.WorkingBySource(_snapshot);
-
-    /// <summary>
-    /// Запоминает, что сервер из этих источников хотя бы раз открыл сайт. Источники
-    /// записываются вместе с кэшем в <see cref="SaveNodes"/>, а не на каждый сервер.
-    /// </summary>
-    public static void RegisterWorking(ProxyNode node)
-    {
-        if (node.Status != NodeStatus.Working)
-        {
-            return;
-        }
-
-        lock (Gate)
-        {
-            _sourceTotalsDirty |= NodeSourceStats.RegisterWorking(Sources, node);
-        }
-    }
 
     /// <summary>Возвращает перепроверенные серверы из отсева в рабочий список.</summary>
     public static bool RestoreRejected(IEnumerable<ProxyNode> nodes)
@@ -1408,13 +1383,6 @@ internal static class NodeStore
             }
 
             NodeSourceService.SaveCache(working, allowEmpty: true, AppPaths.WorkingNodesPath);
-
-            if (_sourceTotalsDirty)
-            {
-                // «Рабочих всего» по источникам: пишем пачкой после проверки.
-                NodeSourceService.SaveSources(Sources);
-                _sourceTotalsDirty = false;
-            }
 
             var now = DateTime.UtcNow;
             var poolDue = now - _lastPoolSaveUtc >= PoolSaveInterval;

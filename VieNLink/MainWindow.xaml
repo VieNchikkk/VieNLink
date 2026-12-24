@@ -893,15 +893,15 @@
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
-                                <GridViewColumn Header="Собрано" Width="72">
+                                <GridViewColumn Header="Найдено" Width="72">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding TotalLabel}" VerticalAlignment="Center"
-                                                       ToolTip="Всего уникальных серверов, когда-либо собранных из этого источника" />
+                                            <TextBlock Text="{Binding CountLabel}" VerticalAlignment="Center"
+                                                       ToolTip="Сколько серверов источник отдал в последнем обновлении. История не копится" />
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
-                                <GridViewColumn Header="Сейчас" Width="72">
+                                <GridViewColumn Header="Рабочих" Width="72">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding WorkingLabel}" VerticalAlignment="Center"

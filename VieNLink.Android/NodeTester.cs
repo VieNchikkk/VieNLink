@@ -329,7 +329,6 @@ internal static class NodeTester
                                 .ConfigureAwait(false);
 
                         NodeHealth.RegisterSuccess(node);
-                        NodeStore.RegisterWorking(node);
                         Interlocked.Increment(ref working);
                         if (universalDelay is not null)
                         {
@@ -673,7 +672,6 @@ internal static class NodeTester
                     }
 
                     NodeHealth.RegisterSuccess(node);
-                    NodeStore.RegisterWorking(node);
                     if (wasWorking)
                     {
                         Interlocked.Increment(ref workingSucceeded);

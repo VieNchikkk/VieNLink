@@ -728,74 +728,12 @@ internal sealed class SourceDefinition
         LastPublishedUtc is { } published && DateTime.UtcNow - published <= TimeSpan.FromHours(24);
 
     /// <summary>
-    /// Сколько уникальных серверов когда-либо пришло из источника. Считается по
-    /// <see cref="RegisteredNodeIds"/>, поэтому повторные сборы не раздувают число.
-    /// </summary>
-    public int TotalNodeCount { get; set; }
-
-    /// <summary>
-    /// Сколько уникальных серверов из источника хотя бы раз подтвердили работу
-    /// (открыли сайт через себя). Считается по <see cref="RegisteredWorkingNodeIds"/>.
-    /// </summary>
-    public int TotalWorkingNodeCount { get; set; }
-
-    /// <summary>
-    /// Id уже засчитанных серверов: нужен, чтобы «всего зарегистрировано» не росло
-    /// при каждом обновлении одного и того же списка. Файл источников шифруется.
-    /// </summary>
-    public HashSet<string> RegisteredNodeIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Id серверов, которые хотя бы раз были рабочими; повторные проверки не считаются.</summary>
-    public HashSet<string> RegisteredWorkingNodeIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>
     /// Сколько серверов источника не проверялись в этот раз, потому что они уже лежат
-    /// в негативном кэше (недавно подтверждённый провал). Служит для честной статистики:
-    /// выход источника считается по проверенным, а не по всем найденным строкам.
+    /// в негативном кэше (недавно подтверждённый провал). Служит для честной статистики
+    /// последнего сбора: источник ничего не накапливает, все счётчики — только по
+    /// последнему обновлению и текущему списку.
     /// </summary>
     public int LastSuppressedCount { get; set; }
-
-    /// <summary>Сколько серверов источника пропущено по негативному кэшу за всё время.</summary>
-    public int SuppressedNodeCount { get; set; }
-
-    /// <summary>Учитывает серверы источника в общем счётчике (повторы не считаются).</summary>
-    public void RegisterNodes(IEnumerable<ProxyNode> nodes)
-    {
-        foreach (var node in nodes)
-        {
-            RegisterId(node.Id);
-        }
-    }
-
-    /// <summary>Учитывает один сервер по стабильному Id.</summary>
-    public void RegisterId(string? id)
-    {
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return;
-        }
-
-        RegisteredNodeIds ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (RegisteredNodeIds.Add(id))
-        {
-            TotalNodeCount++;
-        }
-    }
-
-    /// <summary>Учитывает сервер, который хотя бы раз был рабочим.</summary>
-    public void RegisterWorkingId(string? id)
-    {
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            return;
-        }
-
-        RegisteredWorkingNodeIds ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (RegisteredWorkingNodeIds.Add(id))
-        {
-            TotalWorkingNodeCount++;
-        }
-    }
 
     public DateTime? LastCheckedUtc { get; set; }
     public string? LastError { get; set; }

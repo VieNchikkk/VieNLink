@@ -3,6 +3,32 @@
 Обновлено: 24.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.66 (24.12.2026): источники ничего не накапливают.** Требование владельца после
+  уточнения про счётчик «всего зарегистрировано»: «не понял, просто сделай нормально и
+  всё» / «собирать надо только актуальные серверы и их проверять, ничего копить не надо».
+  У `SourceDefinition` удалены `TotalNodeCount`, `TotalWorkingNodeCount`, `RegisteredNodeIds`,
+  `RegisteredWorkingNodeIds`, `SuppressedNodeCount`, `RegisterNodes`/`RegisterId`/
+  `RegisterWorkingId`; удалены `NodeSourceStats.SeedTotals`, `RegisterWorking`; MTProto
+  пишет `LastNodeCount` = число прокси последнего сбора. `sources.dat` (9,6 МБ из-за
+  `RegisteredNodeIds`) очистится при следующем сохранении. ПК: колонки «Найдено»
+  (`LastNodeCount`) и «Рабочих» (текущие `WorkingBySource`), убраны `TotalLabel`,
+  `TotalWorkingLabel`, `_sourceTotalsDirty`, `RegisterWorkingNode`. Android: карточка
+  «в последнем сборе · сейчас рабочих · отсеяно по кэшу», убраны `NodeStore.RegisterWorking`
+  и вызовы из `ProbeClient`/`NodeTester`. `RotateBarrenSources` получает `workingBySource`
+  (текущие рабочие из `knownNodes`) и считает объём по `LastNodeCount + LastSuppressedCount`.
+  `SourceBlacklist` пишет `LastNodeCount`, `SourceDiscoveryService` больше не вызывает
+  `RegisterNodes`. SelfTest: `blacklist` (TTL кэша 72 ч/168 ч/336 ч, бесплодные, зеркала) и
+  `statuslogic` — «ИТОГ: всё в порядке»; сборка Windows/Android — 0 ошибок.
+  Собрано: `VieNLink-1.4.66-setup.exe` (91,55 МБ, SHA-256 `D9BC4650…`),
+  `VieNLink-1.4.66-win-x64.zip` (98,78 МБ, `7062D940…`), `VieNLink-1.4.66-phone.apk`
+  (43,42 МБ, `3EBFCB95…`), `VieNLink-1.4.66-tv-arm32.apk` (38,6 МБ, `41B87B0A…`);
+  `release\` чистый. Установлено: ПК — 1.4.66 (`/VERYSILENT /DIR="H:\VieNLink"`,
+  запущен `--minimized`, PID 7396), телефон RMX5120 — 1.4.66 (versionCode 10511) через
+  `adb install -r`. `sources.dat` очистится при первом сохранении источников новой версией.
+  Опубликованы pre-release `v1.4.66-beta` (setup.exe, win-x64.zip, SHA256SUMS.txt),
+  `v1.4.66-android` (apk, .sha256), `v1.4.66-android-tv` (apk, .sha256); удалён старый
+  `v1.4.63-beta` (Windows — 3 версии: 1.4.66/65/64; Android/ТВ — 5: 1.4.66/65/64/63/61).
+
 - **1.4.65 (24.12.2026): не копим десятки тысяч собранных серверов — проверяем порцию
   сразу.** Жалоба владельца: «почему там вообще 37 700 серверов? Их старых не должно быть.
   Всё, что собирается, должно сразу проверяться». Факты: 37 700 — все уникальные узлы из

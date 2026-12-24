@@ -1509,11 +1509,6 @@ internal static class ProbeClient
                     $"«{node.Name}»: проверка не открыла адрес, но трафик идёт через него — оставляю");
             }
 
-            if (node.Status == NodeStatus.Working)
-            {
-                NodeStore.RegisterWorking(node);
-            }
-
             // Итоговые счётчики — как в NodeTester.TestBatchAsync: «рабочих» в сводке
             // партии — это открывшиеся и восстановившиеся после провала партии серверы
             // (FailCount сброшен в 0). Рабочий сервер с подтверждённым провалом остаётся

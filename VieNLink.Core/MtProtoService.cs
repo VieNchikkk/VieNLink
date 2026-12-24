@@ -244,12 +244,8 @@ internal static class MtProtoService
         bool forceRss = false)
     {
         var proxies = await FetchCoreAsync(source, cancellationToken, forceRss).ConfigureAwait(false);
-        // «Всего зарегистрировано» для каналов и сайтов с MTProto — по уникальным прокси.
-        foreach (var proxy in proxies)
-        {
-            source.RegisterId(proxy.Id);
-        }
-
+        // Счётчик — только по последнему сбору, история не копится.
+        source.LastNodeCount = proxies.Count;
         return proxies;
     }
 

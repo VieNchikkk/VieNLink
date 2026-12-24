@@ -273,13 +273,6 @@ public partial class MainWindow
             _sourceRows.Add(new SourceRow(source));
         }
 
-        // «Всего зарегистрировано» для старых источников считаем по уже собранному кэшу:
-        // иначе колонка была бы пустой до следующего обновления.
-        if (NodeSourceStats.SeedTotals(_sources, snapshot.Nodes))
-        {
-            NodeSourceService.SaveSources(_sources);
-        }
-
         ReplaceNodes(snapshot.Nodes);
         // Рабочий сервер не может одновременно лежать в отсеве: такие «фантомы»
         // оставлял старый откат партии проверки.

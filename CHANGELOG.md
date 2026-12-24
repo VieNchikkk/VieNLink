@@ -1,5 +1,29 @@
 ﻿# История изменений
 
+## 1.4.66 — Windows и Android, 24.12.2026
+
+- **Источники больше ничего не накапливают: ни «всего зарегистрировано», ни истории рабочих.**
+  Требование владельца: «собирать надо только актуальные серверы и их проверять, ничего копить
+  не надо». У `SourceDefinition` удалены накопительные поля `TotalNodeCount`,
+  `TotalWorkingNodeCount`, `RegisteredNodeIds`, `RegisteredWorkingNodeIds`,
+  `SuppressedNodeCount` и методы `RegisterNodes`/`RegisterId`/`RegisterWorkingId`;
+  `NodeSourceStats.SeedTotals` и `RegisterWorking` удалены. `sources.dat` больше не раздувается
+  списками Id (был 9,6 МБ) — при следующем сохранении старые поля исчезнут.
+  - ПК: колонка «Собрано» заменена на «Найдено» (серверов в последнем обновлении,
+    `LastNodeCount`), «Сейчас» → «Рабочих» (текущие рабочие по `WorkingBySource`); убраны
+    `TotalLabel`, `TotalWorkingLabel`, `_sourceTotalsDirty`, `RegisterWorkingNode`.
+  - Android: в карточке источника «в последнем сборе: N · сейчас рабочих: M · отсеяно по
+    кэшу: K» вместо «всего/рабочих всего»; убраны `NodeStore.RegisterWorking` и вызовы из
+    `ProbeClient`/`NodeTester`.
+  - Ротация бесплодных источников: рабочие считаются по текущему списку (`WorkingBySource`),
+    «много серверов» — по последнему сбору (`LastNodeCount + LastSuppressedCount`), а не по
+    накопленному счётчику; авто-блокировка и чёрный список пишут `LastNodeCount`.
+  - MTProto-источники: `LastNodeCount` = число прокси последнего сбора.
+  - `SourceDiscoveryService` больше не регистрирует найденные узлы в источниках.
+- Проверки: `SelfTest blacklist` (TTL кэша 72 ч / 168 ч / 336 ч, ротация бесплодных, зеркала)
+  и `statuslogic` — «ИТОГ: всё в порядке»; сборка Windows/Android — 0 ошибок.
+- Версия 1.4.66 (versionCode 10511).
+
 ## 1.4.65 — Windows и Android, 24.12.2026
 
 - **ПК и Android: не копим десятки тысяч серверов — проверяем собранную порцию сразу.**

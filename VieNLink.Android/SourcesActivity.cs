@@ -230,19 +230,17 @@ public sealed class SourcesActivity : BaseActivity
 
         var unit = isProxySource ? "прокси" : "серверов";
         string count;
+        var found = source.LastNodeCount + source.LastSuppressedCount;
         if (isProxySource)
         {
-            var total = source.TotalNodeCount > 0 ? source.TotalNodeCount : source.LastNodeCount;
-            count = total > 0 ? total + " " + unit : "прокси пока нет";
+            count = source.LastNodeCount > 0 ? source.LastNodeCount + " " + unit : "прокси пока нет";
         }
-        else if (source.TotalNodeCount > 0 || source.LastNodeCount > 0)
+        else if (found > 0)
         {
-            var working = workingBySource.TryGetValue(source.Name, out var found) ? found : 0;
-            var total = source.TotalNodeCount > 0 ? source.TotalNodeCount : source.LastNodeCount;
-            count = "всего: " + total + " · сейчас рабочих: " + working +
-                    "\nрабочих всего: " + source.TotalWorkingNodeCount +
+            var working = workingBySource.TryGetValue(source.Name, out var value) ? value : 0;
+            count = "в последнем сборе: " + found + " · сейчас рабочих: " + working +
                     (source.LastSuppressedCount > 0
-                        ? " · пропущено по кэшу: " + source.LastSuppressedCount
+                        ? " · отсеяно по кэшу: " + source.LastSuppressedCount
                         : string.Empty);
         }
         else

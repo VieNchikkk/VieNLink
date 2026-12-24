@@ -3356,8 +3356,7 @@ internal static class Program
             {
                 Name = "barren",
                 Url = "https://raw.githubusercontent.com/bad/repo/main/list.txt",
-                TotalNodeCount = 500,
-                TotalWorkingNodeCount = 0,
+                LastNodeCount = 500,
             };
             var barrenEntry = SourceBlacklist.BlockAuto(barren, "barren", "тест", TimeSpan.FromDays(30));
             Check(barrenEntry.Manual == false && barrenEntry.ExpiresUtc is not null,
@@ -3417,28 +3416,34 @@ internal static class Program
             Check(!NodeNegativeCache.IsBlocked(sibling),
                 "кэш: соседний UUID на том же IP:port не подавляется");
 
-            NodeNegativeCache.NowOverride = now.AddHours(25);
+            NodeNegativeCache.NowOverride = now.AddHours(167);
+            Check(NodeNegativeCache.IsBlocked(first),
+                "кэш: непроверенный мёртвый узел держится 7 суток");
+            NodeNegativeCache.NowOverride = now.AddHours(169);
             Check(!NodeNegativeCache.IsBlocked(first),
-                "кэш: непроверенный мёртвый узел забывается через 24 часа");
+                "кэш: непроверенный мёртвый узел забывается через 7 суток");
 
             NodeNegativeCache.NowOverride = now;
             first.DelayMs = 120;
             first.UniversalOk = true;
             NodeNegativeCache.RecordDead(first);
-            NodeNegativeCache.NowOverride = now.AddHours(47);
+            NodeNegativeCache.NowOverride = now.AddHours(335);
             Check(NodeNegativeCache.IsBlocked(first),
-                "кэш: подтверждённо мёртвый рабочий держится 48 часов");
-            NodeNegativeCache.NowOverride = now.AddHours(49);
+                "кэш: подтверждённо мёртвый рабочий держится 14 суток");
+            NodeNegativeCache.NowOverride = now.AddHours(337);
             Check(!NodeNegativeCache.IsBlocked(first),
-                "кэш: подтверждённо мёртвый рабочий истекает через 48 часов");
+                "кэш: подтверждённо мёртвый рабочий истекает через 14 суток");
 
             NodeNegativeCache.NowOverride = now;
             NodeNegativeCache.RecordTcpDead(sibling);
             Check(NodeNegativeCache.IsBlocked(sibling),
                 "кэш: TCP-провал запоминается по host:port");
-            NodeNegativeCache.NowOverride = now.AddHours(7);
+            NodeNegativeCache.NowOverride = now.AddHours(71);
+            Check(NodeNegativeCache.IsBlocked(sibling),
+                "кэш: TCP-провал держится 72 часа");
+            NodeNegativeCache.NowOverride = now.AddHours(73);
             Check(!NodeNegativeCache.IsBlocked(sibling),
-                "кэш: TCP-провал истекает через 6 часов");
+                "кэш: TCP-провал истекает через 72 часа");
 
             NodeNegativeCache.NowOverride = now;
             NodeNegativeCache.RecordDead(first);
@@ -3506,97 +3511,73 @@ internal static class Program
         Check(!bySource.ContainsKey("C"),
             "источники: непроверенные и мёртвые не считаются рабочими");
 
-        // «Всего зарегистрировано»: уникальные серверы, повторный сбор не раздувает счётчик.
-        var totalSource = new SourceDefinition { Name = "T" };
-        totalSource.RegisterNodes(new[]
-        {
-            new ProxyNode { Identity = "total-1" },
-            new ProxyNode { Identity = "total-2" },
-        });
-        totalSource.RegisterNodes(new[] { new ProxyNode { Identity = "total-2" } });
-        Check(totalSource.TotalNodeCount == 2,
-            "источники: повторный сбор не увеличивает «всего зарегистрировано»");
+        // Источники ничего не накапливают: история «всего зарегистрировано» и
+        // «рабочих всего» не хранится, все счётчики — только по последнему сбору
+        // и текущему списку рабочих (WorkingBySource / LastNodeCount / LastSuppressedCount).
+        var noWorking = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
-        var seeded = new SourceDefinition { Name = "S" };
-        var seededChanged = NodeSourceStats.SeedTotals(
-            new[] { seeded },
-            new[] { new ProxyNode { Identity = "seed-1", Status = NodeStatus.Working, SourceName = "S" } });
-        Check(seededChanged && seeded.TotalNodeCount == 1,
-            "источники: старый кэш заполняет «всего зарегистрировано»");
-
-        // «Рабочих всего»: сервер засчитывается источнику один раз, только если был рабочим.
-        var workingSource = new SourceDefinition { Name = "W" };
-        var workingNode = new ProxyNode
-        {
-            Identity = "working-1",
-            Status = NodeStatus.Working,
-            SourceName = "W",
-        };
-        Check(NodeSourceStats.RegisterWorking(new[] { workingSource }, workingNode) &&
-              workingSource.TotalWorkingNodeCount == 1,
-            "источники: рабочий сервер засчитан источнику");
-        NodeSourceStats.RegisterWorking(new[] { workingSource }, workingNode);
-        Check(workingSource.TotalWorkingNodeCount == 1,
-            "источники: повторная проверка не увеличивает «рабочих всего»");
-        var deadSource = new SourceDefinition { Name = "D" };
-        NodeSourceStats.RegisterWorking(new[] { deadSource },
-            new ProxyNode { Identity = "dead-1", Status = NodeStatus.Dead, SourceName = "D" });
-        Check(deadSource.TotalWorkingNodeCount == 0,
-            "источники: мёртвый сервер не считается рабочим");
-        Check(seeded.TotalWorkingNodeCount == 1,
-            "источники: рабочий сервер из кэша попадает в «рабочих всего»");
-
-        // Ротация «бесплодных» источников: давний, много серверов, ноль рабочих.
+        // Ротация «бесплодных» источников: давний, много серверов в последнем сборе, ноль рабочих.
         var barrenSource = new SourceDefinition
         {
             Name = "barren",
-            TotalNodeCount = 500,
-            TotalWorkingNodeCount = 0,
+            LastNodeCount = 500,
             FirstSeenUtc = DateTime.UtcNow.AddDays(-10),
         };
-        var (rotDisabled, rotRemoved) = NodeSourceStats.RotateBarrenSources(new[] { barrenSource }, DateTime.UtcNow);
+        var (rotDisabled, rotRemoved) = NodeSourceStats.RotateBarrenSources(new[] { barrenSource }, DateTime.UtcNow, noWorking);
         Check(rotDisabled.Count == 1 && ReferenceEquals(rotDisabled[0], barrenSource) &&
               barrenSource.BarrenSinceUtc is not null && rotRemoved.Count == 0,
             "источники: бесплодный источник отключается и помечается");
-        var (rotDisabled2, rotRemoved2) = NodeSourceStats.RotateBarrenSources(new[] { barrenSource }, DateTime.UtcNow);
+        var (rotDisabled2, rotRemoved2) = NodeSourceStats.RotateBarrenSources(new[] { barrenSource }, DateTime.UtcNow, noWorking);
         Check(rotDisabled2.Count == 0 && rotRemoved2.Count == 0,
             "источники: помеченный бесплодный не отключается повторно");
-        var (_, rotRemoved3) = NodeSourceStats.RotateBarrenSources(new[] { barrenSource }, DateTime.UtcNow.AddDays(8));
+        var (_, rotRemoved3) = NodeSourceStats.RotateBarrenSources(new[] { barrenSource }, DateTime.UtcNow.AddDays(8), noWorking);
         Check(rotRemoved3.Count == 1,
             "источники: бесплодный удаляется после карантина");
+
+        // Отсеянные по негативному кэшу тоже считаются предложенными источником.
+        var suppressedSource = new SourceDefinition
+        {
+            Name = "suppressed",
+            LastNodeCount = 0,
+            LastSuppressedCount = 500,
+            FirstSeenUtc = DateTime.UtcNow.AddDays(-10),
+        };
+        var (rotDisabledSup, _) = NodeSourceStats.RotateBarrenSources(
+            new[] { suppressedSource }, DateTime.UtcNow, noWorking);
+        Check(rotDisabledSup.Count == 1,
+            "источники: источник, чьи серверы все в негативном кэше, тоже бесплодный");
 
         var goodSource = new SourceDefinition
         {
             Name = "good",
-            TotalNodeCount = 500,
-            TotalWorkingNodeCount = 1,
+            LastNodeCount = 500,
             FirstSeenUtc = DateTime.UtcNow.AddDays(-10),
             BarrenSinceUtc = DateTime.UtcNow.AddDays(-2),
         };
-        var (rotDisabled4, rotRemoved4) = NodeSourceStats.RotateBarrenSources(new[] { goodSource }, DateTime.UtcNow);
+        var goodWorking = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["good"] = 1 };
+        var (rotDisabled4, rotRemoved4) = NodeSourceStats.RotateBarrenSources(new[] { goodSource }, DateTime.UtcNow, goodWorking);
         Check(rotDisabled4.Count == 0 && rotRemoved4.Count == 0 && goodSource.BarrenSinceUtc is null,
             "источники: источник с рабочим сервером не бесплодный");
 
         var freshSource = new SourceDefinition
         {
             Name = "fresh",
-            TotalNodeCount = 1000,
-            TotalWorkingNodeCount = 0,
+            LastNodeCount = 1000,
             FirstSeenUtc = DateTime.UtcNow.AddHours(-1),
         };
-        var (rotDisabled5, _) = NodeSourceStats.RotateBarrenSources(new[] { freshSource }, DateTime.UtcNow);
+        var (rotDisabled5, _) = NodeSourceStats.RotateBarrenSources(new[] { freshSource }, DateTime.UtcNow, noWorking);
         Check(rotDisabled5.Count == 0,
             "источники: свежий источник не отключается сразу");
 
         // Контент-дедуп: одинаковый текст у разных источников — зеркала.
         var mirrorA = new FetchOutcome
         {
-            Source = new SourceDefinition { Name = "A", Url = "https://a/sub", IsAutoDiscovered = true, TotalWorkingNodeCount = 1 },
+            Source = new SourceDefinition { Name = "A", Url = "https://a/sub", IsAutoDiscovered = true, IsTrusted = true },
             ContentHash = "HASH1",
         };
         var mirrorB = new FetchOutcome
         {
-            Source = new SourceDefinition { Name = "B", Url = "https://b/sub", IsAutoDiscovered = true, TotalWorkingNodeCount = 0 },
+            Source = new SourceDefinition { Name = "B", Url = "https://b/sub", IsAutoDiscovered = true },
             ContentHash = "HASH1",
         };
         var (dedupRemove, dedupSkip) = NodeSourceStats.DedupMirrors(new[] { mirrorA, mirrorB });
@@ -3606,12 +3587,12 @@ internal static class Program
 
         var builtA = new FetchOutcome
         {
-            Source = new SourceDefinition { Name = "built-a", Url = "https://a2/sub", TotalWorkingNodeCount = 1 },
+            Source = new SourceDefinition { Name = "built-a", Url = "https://a2/sub", IsTrusted = true },
             ContentHash = "HASH2",
         };
         var builtB = new FetchOutcome
         {
-            Source = new SourceDefinition { Name = "built-b", Url = "https://b2/sub", TotalWorkingNodeCount = 0 },
+            Source = new SourceDefinition { Name = "built-b", Url = "https://b2/sub" },
             ContentHash = "HASH2",
         };
         var (dedupRemove2, dedupSkip2) = NodeSourceStats.DedupMirrors(new[] { builtA, builtB });
@@ -5226,7 +5207,7 @@ internal static class Program
         var current = NodeSourceStats.WorkingBySource(working);
 
         Console.WriteLine($"Источников: {sources.Count}, рабочих серверов в кэше: {working.Count}");
-        Console.WriteLine("Имя | Всего | Рабочих всего | Рабочих сейчас | Ошибка");
+        Console.WriteLine("Имя | Найдено | Отсеяно кэшем | Рабочих сейчас | Ошибка");
         foreach (var item in sources
                      .Select(source => new
                      {
@@ -5234,13 +5215,12 @@ internal static class Program
                          Current = current.TryGetValue(source.Name, out var count) ? count : 0,
                      })
                      .OrderByDescending(item => item.Current)
-                     .ThenByDescending(item => item.Source.TotalWorkingNodeCount)
-                     .ThenByDescending(item => item.Source.TotalNodeCount))
+                     .ThenByDescending(item => item.Source.LastNodeCount))
         {
             var source = item.Source;
             Console.WriteLine(
-                $"{ShortenText(source.Name, 52)} | {source.TotalNodeCount} | " +
-                $"{source.TotalWorkingNodeCount} | {item.Current} | {source.LastError ?? string.Empty}");
+                $"{ShortenText(source.Name, 52)} | {source.LastNodeCount} | " +
+                $"{source.LastSuppressedCount} | {item.Current} | {source.LastError ?? string.Empty}");
         }
     }
 
