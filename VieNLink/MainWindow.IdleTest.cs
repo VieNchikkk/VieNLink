@@ -487,6 +487,23 @@ public partial class MainWindow
         var row = _rowIndex.TryGetValue(node.Id, out var indexed) ? indexed : null;
         if (row is null)
         {
+            // Сервер проверен из собранной порции, но в список не поместился (лимит
+            // занят рабочими). Рабочего добавляем в список, мёртвого запоминаем в
+            // негативном кэше, чтобы следующий сбор не отбирал его снова.
+            if (node.Status == NodeStatus.Working)
+            {
+                var added = new NodeRow(node);
+                _workingRows.Add(added);
+                _rowIndex[node.Id] = added;
+                _rowOwner[node.Id] = _workingRows;
+                RegisterWorkingNode(node);
+                UpdateTestedSummary();
+            }
+            else
+            {
+                NodeNegativeCache.RecordDead(node);
+            }
+
             return;
         }
 

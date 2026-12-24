@@ -34,6 +34,9 @@ internal sealed class FetchOutcome
 internal sealed class CollectResult
 {
     public List<ProxyNode> Nodes { get; init; } = new();
+
+    /// <summary>Сколько уникальных серверов собрано до отбора под лимит списка.</summary>
+    public int CollectedCount { get; init; }
     public List<MtProtoProxy> MtProto { get; init; } = new();
     public List<SourceDefinition> SourcesToRemove { get; init; } = new();
 
@@ -743,7 +746,9 @@ internal static class NodeSourceService
         IProgress<string>? progress,
         CancellationToken cancellationToken,
         Action<FetchOutcome>? onSource = null,
-        int freshnessHours = 12)
+        int freshnessHours = 12,
+        int maxNodes = 0,
+        IEnumerable<ProxyNode>? knownNodes = null)
     {
         var maximumAge = TimeSpan.FromHours(Math.Clamp(freshnessHours, 1, 168 * 24));
         // Источники из чёрного списка не собираем вовсе: иначе автопоиск или старый
@@ -943,10 +948,27 @@ internal static class NodeSourceService
             }
         }
 
+        // Один сервер:порт — одна строка, даже если источников и ссылок несколько.
+        var collapsed = NodeDedup.Collapse(unique.Values);
+        // Не копим десятки тысяч: под лимит списка отбираем порцию поровну из источников
+        // (источники, которые уже дают рабочих, — первыми), и проверяется именно она.
+        // Проверенные мёртвые не вернутся на неделю (негативный кэш), поэтому следующие
+        // сборы выберут уже другие серверы, а не те же самые.
+        var selected = maxNodes > 0 && collapsed.Count > maxNodes
+            ? NodeFailover.LimitCollected(
+                collapsed,
+                maxNodes,
+                knownNodes is null ? null : NodeSourceStats.WorkingBySource(knownNodes))
+            : collapsed;
+        if (selected.Count < collapsed.Count)
+        {
+            progress?.Report($"Отобрано {selected.Count} серверов из {collapsed.Count} собранных (лимит {maxNodes})");
+        }
+
         return new CollectResult
         {
-            // Один сервер:порт — одна строка, даже если источников и ссылок несколько.
-            Nodes = NodeDedup.Collapse(unique.Values),
+            Nodes = selected,
+            CollectedCount = collapsed.Count,
             MtProto = mtproto.Values.ToList(),
             SourcesToRemove = batches
                 .Where(outcome => outcome.RemoveSource)

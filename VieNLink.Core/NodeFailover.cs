@@ -63,6 +63,58 @@ internal static class NodeFailover
         return result;
     }
 
+    /// <summary>
+    /// Отбирает не больше <paramref name="max"/> серверов из собранных из источников:
+    /// сначала источники, которые уже дают рабочих, затем остальные; внутри — по кругу
+    /// источников, чтобы один большой список не занял всю выборку. Порядок внутри
+    /// источника сохраняется: свежие публикуются обычно в начале списка. Так вместо
+    /// накопления десятков тысяч непроверенных сразу отбирается порция под лимит,
+    /// и проверяется именно она.
+    /// </summary>
+    public static List<ProxyNode> LimitCollected(
+        IReadOnlyList<ProxyNode> nodes,
+        int max,
+        IReadOnlyDictionary<string, int>? workingBySource = null)
+    {
+        if (max <= 0 || nodes.Count <= max)
+        {
+            return nodes as List<ProxyNode> ?? nodes.ToList();
+        }
+
+        if (workingBySource is null || workingBySource.Count == 0)
+        {
+            return InterleaveBySource(nodes, max);
+        }
+
+        int WorkingOf(ProxyNode node)
+        {
+            var count = 0;
+            foreach (var source in SplitSources(node.SourceName))
+            {
+                if (workingBySource.TryGetValue(source, out var working) && working > 0)
+                {
+                    count += working;
+                }
+            }
+
+            return count;
+        }
+
+        var proven = new List<ProxyNode>();
+        var fresh = new List<ProxyNode>();
+        foreach (var node in nodes)
+        {
+            (WorkingOf(node) > 0 ? proven : fresh).Add(node);
+        }
+
+        if (proven.Count > 1)
+        {
+            proven = proven.OrderByDescending(WorkingOf).ToList();
+        }
+
+        return InterleaveBySource(proven.Concat(fresh), max);
+    }
+
     private static string FirstSource(string? sourceName) =>
         SplitSources(sourceName).FirstOrDefault() ?? string.Empty;
 

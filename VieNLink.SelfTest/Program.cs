@@ -4140,6 +4140,25 @@ internal static class Program
             "обрезка до лимита перемежает непроверенные по источникам, а не отдаёт всё " +
             "одному большому списку (живой=" + keptAlive + ", новый=" + keptNew + ")");
 
+        // 9г. Сбор из источников не копит всё: из собранного отбирается порция под
+        // лимит списка, источники перемежаются, а источники с рабочими идут первыми.
+        var limitPool = new List<ProxyNode>();
+        for (var index = 0; index < 600; index++)
+        {
+            limitPool.Add(UnknownNode("живой", index, plain));
+            limitPool.Add(UnknownNode("новый", index, beautiful));
+        }
+
+        limitPool.Add(TrimNode("живой", 0, 120));
+        var workingBySource = NodeSourceStats.WorkingBySource(limitPool);
+        var limited = NodeFailover.LimitCollected(limitPool, 100, workingBySource);
+        var limitedAlive = limited.Count(node => node.SourceName == "живой");
+        var limitedNew = limited.Count(node => node.SourceName == "новый");
+        Check(limited.Count == 100 && limitedAlive == 50 && limitedNew == 50,
+            "сбор отбирает порцию под лимит и перемежает источники (живой=" + limitedAlive + ", новый=" + limitedNew + ")");
+        Check(NodeFailover.LimitCollected(limitPool.Take(30).ToList(), 100, workingBySource).Count == 30,
+            "сбор меньше лимита возвращается целиком");
+
         var now = DateTime.UtcNow;
 
         // 4. Выбор для подключения — только свежая проверка: устаревший кэш

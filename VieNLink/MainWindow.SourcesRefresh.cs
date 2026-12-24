@@ -62,6 +62,10 @@ public partial class MainWindow
             AppendLog(line);
         });
 
+        // Не копим десятки тысяч: из всего собранного отбираем порцию под свободные
+        // места лимита (занятые рабочими не трогаем), и её же сразу проверяем.
+        var workingBefore = AllRows.Count(row => row.Node.Status == NodeStatus.Working);
+        var collectLimit = Math.Max(1, _settings.MaxTotalNodes - workingBefore);
         var collected = await NodeSourceService.CollectAsync(
             _sources,
             progress,
@@ -75,7 +79,9 @@ public partial class MainWindow
                     _sourceRows.FirstOrDefault(r => ReferenceEquals(r.Source, outcome.Source))?.Refresh();
                 }
             })),
-            _settings.SourceFreshnessHours);
+            _settings.SourceFreshnessHours,
+            collectLimit,
+            AllRows.Select(row => row.Node).ToList());
 
         // Источники без даты публикации больше не нужны — убираем из списка.
         foreach (var source in collected.SourcesToRemove)
@@ -161,6 +167,13 @@ public partial class MainWindow
 
         // ReplaceNodes применил общий лимит: дальше работаем с тем, что реально в списке.
         var kept = AllRows.Select(r => r.Node).ToList();
+        var keptIds = new HashSet<string>(kept.Select(node => node.Id), StringComparer.OrdinalIgnoreCase);
+        // Отобранное из источников, что не поместилось в список (лимит занят рабочими
+        // или перенесёнными рабочими), всё равно проверяем: рабочий попадёт в список,
+        // мёртвый — в негативный кэш, и следующий сбор его уже не возьмёт.
+        var overflow = collected.Nodes
+            .Where(node => node.Status != NodeStatus.Working && !keptIds.Contains(node.Id))
+            .ToList();
         // Разбор крупных списков оставляет десятки мегабайт мусора в LOH, а сам кэш
         // пишется в фоне: окно не должно ждать ни диск, ни сборку мусора.
         await Task.Run(() =>
@@ -169,15 +182,18 @@ public partial class MainWindow
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: true);
         });
 
-        var trimmedNote = nodes.Count > kept.Count ? $" (лимит {_settings.MaxTotalNodes}, отброшено {nodes.Count - kept.Count})" : string.Empty;
+        var trimmedNote = collected.CollectedCount > kept.Count
+            ? $" (из {collected.CollectedCount} собранных отобрано {kept.Count}, лимит {_settings.MaxTotalNodes})"
+            : string.Empty;
         var nodeSourceCount = _sources.Count(s => s.Enabled && SourceKinds.IsServerSource(s));
         var summary = $"Загружено {kept.Count} серверов и {_mtprotoRows.Count} MTProto из {nodeSourceCount} источников серверов{trimmedNote}";
         StatusDetail.Text = summary;
         AppendLog(summary);
 
-        if (testAfter && kept.Count > 0)
+        var toTest = kept.Concat(overflow).ToList();
+        if (testAfter && toTest.Count > 0)
         {
-            var batch = SelectBatch(kept);
+            var batch = SelectBatch(toTest);
             if (testLimit > 0 && batch.Count > testLimit)
             {
                 batch = batch.Take(testLimit).ToList();

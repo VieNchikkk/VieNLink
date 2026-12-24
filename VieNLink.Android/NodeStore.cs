@@ -939,9 +939,20 @@ internal static class NodeStore
         source.LastError = outcome.Error;
         source.LastNodeCount = outcome.Nodes.Count;
 
+        var selectedCount = 0;
         if (outcome.Nodes.Count > 0)
         {
-            Merge(outcome.Nodes);
+            // Не копим десятки тысяч из одного большого списка: берём порцию под
+            // свободные места лимита, её и проверяет планировщик.
+            var before = Snapshot();
+            var workingBefore = before.Count(node => node.Status == NodeStatus.Working);
+            var importLimit = Math.Max(1, Settings.MaxTotalNodes - workingBefore);
+            var selected = outcome.Nodes.Count > importLimit
+                ? NodeFailover.LimitCollected(outcome.Nodes, importLimit,
+                    NodeSourceStats.WorkingBySource(before))
+                : outcome.Nodes;
+            selectedCount = selected.Count;
+            Merge(selected);
         }
 
         lock (Gate)
@@ -950,7 +961,9 @@ internal static class NodeStore
         }
 
         var message = outcome.Error is null
-            ? $"{source.Name}: {outcome.Nodes.Count} серверов"
+            ? (selectedCount > 0 && selectedCount < outcome.Nodes.Count
+                ? $"{source.Name}: отобрано {selectedCount} из {outcome.Nodes.Count} серверов (лимит списка)"
+                : $"{source.Name}: {outcome.Nodes.Count} серверов")
             : $"{source.Name}: ошибка — {outcome.Error}";
         progress?.Report(message);
         return message;
@@ -963,8 +976,14 @@ internal static class NodeStore
     {
         EnsureLoaded();
 
+        // Не копим десятки тысяч: из всего собранного отбираем порцию под свободные
+        // места лимита (занятые рабочими не трогаем), и её же сразу проверяем.
+        var before = Snapshot();
+        var workingBefore = before.Count(node => node.Status == NodeStatus.Working);
+        var collectLimit = Math.Max(1, Settings.MaxTotalNodes - workingBefore);
         var collected = await NodeSourceService
-            .CollectAsync(Sources, progress, cancellationToken, null, Settings.SourceFreshnessHours)
+            .CollectAsync(Sources, progress, cancellationToken, null, Settings.SourceFreshnessHours,
+                collectLimit, before)
             .ConfigureAwait(false);
 
         // Источники без даты публикации больше не нужны — убираем из списка.
@@ -997,7 +1016,8 @@ internal static class NodeStore
 
         var snapshot = _snapshot;
         var working = snapshot.Count(node => node.Status == NodeStatus.Working);
-        var summary = $"Источники: {collected.Nodes.Count} серверов, в списке {snapshot.Length}, рабочих {working}";
+        var summary = $"Источники: собрано {collected.CollectedCount}, отобрано {collected.Nodes.Count}, " +
+                      $"в списке {snapshot.Length}, рабочих {working}";
         AppLog.Write("sources", summary);
         progress?.Report(summary);
         return summary;

@@ -29,17 +29,28 @@ internal sealed class NegativeCacheFile
 /// </summary>
 internal static class NodeNegativeCache
 {
-    /// <summary>TCP-опрос не прошёл: адрес может ожить, поэтому держим недолго.</summary>
-    public const int TcpDeadMinutes = 6 * 60;
+    /// <summary>
+    /// TCP-опрос не прошёл: адрес может ожить, но в ежедневных списках держится долго.
+    /// Трое суток: мёртвый хост:порт не возвращается в выборку каждый сбор (было 6 часов —
+    /// и каждые два часа собирались те же самые мёртвые адреса).
+    /// </summary>
+    public const int TcpDeadMinutes = 72 * 60;
 
-    /// <summary>Непроверенный сервер не открыл сайт: сутки, чтобы не гонять его каждый сбор.</summary>
-    public const int UnknownDeadHours = 24;
+    /// <summary>
+    /// Непроверенный сервер не открыл сайт: неделя, чтобы не гонять его каждый сбор (было
+    /// сутки — одни и те же мёртвые серверы возвращались в выборку ежедневно, и среди них
+    /// не доходило до новых).
+    /// </summary>
+    public const int UnknownDeadHours = 168;
 
-    /// <summary>Рабочий сервер подтверждённо умер: держим двое суток.</summary>
-    public const int ConfirmedDeadHours = 48;
+    /// <summary>Рабочий сервер подтверждённо умер: держим две недели (было двое суток).</summary>
+    public const int ConfirmedDeadHours = 336;
 
-    /// <summary>Предел размера: один «шумный» источник не должен раздувать файл.</summary>
-    public const int MaxEntries = 60_000;
+    /// <summary>
+    /// Предел размера: с долгим сроком и сотнями проверяемых серверов в день нужно место
+    /// под 37+ тыс. TCP-ключей и столько же мёртвых узлов (было 60 000).
+    /// </summary>
+    public const int MaxEntries = 150_000;
 
     private static readonly object Gate = new();
     private static Dictionary<string, DateTime>? _items;
