@@ -1,7 +1,63 @@
 # Передача контекста (handoff)
 
-Обновлено: 25.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
+Обновлено: 26.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
+
+- **1.4.71 (26.12.2026): Android — «Не удалось запустить ядро» из-за дубля внутреннего
+  тега outbound.** Жалоба владельца (телефон RMX5120, 1.4.70). По logcat телефона
+  (00:56:59): `TunnelService.StartCore` → `Libbox.CheckConfig` →
+  `decode config: duplicate outbound/endpoint tag: n0ADB0CAA33`. Перед этим
+  `NodeStore.BuildTunnelConfig`: `Проверка конфига ядром: decode config: duplicate
+  outbound/endpoint tag: n0ADB0CAA33`, `Проверок конфига: 13, осталось серверов 67
+  из 67` — `FilterIncompatible` принимал половины по отдельности, а после объединения
+  дубль возвращался; итоговый конфиг после фильтра не проверялся. Причина: внутренний
+  `"tag"` в `OutboundJson` мог разойтись с `ProxyNode.Tag` (старые записи
+  отсева/скрытого списка и кэша после восстановления): два разных сервера с разными
+  `Tag` имели одинаковый тег внутри JSON, а `SingBoxConfigBuilder` дедуплицировал
+  только по `node.Tag`. Исправления:
+  - Core `SingBoxConfigBuilder.Build`: `outbound["tag"]` принудительно равен
+    `node.Tag` (пустые, зарезервированные `proxy`/`direct` и дубли пропускаются);
+    selector/default/Clash API/LoadedTags используют один фактический тег. Если теги
+    совпадали — JSON не меняется; при исправлении пишется строка в журнал
+    «Конфиг: тег outbound'а выровнен…».
+  - Core `LinkParser.TryNormalizeOutbound(..., string? tag = null)` выравнивает тег;
+    применяется в `RejectedNode.FromCached` и `NodeSourceService.LoadCache` для
+    готового `OutboundJson` (лечит существующий кэш, отсев и скрытый список).
+  - Android `NodeStore.BuildTunnelConfig`: итоговый конфиг после `FilterIncompatible`
+    проверяется `CoreAcceptsConfig(out error)` и недействительный не возвращается.
+  - `NodeStore.FilterIncompatible` теперь `internal` и используется в `NodeTester` и
+    `ProbeService`: пакетное ядро `:probe` проверяет конфиг через `Libbox.CheckConfig`
+    и отбрасывает несовместимые серверы, не валя партию. `RejectedBootCheckService`
+    проверяет конфиг каждого сервера из отсева до запуска (несовместимый помечается
+    причиной и пропускается), `RejectedActivity.Connect` проверяет конфиг и показывает
+    ошибку.
+  - Android `TunnelService`: запуск/остановка/сбои тестового туннеля отсева
+    (`_testTunnel`) не выставляют и не очищают пользовательский `LastError` —
+    фоновый тест больше не показывает «Не удалось запустить ядро» на главном экране.
+  - SelfTest: новые тесты в `parsers` (расхождение тегов: выравнивание, дублей нет,
+    selector совпадает) и `checkconfigs` (тот же случай проходит настоящий
+    `sing-box check`). Все режимы `parsers`, `statuslogic`, `ranking`, `blacklist`,
+    `providerpresets`, `checkconfigs`, `forwarderudp` — «ИТОГ: всё в порядке».
+    Android Debug, release phone/TV, Windows — 0 ошибок.
+  - Сборки: `VieNLink-1.4.71-setup.exe` (97 004 200 Б, SHA-256 `D68DFD33…`),
+    `VieNLink-1.4.71-win-x64.zip` (104 938 152 Б, `85A53A9A…`),
+    `VieNLink-1.4.71-phone.apk` (45 442 791 Б, `D71BB459…`, versionCode 10516),
+    `VieNLink-1.4.71-tv-arm32.apk` (40 428 487 Б, `3B8348F5…`).
+  - Установлено: ПК — 1.4.71.0 в `%LOCALAPPDATA%\Programs\VieNLink`
+    (`installerExit=0`, запущен `--minimized`, процесс жив); телефон RMX5120 —
+    `adb install -r` `VieNLink-1.4.71-phone.apk` (versionCode 10516, данные
+    сохранены). Проверено на телефоне: кнопка «Универс.» подняла туннель
+    (`TUN поднят`, `Ядро запущено, состояние: Running`), через ~2 с
+    `Подключение подтверждено: BIN ✓ verified 25.12 17:17 UTC · VLESS 5`; ошибок
+    «Не удалось запустить ядро» и `duplicate outbound/endpoint tag` нет. Телевизор
+    оставлен на 1.4.62 (ТВ-сборка 1.4.71 собрана и опубликована).
+  - Опубликованы pre-release `v1.4.71-beta` (setup.exe, win-x64.zip,
+    SHA256SUMS.txt), `v1.4.71-android` (APK + .apk.sha256), `v1.4.71-android-tv`
+    (APK + .apk.sha256); удалены старые `v1.4.68-beta`, `v1.4.66-android`,
+    `v1.4.66-android-tv` (Windows остались 1.4.69–1.4.71, Android/ТВ — 1.4.67–1.4.71).
+    Коммит кода `d450ba6` в `main`, три тега `v1.4.71-*` на нём; документация
+    обновлена следующим коммитом. На GitHub старых `v1.4.67-beta` (Windows) уже не
+    было — Windows-релизов 3 (1.4.69–1.4.71).
 
 - **1.4.70 (25.12.2026): убраны проверки подписи обновлений (требование владельца).**
   Жалоба владельца на ошибку «подпись не прошла проверку: файл подписан другим

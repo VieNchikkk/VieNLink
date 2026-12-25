@@ -41,7 +41,11 @@
 - **Сборки и установка:** Windows (`setup.exe`, `win-x64.zip`), phone APK и TV APK —
   0 ошибок. ПК обновлён до 1.4.71.0 (`%LOCALAPPDATA%\Programs\VieNLink`,
   `installerExit=0`, запущен `--minimized`), телефон RMX5120 — `adb install -r`
-  `VieNLink-1.4.71-phone.apk` (versionCode 10516, данные сохранены).
+  `VieNLink-1.4.71-phone.apk` (versionCode 10516, данные сохранены). Проверено на
+  телефоне: нажата кнопка «Универс.», ядро запустилось (`TUN поднят`, `Ядро запущено,
+  состояние: Running`), подключение подтверждено через `BIN ✓ verified … VLESS`
+  (`Подключение подтверждено`); ошибок `Не удалось запустить ядро` и `duplicate
+  outbound/endpoint tag` нет.
 - `versionCode` 10516.
 
 ## 1.4.70 — Windows и Android, 25.12.2026
