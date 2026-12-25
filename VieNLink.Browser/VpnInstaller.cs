@@ -346,8 +346,7 @@ internal static class VpnInstaller
     /// <summary>
     /// Скачивает установщик VPN во временный файл и возвращает путь к нему.
     /// Принимаются только ссылки на релизы нашего репозитория на github.com;
-    /// каждый скачанный файл обязан быть подписан ключом VieNLink — иначе он
-    /// отклоняется, и пробуется следующее зеркало.
+    /// при сбое загрузки пробуется следующее зеркало.
     /// </summary>
     public static async Task<string?> DownloadInstallerAsync(
         string url,
@@ -402,15 +401,6 @@ internal static class VpnInstaller
                     {
                         throw new InvalidDataException("Загрузка установщика оборвалась");
                     }
-                }
-
-                // Зеркала (ghfast.top, gh-proxy.com) — сторонние: без проверки подписи
-                // подменённый установщик запустился бы с правами пользователя.
-                if (!SignedFileVerifier.IsTrustedSignedFile(
-                        target, SignedFileVerifier.VieNLinkWindowsThumbprintSha1, "vpn"))
-                {
-                    throw new InvalidDataException(
-                        "Скачанный установщик не подписан ключом VieNLink — файл отклонён");
                 }
 
                 return target;

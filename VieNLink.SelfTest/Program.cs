@@ -149,16 +149,6 @@ internal static class Program
             case "export":
                 await RunExportAsync();
                 break;
-            case "updatesig":
-                if (args.Length < 2)
-                {
-                    Console.WriteLine("Использование: updatesig <path>");
-                    return 2;
-                }
-
-                Check(AppUpdateService.IsTrustedSignedFile(args[1]),
-                    "подпись файла сделана ключом VieNLink: " + Path.GetFileName(args[1]));
-                break;
             case "statuslogic":
                 await RunStatusLogicAsync();
                 break;

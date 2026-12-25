@@ -1,8 +1,6 @@
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 
 namespace VieNLink;
@@ -23,17 +21,6 @@ internal static class AppUpdateService
 {
     public const string Repository = "VieNchikkk/VieNLink";
     public const string ReleasesPage = "https://github.com/" + Repository + "/releases";
-
-    /// <summary>Отпечаток сертификата подписи Windows-сборок (build/signing.thumbprint).</summary>
-    public const string SignerThumbprintSha1 = SignedFileVerifier.VieNLinkWindowsThumbprintSha1;
-
-    /// <summary>
-    /// Проверяет, что файл подписан нашим ключом: общая проверка Authenticode
-    /// (<see cref="SignedFileVerifier"/>). Сертификат самоподписанный, поэтому
-    /// «корень не доверен» (0x800B0109) — ожидаемый код, а 0x800B0108 отклоняется.
-    /// </summary>
-    public static bool IsTrustedSignedFile(string path) =>
-        SignedFileVerifier.IsTrustedSignedFile(path, SignerThumbprintSha1, "update");
 
     private static readonly string[] ApiUrls =
     {

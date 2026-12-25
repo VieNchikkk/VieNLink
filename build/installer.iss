@@ -53,7 +53,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Папка уже собрана publish-release.ps1: exe, core\sing-box.exe, zapret\, ЧИТАЙ.txt.
 Source: "..\release\VieNLink-{#AppVersion}-win-x64\*"; DestDir: "{app}"; \
-    Flags: ignoreversion recursesubdirs createallsubdirs
+    Excludes: "zapret\WinDivert64.sys"; Flags: ignoreversion recursesubdirs createallsubdirs
+; WinDivert64.sys может быть загружен как драйвер; без ignoreversion одинаковый файл
+; не перезаписывается, а если замена всё же нужна — планируется на следующий запуск.
+Source: "..\release\VieNLink-{#AppVersion}-win-x64\zapret\WinDivert64.sys"; DestDir: "{app}\zapret"; \
+    Flags: restartreplace
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "VieN.VieNLink"

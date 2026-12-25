@@ -3,6 +3,35 @@
 Обновлено: 25.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.70 (25.12.2026): убраны проверки подписи обновлений (требование владельца).**
+  Жалоба владельца на ошибку «подпись не прошла проверку: файл подписан другим
+  сертификатом (BCA07B1E…)» при обновлении старой локальной 1.3.61 до 1.4.69.
+  Решение: проверки подписи после загрузки удалены из обновления ПК
+  (`SignedFileVerifier`, `AppUpdateService.IsTrustedSignedFile`,
+  `MainWindow.AppUpdate.cs`), Android (`ApkSignatureVerifier`, `UpdateCenter.cs`),
+  браузера (`VpnInstaller.cs`); SelfTest-режим `updatesig` удалён. SHA-256 APK
+  обязателен и остался. Сами сборки подписываются: Windows — `BCA07B1E…`
+  (локальный `build/signing.thumbprint` — `BCA07B1E…`, файл в `.gitignore`),
+  APK — прежним ключом Android (`bde48b2f…`).
+  Также в `installer.iss`: `zapret\WinDivert64.sys` исключён из `ignoreversion`
+  и ставится отдельной записью с `restartreplace` — иначе загруженный драйвер
+  WinDivert блокирует перезапись и установка откатывается (проверено на 1.3.61).
+  Версия 1.4.70, `versionCode 10515`; CHANGELOG и решение в plan-2026 обновлены.
+  Тесты: `parsers`, `statuslogic`, `ranking`, `blacklist`, `providerpresets`,
+  `checkconfigs`, `forwarderudp` — «всё в порядке»; сборки Windows (Debug и release),
+  phone APK, TV APK — 0 ошибок. Установка на ПК: `VieNLink-1.4.70-setup.exe` тихо
+  установлен (`installerExit=0`, `Need to restart Windows? No`), все файлы совпали
+  по SHA-256 с релизной папкой, приложение запущено (`--minimized`), системный прокси
+  выключен. На этой машине `H:\VieNLink` нет — установлено в
+  `%LOCALAPPDATA%\Programs\VieNLink` (там же была 1.4.69). На телефон/ТВ не
+  установлено: `adb devices` пуст, известные Wi-Fi-порты 192.168.3.13:46531 и
+  192.168.3.15:5555 не ответили.
+  Сборки: `VieNLink-1.4.70-setup.exe` (97 041 768 Б, SHA-256 `124DEE80…`),
+  `VieNLink-1.4.70-win-x64.zip` (104 963 573 Б, `019824DA…`),
+  `VieNLink-1.4.70-phone.apk` (45 442 791 Б, `3D9D66F9…`),
+  `VieNLink-1.4.70-tv-arm32.apk` (40 428 487 Б, `1A035C90…`).
+  Релиз на GitHub: будет дополнено после публикации.
+
 - **1.4.69 (25.12.2026): Android — «сервер не подключён»: битый ключ из старого кэша
   валил запуск всего ядра.** Жалобы владельца (телефон RMX5120, 1.4.68): «vienlink на
   андройде не работает», «не подключается», «сервер не подключён». По logcat

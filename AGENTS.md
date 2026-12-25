@@ -75,7 +75,7 @@ Hysteria2) из открытых списков, подписок и Telegram-к
 `NodeAvailability`, `NodeFailover`, `NodeDedup`/`NodeHealth`/`NodeLimits` (в `NodeRanking`/`Models`), `ShareLink`,
 `SingBoxConfigBuilder`, `ClashApiClient`, `TlsHello`, `TlsFragmentForwarder`, `MtProtoService`,
 `MtProtoProbe`, `SourceDiscoveryService`, `JsonFileStore`, `AppLog`, `AppPaths`, `SecretProtector`,
-`BypassProfiles`, `LanPeerService` (LAN-обмен), `SignedFileVerifier` (Authenticode-подпись Windows-сборок).
+`BypassProfiles`, `LanPeerService` (LAN-обмен).
 
 **Windows (`VieNLink/`):** `MainWindow.xaml(.cs)` + partial-классы `MainWindow.*.cs` (Loading,
 SourcesRefresh, IdleTest, Connect, Zapret, Desync, TunBypass, Telegram, Nodes, Settings, SourceList,
@@ -394,6 +394,12 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
   релизов с GitHub нужна переустановка.
 
 ## Грабли
+- **Не проверять подпись/сертификат установщика обновления в приложении (25.12.2026).**
+  Владелец потребовал убрать такие проверки: они отклоняли обновление 1.3.61 → 1.4.69
+  из-за смены самоподписанного сертификата (`5ABC8A0F…` → `BCA07B1E…`). В 1.4.70
+  удалены `SignedFileVerifier`, `ApkSignatureVerifier`, `AppUpdateService.IsTrustedSignedFile`
+  и SelfTest `updatesig`; SHA-256 APK остался обязательным. Сами сборки по-прежнему
+  подписываются (`build/signing.thumbprint` — `BCA07B1E…`, не старый отпечаток).
 - **Не запускать `publish-installer.ps1` и `publish-android.ps1` параллельно.** Оба в конце
   вызывают `clean.ps1`, который чистит общие `VieNLink\bin`, `VieNLink\obj`, `VieNLink.Core\bin`:
   Windows-публикация теряет `VieNLink.Core.dll` (single-file exe собирается без неё) и
