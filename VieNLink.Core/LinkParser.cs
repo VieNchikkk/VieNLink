@@ -303,6 +303,15 @@ internal static class LinkParser
             return null;
         }
 
+        password = SafeUnescape(password ?? string.Empty);
+        if (!TryNormalizeShadowsocks2022Password(method, password, out var normalizedPassword))
+        {
+            // Shadowsocks 2022 требует ключ ровно в base64 нужной длины. Ссылка с мусорным
+            // ключом валила запуск всего ядра: «decode key: illegal base64 data at input
+            // byte 22» — и вся партия / туннель не поднимались (подтверждено 25.12.2026).
+            return null;
+        }
+
         var outbound = new JsonObject
         {
             ["type"] = "shadowsocks",
@@ -310,7 +319,7 @@ internal static class LinkParser
             ["server"] = host,
             ["server_port"] = port,
             ["method"] = method,
-            ["password"] = password ?? string.Empty,
+            ["password"] = normalizedPassword,
         };
 
         var plugin = Get(query, "plugin");
@@ -339,6 +348,73 @@ internal static class LinkParser
         }
 
         return Finish(outbound, "shadowsocks", host, port, name.Trim(), raw, sourceName);
+    }
+
+    /// <summary>
+    /// Shadowsocks 2022: пароль — base64-ключ (16 байт для aes-128, 32 для aes-256/chacha20),
+    /// у multi-user — «ключ сервера:ключ пользователя». Принимаем base64 обычный и URL-safe,
+    /// с padding и без, но в outbound пишем канонический base64 (его ждёт sing-box).
+    /// Обычные методы (aes-256-gcm и т.п.) не трогаем: там пароль произвольный.
+    /// </summary>
+    private static bool TryNormalizeShadowsocks2022Password(string method, string password, out string normalized)
+    {
+        normalized = password;
+        if (!method.StartsWith("2022-blake3-", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var keyLength = method.Contains("aes-128", StringComparison.OrdinalIgnoreCase) ? 16 : 32;
+        var parts = password.Split(':');
+        if (parts.Length == 0)
+        {
+            return false;
+        }
+
+        var result = new List<string>(parts.Length);
+        foreach (var part in parts)
+        {
+            if (!TryDecodeBase64Key(part.Trim(), out var bytes) || bytes.Length != keyLength)
+            {
+                return false;
+            }
+
+            result.Add(Convert.ToBase64String(bytes));
+        }
+
+        normalized = string.Join(':', result);
+        return true;
+    }
+
+    private static bool TryDecodeBase64Key(string value, out byte[] bytes)
+    {
+        bytes = Array.Empty<byte>();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var text = value.Trim().Replace('-', '+').Replace('_', '/');
+        var remainder = text.Length % 4;
+        if (remainder == 1)
+        {
+            return false;
+        }
+
+        if (remainder > 0)
+        {
+            text += new string('=', 4 - remainder);
+        }
+
+        try
+        {
+            bytes = Convert.FromBase64String(text);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     private static ProxyNode? ParseHysteria2(string raw, string sourceName)

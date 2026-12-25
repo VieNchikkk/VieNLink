@@ -55,8 +55,11 @@ internal static class ProbeProfile
     public static TimeSpan RecheckInterval => TimeSpan.FromMinutes(5);
 
     /// <summary>Интервал перепроверки рабочих при погашенном экране или активном VPN.
-    /// 15 → 60 минут (23.12.2026): в фоне не чаще раза в час, чтобы не будить сеть и CPU.</summary>
-    public static TimeSpan RecheckIntervalIdle => TimeSpan.FromMinutes(60);
+    /// 60 → 15 минут (25.12.2026): рабочие серверы должны проверяться и в фоне, иначе
+    /// за ночь кэш устаревает, а на входе в приложение счётчики показывают уже мёртвые
+    /// серверы. Партия лёгкая (40 серверов, только ранее открытые сервисы), тяжёлый
+    /// поиск новых при погашенном экране не запускается.</summary>
+    public static TimeSpan RecheckIntervalIdle => TimeSpan.FromMinutes(15);
 
     /// <summary>Такт проверки в фоне при погашенном экране: не чаще раза в 15 минут,
     /// чтобы не будить процесс и сеть каждую минуту.</summary>

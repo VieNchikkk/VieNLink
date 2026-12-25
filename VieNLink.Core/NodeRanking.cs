@@ -73,7 +73,11 @@ internal static class NodeRanking
     /// </summary>
     public static int QualityStars(ProxyNode node)
     {
-        if (node.DelayMs is not { } ping)
+        // На Android общая задержка — это Cloudflare: сервер, у которого он не
+        // проверялся, но открылся Telegram/YouTube/Discord, всё равно имеет данные
+        // о скорости. Берём лучшую из известных задержек, чтобы не показывать
+        // рабочий сервер «0 из 5» (причина жалобы 25.12.2026).
+        if (EffectivePing(node) is not { } ping)
         {
             return 0;
         }
@@ -120,13 +124,16 @@ internal static class NodeRanking
 
         int? ping = key switch
         {
-            "youtube" => node.YoutubeOk == true ? node.YoutubeDelayMs ?? node.DelayMs : null,
-            "telegram" => node.TelegramOk == true ? node.TelegramDelayMs ?? node.DelayMs : null,
-            _ => node.DiscordOk == true ? node.DiscordDelayMs ?? node.DelayMs : null,
+            "youtube" => node.YoutubeOk == true ? node.YoutubeDelayMs ?? EffectivePing(node) : null,
+            "telegram" => node.TelegramOk == true ? node.TelegramDelayMs ?? EffectivePing(node) : null,
+            _ => node.DiscordOk == true ? node.DiscordDelayMs ?? EffectivePing(node) : null,
         };
         if (ping is null)
         {
-            return 0;
+            // Сервер не проверялся под этот сервис (например, подключён запасной
+            // Discord/универсальный, когда выбран Telegram): не показываем 0 из 5,
+            // а оцениваем скорость и качество самого сервера (25.12.2026).
+            return QualityStars(node);
         }
 
         var stars = PingStars(ping.Value);
@@ -153,6 +160,34 @@ internal static class NodeRanking
         }
 
         return Math.Clamp(stars, 1, 5);
+    }
+
+    /// <summary>
+    /// Лучшая (наименьшая) из известных задержек сервера: общая (Cloudflare) или
+    /// любого из проверенных сервисов. null — данных о скорости ещё нет.
+    /// </summary>
+    private static int? EffectivePing(ProxyNode node)
+    {
+        int? best = node.DelayMs;
+        if (node.YoutubeOk == true && node.YoutubeDelayMs is { } youtube &&
+            (best is null || youtube < best))
+        {
+            best = youtube;
+        }
+
+        if (node.TelegramOk == true && node.TelegramDelayMs is { } telegram &&
+            (best is null || telegram < best))
+        {
+            best = telegram;
+        }
+
+        if (node.DiscordOk == true && node.DiscordDelayMs is { } discord &&
+            (best is null || discord < best))
+        {
+            best = discord;
+        }
+
+        return best;
     }
 
     private static int PingStars(int ping)

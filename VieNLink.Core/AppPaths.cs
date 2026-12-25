@@ -66,6 +66,13 @@ internal static class AppPaths
 
     /// <summary>Рабочие серверы, переставшие работать: храним отдельно для ручной перепроверки.</summary>
     public static string RejectedNodesPath { get; } = Path.Combine(DataDirectory, "nodes-rejected.json");
+
+    /// <summary>
+    /// Скрытый список: серверы, не прошедшие первую проверку. В рабочий список и конфиг
+    /// они не попадают, но периодически перепроверяются скрыто (в :probe) и возвращаются,
+    /// если оживут (25.12.2026).
+    /// </summary>
+    public static string HiddenNodesPath { get; } = Path.Combine(DataDirectory, "nodes-hidden.json");
     public static string LogsDirectory { get; } = Path.Combine(DataDirectory, "logs");
     public static string CoreDirectory { get; } = Path.Combine(DataDirectory, "core");
     public static string RuntimeDirectory { get; } = Path.Combine(DataDirectory, "runtime");

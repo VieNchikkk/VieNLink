@@ -375,9 +375,14 @@ public sealed partial class MainActivity : BaseActivity
 
             await Task.Run(() => NodeStore.EnsureLoaded(), token).ConfigureAwait(false);
 
-            // Стартовой перепроверки всех рабочих при включении приложения нет:
-            // показываем результат последней проверки из кэша, дальше работает
-            // обычный фон. Здесь — только быстрый добор, если рабочих совсем мало.
+            // Возврат в приложение: будим планировщик — он сбрасывает время последней
+            // перепроверки и через 2 секунды проверяет рабочие серверы, а не ждёт
+            // 5–15 минут следующего такта (жалоба 25.12.2026: в шапке 92 рабочих,
+            // а кнопка сервиса/«Сменить сервер» видит только старые результаты).
+            ProbeScheduler.Start(Android.App.Application.Context);
+
+            // Если рабочих достаточно — показываем результат последней проверки из кэша,
+            // дальше работает обычный фон. Здесь — только быстрый добор, если их мало.
             if (NodeStore.Summary().Working >= ProbeProfile.MinWorking)
             {
                 return;
@@ -1322,9 +1327,13 @@ public sealed partial class MainActivity : BaseActivity
             _actionsRow2.Visibility = ViewStates.Visible;
         }
 
+        // Звёзды — оценка скорости и качества самого сервера (задержка, открытые
+        // домены, скорость, проверка сертификата), а не привязка к выбранному сервису:
+        // иначе запасной сервер (Discord/универсальный) при выбранном Telegram
+        // показывал «0 из 5», хотя через него всё работает (жалоба 25.12.2026).
         var rating = selected is null
             ? 0
-            : NodeRanking.ServiceQualityStars(selected, NodeStore.ServiceKey(_activeService));
+            : NodeRanking.QualityStars(selected);
         if (_nodeText is not null && _nodeSubText is not null && _delayText is not null)
         {
             if (bypass)
@@ -2010,11 +2019,19 @@ public sealed partial class MainActivity : BaseActivity
             // Приоритет — сервис, выбранный кнопкой: сначала его серверы (по пингу),
             // затем остальные, поэтому «Универсальный» не уйдёт на сервер без
             // универсального доступа, пока есть живые универсальные.
-            var usable = await Task.Run(() => NodeFailover.Rank(
-                NodeStore.Snapshot(),
-                NodeStore.ServiceKey(_activeService),
-                now,
-                settings.ConnectOnlyMine));
+            var usable = await Task.Run(() =>
+            {
+                var snapshot = NodeStore.Snapshot();
+                var serviceKey = NodeStore.ServiceKey(_activeService);
+                var ranked = NodeFailover.Rank(snapshot, serviceKey, now, settings.ConnectOnlyMine);
+                // В шапке могут показываться рабочие серверы с проверкой старше окна
+                // свежести (особенно если фон не успел их перепроверить). Кнопка
+                // «Сменить сервер» не должна отвечать «нет проверенных серверов»,
+                // когда счётчики показывают рабочие: берём их в том же порядке.
+                return ranked.Count > 0
+                    ? ranked
+                    : NodeFailover.RankCountable(snapshot, serviceKey, now, settings.ConnectOnlyMine);
+            });
             if (usable.Count == 0)
             {
                 Ui.Toast(this, "Нет проверенных серверов: нажмите «Проверить серверы»");

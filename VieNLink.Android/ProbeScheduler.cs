@@ -23,6 +23,7 @@ internal static class ProbeScheduler
     private static volatile bool _active;
     private static DateTime _lastSearchUtc = DateTime.MinValue;
     private static DateTime _lastRecheckUtc = DateTime.MinValue;
+    private static DateTime _lastHiddenCheckUtc = DateTime.MinValue;
     private static DateTime _lastServiceSearchUtc = DateTime.MinValue;
     private static TimeSpan _searchBackoff = TimeSpan.Zero;
     private static int _searchNow;
@@ -49,8 +50,14 @@ internal static class ProbeScheduler
         {
             // Планировщик уже работает (например, после возврата в приложение):
             // не ждём 15 минут следующего такта, а будим его через 2 секунды.
+            // Заодно сбрасываем время последней перепроверки: на входе в приложение
+            // рабочие серверы должны провериться сразу, а не через 5–15 минут, иначе
+            // счётчики показывают одно, а кнопка сервиса/«Сменить сервер» видит
+            // только старые результаты (жалоба 25.12.2026).
             if (_active)
             {
+                _lastRecheckUtc = DateTime.MinValue;
+                _lastHiddenCheckUtc = DateTime.MinValue;
                 Schedule(context, TimeSpan.FromSeconds(2));
             }
 
@@ -143,17 +150,17 @@ internal static class ProbeScheduler
                 return;
             }
 
-            // При погашенном экране фоновые партии не запускаем: телефон не будим
-            // и не тратим батарею. Проверка возобновится при включении экрана
-            // (следующий такт или возврат в приложение — ProbeScheduler.Start).
-            if (!interactive)
-            {
-                return;
-            }
-
+            // При погашенном экране тяжёлые работы (поиск новых, тестовый VPN отсева,
+            // добор квот) не запускаем — телефон не будим и не тратим батарею.
+            // Но лёгкая перепроверка рабочих идёт и в фоне: иначе за ночь кэш
+            // устаревает и на входе в приложение счётчики показывают уже мёртвые
+            // серверы (жалоба 25.12.2026, см. ниже ветку recheck).
             // Тестовый VPN для проверки отсева — самая дорогая операция: только при
             // включённом экране (внутри RunAsync тоже есть эта проверка).
-            await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
+            if (interactive)
+            {
+                await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
+            }
 
             var vpnActive = TunnelService.State == TunnelState.Running && !TunnelService.IsBypassMode;
 
@@ -182,23 +189,29 @@ internal static class ProbeScheduler
             interval += _searchBackoff;
             var firstSearch = _lastSearchUtc == DateTime.MinValue;
             // Атомарно забираем запрос: RequestSearchNow из Maintenance между чтением
-            // и сбросом не должен теряться.
-            var requested = Interlocked.Exchange(ref _searchNow, 0) == 1;
+            // и сбросом не должен теряться. При погашенном экране поиск новых не
+            // запускаем и запрос не забираем — он выполнится при включении экрана.
+            var requested = interactive && Interlocked.Exchange(ref _searchNow, 0) == 1;
             if (requested)
             {
                 _searchBackoff = TimeSpan.Zero;
             }
 
-            var searchDue = requested ||
-                            (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval);
+            var searchDue = interactive &&
+                            (requested ||
+                             (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval));
             if (!searchDue)
             {
-                if (firstSearch)
+                if (firstSearch && interactive)
                 {
                     // Квота набрана: обычный интервал отсчитываем от первого такта.
                     _lastSearchUtc = now;
                 }
 
+                // Лёгкая перепроверка рабочих: только ранее открытые сервисы (1–3 адреса
+                // вместо полного списка доменов), поэтому идёт и при погашенном экране,
+                // и при активном VPN. На экране без VPN — раз в 5 минут, в фоне/с VPN —
+                // раз в 15 минут (RecheckIntervalIdle).
                 var recheckInterval = interactive && !vpnActive
                     ? ProbeProfile.RecheckInterval
                     : ProbeProfile.RecheckIntervalIdle;
@@ -212,7 +225,31 @@ internal static class ProbeScheduler
                     {
                         NodeStore.EndStartupGrace();
                         AppLog.Write("probe",
-                            $"Перепроверка рабочих: {recheck.Tested}, живых {recheck.Working}");
+                            $"Перепроверка рабочих ({(interactive ? "экран включён" : "фон")}" +
+                            $"{(vpnActive ? ", VPN" : string.Empty)}): " +
+                            $"{recheck.Tested}, живых {recheck.Working}");
+                    }
+                    else if (recheck.Error is not null && recheck.Error != ProbeClient.BusyError &&
+                             recheck.Error != "Проверять нечего: все серверы проверены недавно")
+                    {
+                        AppLog.Write("probe", "Перепроверка рабочих не удалась: " + recheck.Error);
+                    }
+
+                    // Скрытые серверы (не прошли первую проверку): в рабочий список не
+                    // входят, перепроверяются отдельно в :probe — не чаще раза в 15 минут,
+                    // лёгкой партией. Открывшиеся возвращаются в рабочие.
+                    if (DateTime.UtcNow - _lastHiddenCheckUtc >= ProbeProfile.RecheckIntervalIdle)
+                    {
+                        _lastHiddenCheckUtc = DateTime.UtcNow;
+                        var hidden = await ProbeClient
+                            .RunHiddenBatchAsync(HiddenNodeStore.RecheckBatch, CancellationToken.None)
+                            .ConfigureAwait(false);
+                        if (hidden is { Tested: > 0 })
+                        {
+                            AppLog.Write("probe",
+                                $"Скрытая перепроверка: проверено {hidden.Tested}, " +
+                                $"вернулось в рабочие {hidden.Working}");
+                        }
                     }
                 }
 

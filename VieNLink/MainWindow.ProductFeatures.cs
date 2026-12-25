@@ -181,7 +181,10 @@ public partial class MainWindow
             speed = "—";
         }
 
-        var (stars, label, brushKey) = RateConnection(node, _activeService);
+        // Звёзды — оценка скорости и качества самого сервера (задержка, домены,
+        // скорость, сертификат), без привязки к выбранному сервису: запасной сервер
+        // при выбранном Telegram больше не показывает «не оценено» (25.12.2026).
+        var (stars, label, brushKey) = RateConnection(node);
         var rating = stars == 0
             ? label
             : new string('★', stars) + new string('☆', 5 - stars) + " " + label;
@@ -198,7 +201,7 @@ public partial class MainWindow
         }
 
         details.Add("Домен: " + domain);
-        var qualityNote = QualityNote(node, _activeService);
+        var qualityNote = QualityNote(node, null);
         details.Add($"Пинг: {ping} · Скорость: {speed} · Качество: {rating}{qualityNote}");
         if (!string.IsNullOrWhiteSpace(HeaderExitText.Text))
         {
@@ -219,7 +222,7 @@ public partial class MainWindow
             title,
             subtitle,
             $"Пинг: {ping} · Скорость: {speed}",
-            $"Качество: {rating}{QualityNote(node, _activeService)}",
+            $"Качество: {rating}{QualityNote(node, null)}",
             brushKey,
             string.Join(Environment.NewLine, details));
         UpdateHeaderServices(node, connecting);

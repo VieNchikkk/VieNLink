@@ -2551,6 +2551,27 @@ internal static class Program
         var ssLegacy = LinkParser.Parse("ss://" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("aes-256-gcm:password@example.net:8388")) + "#S", "test");
         Check(ssLegacy is { Protocol: "shadowsocks", Port: 8388 }, "ss: legacy base64");
 
+        // 25.12.2026: мусорный ключ Shadowsocks 2022 валил запуск всего ядра
+        // («decode key: illegal base64 data»): такие ссылки отбрасываются при разборе.
+        Check(LinkParser.Parse(
+                "ss://2022-blake3-aes-128-gcm:not-a-base64-key@example.net:443#Bad", "test") is null,
+            "ss 2022: мусорный ключ отбрасывается до ядра");
+        var ss2022Key = Convert.ToBase64String(new byte[16]);
+        var ss2022Good = LinkParser.Parse(
+            "ss://2022-blake3-aes-128-gcm:" + Uri.EscapeDataString(ss2022Key) + "@example.net:443#Good", "test");
+        Check(ss2022Good is not null && ss2022Good.OutboundJson.Contains(ss2022Key, StringComparison.Ordinal),
+            "ss 2022: корректный base64-ключ (URL-encoded) разбирается");
+        var ss2022Raw = Convert.ToBase64String(Enumerable.Repeat((byte)0xFB, 32).ToArray());
+        var ss2022UrlSafe = ss2022Raw.TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var ss2022UrlNode = LinkParser.Parse(
+            "ss://2022-blake3-aes-256-gcm:" + ss2022UrlSafe + "@example.net:443#Url", "test");
+        var ss2022Password = ss2022UrlNode is null
+            ? null
+            : System.Text.Json.JsonDocument.Parse(ss2022UrlNode.OutboundJson).RootElement
+                .GetProperty("password").GetString();
+        Check(ss2022UrlNode is not null && ss2022Password == ss2022Raw,
+            "ss 2022: URL-safe ключ приводится к каноническому base64");
+
         var vmessJson = "{\"v\":\"2\",\"ps\":\"VM\",\"add\":\"example.com\",\"port\":\"443\",\"id\":\"11111111-2222-3333-4444-555555555555\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"a.example.com\",\"path\":\"/x\",\"tls\":\"tls\",\"sni\":\"a.example.com\"}";
         var vmess = LinkParser.Parse("vmess://" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(vmessJson)), "test");
         Check(vmess is { Protocol: "vmess", Port: 443 }, "vmess: разбор");
@@ -2626,6 +2647,21 @@ internal static class Program
                   new ProxyNode { YoutubeOk = true, YoutubeDelayMs = 100, GooglevideoOk = false },
                   "youtube") == 4,
             "качество YouTube: провал видео-CDN не снижает оценку (видео может идти)");
+
+        // 25.12.2026: запасной сервер без отметки выбранного сервиса не должен
+        // показывать «0 из 5» — оцениваем скорость и качество самого сервера.
+        var spareServer = new ProxyNode { DelayMs = 100, OpenDomains = 2 };
+        Check(NodeRanking.ServiceQualityStars(spareServer, "telegram") ==
+              NodeRanking.QualityStars(spareServer) && NodeRanking.QualityStars(spareServer) > 0,
+            "звёзды: сервер без отметки Telegram оценивается по качеству, а не 0");
+        var slowSpare = new ProxyNode { DelayMs = 574, OpenDomains = 3, SpeedMbps = 0.7 };
+        Check(NodeRanking.ServiceQualityStars(slowSpare, "telegram") >= 1,
+            "звёзды: медленный запасной сервер — минимум 1 звезда, не 0");
+        Check(NodeRanking.QualityStars(new ProxyNode
+              {
+                  TelegramOk = true, TelegramDelayMs = 60, OpenDomains = 2,
+              }) == 5,
+            "звёзды: без общей задержки берётся задержка проверенного сервиса");
 
         Check(LinkParser.Parse("not a link", "test") is null, "мусор отбрасывается");
         Check(LinkParser.Parse("vmess://" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
@@ -3829,7 +3865,7 @@ internal static class Program
         var youtubeFast = RankNode("youtube-fast", 100, youtube: true);
         var telegramFast = RankNode("telegram-fast", 50, telegram: true);
         var staleUniversal = RankNode("universal-stale", 10, universal: true,
-            checkedAt: nowForRank.AddHours(-2));
+            checkedAt: nowForRank.AddMinutes(-20));
         var rankPool = new[] { telegramFast, youtubeFast, universalSlow, staleUniversal };
 
         var universalRank = NodeFailover.Rank(rankPool, "universal", nowForRank, onlyMine: false);
@@ -3838,6 +3874,21 @@ internal static class Program
         Check(universalRank.All(node => node.Tag != "universal-stale"),
             "переключение: устаревшая проверка не участвует");
         Check(universalRank.Count == 3, "переключение: остальные сервисы остаются в резерве");
+
+        // 25.12.2026: «Сменить сервер» при 92 рабочих в счётчиках не должна отвечать
+        // «нет проверенных серверов», если проверка старше окна свежести.
+        var countableRank = NodeFailover.RankCountable(
+            rankPool, "universal", nowForRank, onlyMine: false);
+        Check(countableRank.Any(node => node.Tag == "universal-stale") &&
+              countableRank[0].Tag == "universal-stale" &&
+              countableRank.FindIndex(node => node.Tag == "universal-slow") <
+              countableRank.FindIndex(node => node.Tag == "youtube-fast"),
+            "переключение по счётчикам: устаревший рабочий участвует, сервис — первым");
+        var expiredRecent = RankNode("universal-expired", 50, universal: true,
+            checkedAt: nowForRank.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5));
+        expiredRecent.FailCount = 0;
+        Check(NodeFailover.RankCountable(new[] { expiredRecent }, "universal", nowForRank, onlyMine: false).Count == 0,
+            "переключение по счётчикам: старше часа без подтверждения не берём");
 
         var youtubeRank = NodeFailover.Rank(rankPool, "youtube", nowForRank, onlyMine: false);
         Check(youtubeRank[0].Tag == "youtube-fast", "переключение: YouTube первым для YouTube");
@@ -4341,6 +4392,44 @@ internal static class Program
             try
             {
                 Directory.Delete(mtDeadDir, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Временная папка не критична для теста.
+            }
+        }
+
+        // 25.12.2026: серверы, не прошедшие первую проверку, в рабочий список не входят,
+        // а лежат в отдельном скрытом списке и перепроверяются скрыто.
+        var hiddenDir = Path.Combine(Path.GetTempPath(), "vienlink-selftest-hidden-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(hiddenDir);
+        try
+        {
+            HiddenNodeStore.PathOverride = Path.Combine(hiddenDir, "nodes-hidden.json");
+            HiddenNodeStore.NowOverride = now;
+            var hiddenNode = LinkParser.Parse(
+                "vless://11111111-2222-3333-4444-555555555555@hidden.example:443?security=tls&sni=example.com#hidden",
+                "test");
+            Check(hiddenNode is not null, "скрытые: тестовый сервер разобран");
+            hiddenNode!.Status = NodeStatus.Dead;
+            hiddenNode.FailCount = NodeHealth.UnverifiedFailures;
+            HiddenNodeStore.Add(hiddenNode);
+            Check(HiddenNodeStore.Load().Count == 1,
+                "скрытые: сервер без успешной проверки хранится отдельно от рабочих");
+            var hiddenBatch = HiddenNodeStore.TakeForCheck(HiddenNodeStore.RecheckBatch);
+            Check(hiddenBatch.Count == 1 && hiddenBatch[0].Server == "hidden.example",
+                "скрытые: сервер попадает в скрытую перепроверку");
+            HiddenNodeStore.NowOverride = now.AddHours(HiddenNodeStore.RetentionHours + 1);
+            Check(HiddenNodeStore.Load().Count == 0,
+                "скрытые: запись старше срока удаляется");
+        }
+        finally
+        {
+            HiddenNodeStore.PathOverride = null;
+            HiddenNodeStore.NowOverride = null;
+            try
+            {
+                Directory.Delete(hiddenDir, recursive: true);
             }
             catch (IOException)
             {

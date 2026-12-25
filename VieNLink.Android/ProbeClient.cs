@@ -728,6 +728,31 @@ internal static class ProbeClient
     }
 
     /// <summary>
+    /// Скрытая перепроверка серверов, не прошедших первую проверку: в рабочий список
+    /// они не входят, проверяются отдельной партией в :probe (не трогая текущий VPN).
+    /// Открывшиеся возвращаются в рабочие, остальные остаются в скрытом списке до срока.
+    /// Возвращает null, если скрытых серверов нет.
+    /// </summary>
+    public static async Task<NodeTestSummary?> RunHiddenBatchAsync(
+        int max,
+        CancellationToken cancellationToken)
+    {
+        if (ProbeScheduler.IsProbeProcess())
+        {
+            return null;
+        }
+
+        var nodes = HiddenNodeStore.TakeForCheck(max);
+        if (nodes.Count == 0)
+        {
+            return null;
+        }
+
+        return await RunAsync(nodes, cancellationToken, progress: null, fullDomains: false)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Сервер с доступом к сервису, проверенный после указанного момента. Именно он годится
     /// для подключения: старый «рабочий» сервер мог уже умереть, а откат партии его не обновляет.
     /// </summary>
@@ -1416,16 +1441,67 @@ internal static class ProbeClient
         var rejectedResults = new List<ProbeResultNode>();
         List<RejectedNode>? rejectedItems = null;
 
+        List<RejectedNode>? hiddenItems = null;
+        var hiddenChanged = false;
+
+        // Результат скрытого сервера (не прошедшего первую проверку, в основном списке
+        // его нет): успех возвращает в рабочие, провал оставляет в скрытом списке.
+        void ApplyHidden(ProbeResultNode item)
+        {
+            hiddenItems ??= HiddenNodeStore.Load();
+            var hidden = hiddenItems.FirstOrDefault(candidate =>
+                candidate.Node.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase));
+            if (hidden is null)
+            {
+                return;
+            }
+
+            var node = hidden.Node;
+            node.Status = item.Status;
+            node.DelayMs = item.DelayMs;
+            node.CheckedAtUtc = item.CheckedAtUtc;
+            node.TriedAtUtc = item.TriedAtUtc ?? DateTime.UtcNow;
+            node.YoutubeOk = item.YoutubeOk;
+            node.TelegramOk = item.TelegramOk;
+            node.UniversalOk = item.UniversalOk;
+            node.DiscordOk = item.DiscordOk;
+            node.YoutubeDelayMs = item.YoutubeDelayMs;
+            node.TelegramDelayMs = item.TelegramDelayMs;
+            node.DiscordDelayMs = item.DiscordDelayMs;
+            node.GooglevideoOk = item.GooglevideoOk;
+            node.GooglevideoDelayMs = item.GooglevideoDelayMs;
+            node.OpenDomains = item.OpenDomains;
+            node.FailCount = item.FailCount;
+            hiddenChanged = true;
+
+            if (item.Status == NodeStatus.Working)
+            {
+                node.FailCount = 0;
+                node.LastSeenUtc = DateTime.UtcNow;
+                hiddenItems.Remove(hidden);
+                HiddenNodeStore.Save(hiddenItems);
+                hiddenChanged = false;
+                NodeStore.RestoreHidden(new[] { node });
+                AppLog.Write("probe", $"Из скрытых возвращён в рабочие: {node.Name}");
+            }
+            else
+            {
+                hidden.Node = node;
+                hidden.NodeData = RejectedNode.ToCached(node);
+                hidden.Reason = "скрытая перепроверка: не открылся";
+            }
+        }
+
         // Результат сервера, которого нет в основном списке: одиночная проверка отсева
         // через :probe. Успех возвращает в рабочие, провал оставляет в отсеве.
-        void ApplyRejected(ProbeResultNode item)
+        bool ApplyRejected(ProbeResultNode item)
         {
             rejectedItems ??= RejectedNodeStore.Load();
             var rejected = rejectedItems.FirstOrDefault(candidate =>
                 candidate.Node.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase));
             if (rejected is null)
             {
-                return;
+                return false;
             }
 
             var node = rejected.Node;
@@ -1461,6 +1537,8 @@ internal static class ProbeClient
                 RejectedNodeStore.Save(rejectedItems);
                 AppLog.Write("probe", $"Отсев: «{node.Name}» не открылся, оставлен");
             }
+
+            return true;
         }
 
         foreach (var item in result.Nodes)
@@ -1555,7 +1633,15 @@ internal static class ProbeClient
 
         foreach (var item in rejectedResults)
         {
-            ApplyRejected(item);
+            if (!ApplyRejected(item))
+            {
+                ApplyHidden(item);
+            }
+        }
+
+        if (hiddenChanged && hiddenItems is not null)
+        {
+            HiddenNodeStore.Save(hiddenItems);
         }
 
         var removed = NodeStore.DropDeadNodes(result.Nodes

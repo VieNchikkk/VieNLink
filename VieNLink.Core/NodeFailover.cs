@@ -225,9 +225,43 @@ internal static class NodeFailover
         bool preferTelegram = false,
         Func<ProxyNode, bool>? filter = null)
     {
+        return Order(
+            nodes.Where(node => NodeAvailability.IsUsable(
+                node, NetworkProfile.WorkingRecheckMinutes, onlyMine, nowUtc)),
+            service, nowUtc, onlyMine, failedFamily, preferTelegram, filter);
+    }
+
+    /// <summary>
+    /// То же, что <see cref="Rank"/>, но для серверов, которые показывают счётчики
+    /// (<see cref="NodeAvailability.IsCountable"/>): проверка могла быть дольше окна
+    /// свежести, но сервер по-прежнему показан рабочим в шапке. Нужно кнопке
+    /// «Сменить сервер»: иначе при 92 рабочих в шапке она отвечала «нет проверенных
+    /// серверов» (жалоба 25.12.2026). Живость всё равно подтвердит health-check.
+    /// </summary>
+    public static List<ProxyNode> RankCountable(
+        IEnumerable<ProxyNode> nodes,
+        string? service,
+        DateTime nowUtc,
+        bool onlyMine,
+        string? failedFamily = null,
+        bool preferTelegram = false,
+        Func<ProxyNode, bool>? filter = null)
+    {
+        return Order(
+            nodes.Where(node => NodeAvailability.IsCountable(node, onlyMine, nowUtc)),
+            service, nowUtc, onlyMine, failedFamily, preferTelegram, filter);
+    }
+
+    private static List<ProxyNode> Order(
+        IEnumerable<ProxyNode> nodes,
+        string? service,
+        DateTime nowUtc,
+        bool onlyMine,
+        string? failedFamily,
+        bool preferTelegram,
+        Func<ProxyNode, bool>? filter)
+    {
         return nodes
-            .Where(node => NodeAvailability.IsUsable(
-                node, NetworkProfile.WorkingRecheckMinutes, onlyMine, nowUtc))
             .Where(node => filter is null || filter(node))
             .OrderByDescending(node => service is not null &&
                                        NodeAvailability.OpenedFor(node, service))

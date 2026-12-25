@@ -138,18 +138,43 @@ internal static class Maintenance
                 return;
             }
 
-            // Экран погашен: не будим сеть и не запускаем фоновые проверки серверов.
-            // Лёгкая чистка логов уже сделана выше, следующий будильник поставит
-            // MaintenanceReceiver. Тяжёлые работы (источники, MTProto, прогон партий)
-            // выполнятся, когда экран включён (будильник или такт планировщика).
+            // Экран погашен: тяжёлые работы (обновление источников, MTProto, автопоиск,
+            // тестовый VPN отсева, добор квот) не запускаем, но лёгкую перепроверку
+            // рабочих делаем — иначе за ночь кэш устаревает и на входе в приложение
+            // счётчики показывают уже мёртвые серверы (жалоба 25.12.2026).
+            // При энергосбережении не проверяем: пользователь сам просит экономить.
             var power = (Android.OS.PowerManager?)Application.Context.GetSystemService(Context.PowerService);
+            var powerSave = power?.IsPowerSaveMode == true;
             if (power is not null && !power.IsInteractive)
             {
-                AppLog.Write("maintenance", "Экран погашен — фоновое обслуживание ограничено");
+                var androidSettings = AndroidSettingsStore.Current;
+                var settingsForRecheck = NodeStore.Settings;
+                if (!powerSave && androidSettings.AutoProbe && settingsForRecheck.IdleTestEnabled &&
+                    !TunnelService.IsBypassMode && !ProbeClient.IsPaused && !ProbeClient.IsManualRun &&
+                    NodeStore.Nodes.Count > 0)
+                {
+                    try
+                    {
+                        var recheck = await ProbeClient
+                            .RunBatchAsync(ProbeProfile.RecheckBatch, cancellationToken, workingOnly: true)
+                            .ConfigureAwait(false);
+                        AppLog.Write("maintenance",
+                            recheck.Tested > 0
+                                ? $"Экран погашен — перепроверка рабочих: {recheck.Tested}, живых {recheck.Working}"
+                                : $"Экран погашен — фоновое обслуживание ограничено ({recheck.Error ?? "проверять нечего"})");
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        AppLog.Write("maintenance", "Фоновая перепроверка рабочих не удалась", exception);
+                    }
+                }
+                else
+                {
+                    AppLog.Write("maintenance", "Экран погашен — фоновое обслуживание ограничено");
+                }
+
                 return;
             }
-
-            var powerSave = power?.IsPowerSaveMode == true;
 
             // База параметров обхода: раз в сутки подтягиваем обновлённую из репозитория,
             // чтобы новые операторы появлялись без выпуска версии. Ошибки не мешают работе.

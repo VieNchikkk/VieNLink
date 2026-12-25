@@ -404,6 +404,36 @@ internal static class NodeStore
     }
 
     /// <summary>
+    /// Возвращает сервер из скрытого списка в рабочие (успешная скрытая перепроверка).
+    /// В рабочих он появляется только после подтверждённой проверки; негативный кэш
+    /// с него снимается, чтобы следующий сбор источников его не отбрасывал.
+    /// </summary>
+    public static bool RestoreHidden(IEnumerable<ProxyNode> nodes)
+    {
+        var working = nodes.Where(node => node.Status == NodeStatus.Working).ToList();
+        if (working.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var node in working)
+        {
+            NodeNegativeCache.Forget(node);
+        }
+
+        Merge(working);
+
+        var ids = working.Select(node => node.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        HiddenNodeStore.Remove(ids);
+        var present = _snapshot
+            .Where(node => ids.Contains(node.Id))
+            .Select(node => node.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        SaveNodes(force: true);
+        return present.Count == working.Count;
+    }
+
+    /// <summary>
     /// Счётчики для шапки и экрана «Серверы» без копирования всего списка: шапка обновляется
     /// каждые несколько секунд, и полный Snapshot из 12 000 серверов на каждый тик давал бы
     /// лишние аллокации и давление на сборщик мусора.
@@ -1568,11 +1598,21 @@ internal static class NodeStore
             }
 
             // Рабочие серверы, которые перестали работать, не теряем: кладём в отсев
-            // для ручной перепроверки. Непроверенный мусор просто удаляется.
-            foreach (var node in tested.Where(node =>
-                         node.Status == NodeStatus.Dead && NodeAvailability.HasSuccess(node)))
+            // для ручной перепроверки. Непроверенные, провалившиеся при первой проверке
+            // ядром, в рабочий список не вносим, а кладём в отдельный скрытый список:
+            // их перепроверяет :probe в фоне, и только успех возвращает сервер в рабочие
+            // (требование владельца 25.12.2026). TCP-отсев (negativeCache=false) — явно
+            // мёртвый адрес, его в скрытые не берём.
+            foreach (var node in tested.Where(node => node.Status == NodeStatus.Dead))
             {
-                RejectedNodeStore.Add(node, RejectedNode.Describe(node));
+                if (NodeAvailability.HasSuccess(node))
+                {
+                    RejectedNodeStore.Add(node, RejectedNode.Describe(node));
+                }
+                else if (negativeCache)
+                {
+                    HiddenNodeStore.Add(node, "не прошёл первую проверку");
+                }
             }
 
             removed = Nodes.RemoveAll(node => dead.Contains(node.Id));
@@ -1989,24 +2029,31 @@ internal static class NodeStore
             }
         }
 
-        var ordered = OrderForConfig(_snapshot);
-        if (Settings.ConnectOnlyVerified)
-        {
-            ordered = ordered.Where(NodeAvailability.HasSuccess).ToList();
-        }
-
+        // В конфиг туннеля попадают только проверенные рабочие серверы: непроверенные
+        // и провалившиеся в списке рабочих не участвуют (их проверяет :probe скрыто).
+        // Раньше сюда шли все не-Dead, включая непроверенные, — один битый outbound
+        // валил запуск всего ядра (decode key: illegal base64), а в селекторе
+        // оказывались серверы, которые никто не проверял (25.12.2026).
+        var ordered = OrderForConfig(_snapshot)
+            .Where(node => node.Status == NodeStatus.Working && node.FailCount <= 0)
+            .ToList();
         if (Settings.ConnectOnlyMine)
         {
             ordered = ordered.Where(node => node.IsMine).ToList();
         }
 
+        if (selected is not null && selected.Status == NodeStatus.Working &&
+            ordered.All(node => node.Id != selected.Id) &&
+            (!Settings.ConnectOnlyMine || selected.IsMine))
+        {
+            ordered.Insert(0, selected);
+        }
+
         if (ordered.Count == 0)
         {
             error = Settings.ConnectOnlyMine
-                ? "Нет серверов в личных подписках: добавьте свою подписку или выключите «Только мои»"
-                : Settings.ConnectOnlyVerified
-                    ? "Нет проверенных серверов: обновите источники и нажмите «Проверить»"
-                    : "Список серверов пуст: обновите источники";
+                ? "Нет рабочих серверов в личных подписках: добавьте свою подписку или выключите «Только мои»"
+                : "Нет проверенных рабочих серверов: обновите источники и нажмите «Проверить»";
             return null;
         }
 
