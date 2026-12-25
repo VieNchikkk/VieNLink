@@ -2034,8 +2034,11 @@ internal static class NodeStore
         // Раньше сюда шли все не-Dead, включая непроверенные, — один битый outbound
         // валил запуск всего ядра (decode key: illegal base64), а в селекторе
         // оказывались серверы, которые никто не проверял (25.12.2026).
+        // Заодно отбрасываем серверы с заведомо невалидным outbound'ом (мусорный ключ
+        // Shadowsocks 2022 / Reality из старого кэша): они не должны занимать места лимита.
         var ordered = OrderForConfig(_snapshot)
-            .Where(node => node.Status == NodeStatus.Working && node.FailCount <= 0)
+            .Where(node => node.Status == NodeStatus.Working && node.FailCount <= 0 &&
+                           LinkParser.TryNormalizeOutbound(node.OutboundJson, out _))
             .ToList();
         if (Settings.ConnectOnlyMine)
         {
@@ -2043,6 +2046,7 @@ internal static class NodeStore
         }
 
         if (selected is not null && selected.Status == NodeStatus.Working &&
+            LinkParser.TryNormalizeOutbound(selected.OutboundJson, out _) &&
             ordered.All(node => node.Id != selected.Id) &&
             (!Settings.ConnectOnlyMine || selected.IsMine))
         {
@@ -2066,6 +2070,7 @@ internal static class NodeStore
 
         // Выбранный сервер обязан попасть в конфиг, даже если рейтинг вытеснил его за лимит.
         if (selected is not null && candidates.All(node => node.Id != selected.Id) &&
+            LinkParser.TryNormalizeOutbound(selected.OutboundJson, out _) &&
             (!Settings.ConnectOnlyVerified || NodeAvailability.HasSuccess(selected)) &&
             (!Settings.ConnectOnlyMine || selected.IsMine))
         {
@@ -2080,16 +2085,14 @@ internal static class NodeStore
         settings.AppRouteMode = AppRouteMode.All;
         settings.AppList = string.Empty;
 
-        var defaultTag = selected is not null && candidates.Contains(selected)
-            ? selected.Tag
-            : candidates[0].Tag;
-
-        try
+        string BuildConfig(List<ProxyNode> list)
         {
-            error = null;
+            var tag = selected is not null && list.Any(node => node.Id == selected.Id)
+                ? selected.Tag
+                : list[0].Tag;
             return SingBoxConfigBuilder.Build(
-                candidates,
-                defaultTag,
+                list,
+                tag,
                 CoreRuntime.MixedPort,
                 CoreRuntime.ApiPort,
                 CoreRuntime.ApiSecret,
@@ -2101,10 +2104,110 @@ internal static class NodeStore
                 dnsThroughProxy: false,
                 explicitDns: true);
         }
+
+        try
+        {
+            error = null;
+            var config = BuildConfig(candidates);
+            if (CoreAcceptsConfig(config))
+            {
+                return config;
+            }
+
+            // На ПК при отказе sing-box конфиг делят пополам и выбрасывают несовместимые
+            // серверы (ProxyManager.FilterBrokenNodesAsync). На Android такой страховки
+            // не было: один сервер, который ядро не принимает (не только ключ — любой
+            // неподдерживаемый outbound), ронял запуск VPN целиком.
+            AppLog.Write("android", "Конфиг не прошёл проверку ядра — исключаю несовместимые серверы");
+            candidates = FilterIncompatible(candidates, settings);
+            if (candidates.Count == 0)
+            {
+                error = "Ядро не принимает ни один сервер из списка: обновите источники и проверьте серверы";
+                return null;
+            }
+
+            return BuildConfig(candidates);
+        }
         catch (InvalidOperationException exception)
         {
             error = exception.Message;
             return null;
         }
+    }
+
+    /// <summary>Принимает ли ядро конфиг целиком (тот же Libbox.CheckConfig, что в TunnelService).</summary>
+    private static bool CoreAcceptsConfig(string configJson)
+    {
+        try
+        {
+            Libbox.Libbox.CheckConfig(configJson);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("android", "Проверка конфига ядром: " + exception.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Ищет серверы, из-за которых sing-box не принимает конфиг, делением списка пополам —
+    /// копия <c>ProxyManager.FilterBrokenNodesAsync</c> для Android (телефон и ТВ).
+    /// Вызывается только когда обычный конфиг уже не прошёл проверку.
+    /// </summary>
+    private static List<ProxyNode> FilterIncompatible(List<ProxyNode> candidates, AppSettings settings)
+    {
+        var result = new List<ProxyNode>(candidates.Count);
+        var queue = new Queue<List<ProxyNode>>();
+        queue.Enqueue(candidates);
+        var checks = 0;
+        while (queue.Count > 0 && checks < 80)
+        {
+            var batch = queue.Dequeue();
+            if (batch.Count == 0)
+            {
+                continue;
+            }
+
+            string json;
+            try
+            {
+                json = SingBoxConfigBuilder.Build(
+                    batch,
+                    batch[0].Tag,
+                    CoreRuntime.MixedPort,
+                    CoreRuntime.ApiPort,
+                    CoreRuntime.ApiSecret,
+                    settings,
+                    dnsThroughProxy: false,
+                    explicitDns: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // В партии не осталось ни одного валидного outbound'а.
+                continue;
+            }
+
+            checks++;
+            if (CoreAcceptsConfig(json))
+            {
+                result.AddRange(batch);
+                continue;
+            }
+
+            if (batch.Count == 1)
+            {
+                AppLog.Write("android", "Сервер исключён из конфига: " + batch[0].Name);
+                continue;
+            }
+
+            var half = batch.Count / 2;
+            queue.Enqueue(batch.Take(half).ToList());
+            queue.Enqueue(batch.Skip(half).ToList());
+        }
+
+        AppLog.Write("android",
+            $"Проверок конфига: {checks}, осталось серверов {result.Count} из {candidates.Count}");
+        return result;
     }
 }

@@ -2572,6 +2572,101 @@ internal static class Program
         Check(ss2022UrlNode is not null && ss2022Password == ss2022Raw,
             "ss 2022: URL-safe ключ приводится к каноническому base64");
 
+        // 25.12.2026, Android: старый кэш хранил готовый OutboundJson с ключом SS 2022
+        // в base64url без padding (или Reality public_key с '='), и sing-box падал
+        // «decode key: illegal base64 data at input byte 43», роняя весь туннель.
+        var ss2022BadJson = "{\"type\":\"shadowsocks\",\"tag\":\"nssbad\",\"server\":\"example.net\",\"server_port\":443," +
+                            "\"method\":\"2022-blake3-aes-256-gcm\",\"password\":\"" + ss2022UrlSafe + "\"}";
+        Check(LinkParser.TryNormalizeOutbound(ss2022BadJson, out var ss2022Normalized) &&
+              System.Text.Json.JsonDocument.Parse(ss2022Normalized).RootElement
+                  .GetProperty("password").GetString() == ss2022Raw,
+            "ss 2022: готовый OutboundJson с ключом без padding нормализуется к каноническому base64");
+        var ss2022GarbageJson = ss2022BadJson.Replace(ss2022UrlSafe, "not-a-key");
+        Check(!LinkParser.TryNormalizeOutbound(ss2022GarbageJson, out _),
+            "ss 2022: готовый OutboundJson с мусорным ключом отбрасывается");
+
+        var realityKeyRaw = Convert.ToBase64String(Enumerable.Repeat((byte)0xAB, 32).ToArray());
+        var realityKeyNoPad = realityKeyRaw.TrimEnd('=');
+        var realityBadJson = "{\"type\":\"vless\",\"tag\":\"nrelbad\",\"server\":\"1.2.3.4\",\"server_port\":443," +
+                             "\"uuid\":\"11111111-2222-3333-4444-555555555555\",\"tls\":{\"enabled\":true," +
+                             "\"server_name\":\"www.microsoft.com\",\"reality\":{\"enabled\":true,\"public_key\":\"" +
+                             realityKeyRaw + "\"}}}";
+        Check(LinkParser.TryNormalizeOutbound(realityBadJson, out var realityNormalized) &&
+              realityNormalized.Contains("\"public_key\":\"" + realityKeyNoPad + "\"", StringComparison.Ordinal),
+            "reality: готовый OutboundJson с '=' в public_key нормализуется к base64url без padding");
+        Check(!LinkParser.TryNormalizeOutbound(realityBadJson.Replace(realityKeyRaw, "bad-key"), out _),
+            "reality: готовый OutboundJson с мусорным public_key отбрасывается");
+
+        var goodForConfig = LinkParser.Parse(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws&path=%2Fws#Good", "test");
+        var badForConfig = LinkParser.Parse(
+            "ss://2022-blake3-aes-256-gcm:" + ss2022UrlSafe + "@example.net:443#BadInCache", "test");
+        Check(goodForConfig is not null && badForConfig is not null, "конфиг: тестовые серверы разобрались");
+        if (goodForConfig is not null && badForConfig is not null)
+        {
+            // Битый ключ (как у записи из старого кэша): сервер в конфиг не попадает,
+            // а остальные серверы остаются в selector и конфиг собирается.
+            badForConfig.OutboundJson = ss2022GarbageJson;
+            var mixedConfig = SingBoxConfigBuilder.Build(
+                new[] { badForConfig, goodForConfig }, badForConfig.Tag, 20800, 20801, "s", new AppSettings());
+            Check(mixedConfig.Contains(goodForConfig.Tag, StringComparison.Ordinal) &&
+                  !mixedConfig.Contains("nssbad", StringComparison.Ordinal),
+                "конфиг: битый outbound не попадает в конфиг и не валит остальные серверы");
+        }
+
+        // Старый кэш (схема 3) с тем же битым ключом в готовом OutboundJson: при загрузке
+        // запись переразбирается из RawLink и нормализуется, а не валит ядро.
+        var legacyCachePath = Path.Combine(Path.GetTempPath(),
+            "vienlink-cache-legacy-" + Guid.NewGuid().ToString("N")[..8] + ".json");
+        try
+        {
+            var legacyRawLink = "ss://2022-blake3-aes-256-gcm:" + ss2022UrlSafe + "@example.net:443#Legacy";
+            JsonFileStore.WriteCompact(legacyCachePath, new NodeCache
+            {
+                SchemaVersion = 3,
+                SavedAtUtc = DateTime.UtcNow,
+                Items = new List<CachedNode>
+                {
+                    new()
+                    {
+                        RawLink = legacyRawLink,
+                        SourceName = "test",
+                        Protocol = "shadowsocks",
+                        Name = "Legacy",
+                        Server = "example.net",
+                        Port = 443,
+                        Tag = "nlegacy",
+                        Identity = "legacy",
+                        OutboundJson = ss2022BadJson,
+                        Status = NodeStatus.Working,
+                        DelayMs = 50,
+                        UniversalOk = true,
+                        CheckedAtUtc = DateTime.UtcNow,
+                        LastSeenUtc = DateTime.UtcNow,
+                    },
+                },
+            });
+            var legacyBack = NodeSourceService.LoadCache(out var legacyDropped, out _, null, legacyCachePath);
+            var legacyPassword = legacyBack.Count == 1
+                ? System.Text.Json.JsonDocument.Parse(legacyBack[0].OutboundJson).RootElement
+                    .GetProperty("password").GetString()
+                : null;
+            Check(legacyBack.Count == 1 && legacyDropped == 0 && legacyPassword == ss2022Raw,
+                "кэш: старая запись с ключом SS 2022 без padding переразбирается в канонический base64");
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(legacyCachePath);
+                File.Delete(legacyCachePath + ".bak");
+            }
+            catch (Exception)
+            {
+                // Временный файл удалится позже.
+            }
+        }
+
         var vmessJson = "{\"v\":\"2\",\"ps\":\"VM\",\"add\":\"example.com\",\"port\":\"443\",\"id\":\"11111111-2222-3333-4444-555555555555\",\"aid\":\"0\",\"scy\":\"auto\",\"net\":\"ws\",\"type\":\"none\",\"host\":\"a.example.com\",\"path\":\"/x\",\"tls\":\"tls\",\"sni\":\"a.example.com\"}";
         var vmess = LinkParser.Parse("vmess://" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(vmessJson)), "test");
         Check(vmess is { Protocol: "vmess", Port: 443 }, "vmess: разбор");

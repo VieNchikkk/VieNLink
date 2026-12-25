@@ -1460,13 +1460,36 @@ internal static class NodeSourceService
             }
 
             // Новый кэш хранит разобранный сервер: холодный старт не тратит время на разбор
-            // и хеширование каждой ссылки. Старый кэш читается прежним путём.
-            ProxyNode? node;
-            if (!string.IsNullOrWhiteSpace(item.OutboundJson) &&
-                !string.IsNullOrWhiteSpace(item.Tag) &&
-                !string.IsNullOrWhiteSpace(item.Identity) &&
-                !string.IsNullOrWhiteSpace(item.Server) &&
-                item.Port is > 0 and <= 65535)
+            // и хеширование каждой ссылки. Старый кэш (схема < 4) переразбирается из RawLink:
+            // исправления парсера не действуют на готовый OutboundJson старых записей, а один
+            // битый ключ валит запуск всего ядра («decode key: illegal base64 data»).
+            // Готовый OutboundJson всё равно проверяем и нормализуем (или переразбираем ссылку).
+            ProxyNode? ParseFromRaw()
+            {
+                var parsed = LinkParser.Parse(item.RawLink, item.SourceName)
+                             ?? SubscriptionParser.Parse(item.RawLink, item.SourceName).FirstOrDefault();
+                if (parsed is null)
+                {
+                    return null;
+                }
+
+                if (!LinkParser.TryNormalizeOutbound(parsed.OutboundJson, out var normalizedFromRaw))
+                {
+                    return null;
+                }
+
+                parsed.OutboundJson = normalizedFromRaw;
+                return parsed;
+            }
+
+            ProxyNode? node = null;
+            var hasReadyFields = !string.IsNullOrWhiteSpace(item.OutboundJson) &&
+                                 !string.IsNullOrWhiteSpace(item.Tag) &&
+                                 !string.IsNullOrWhiteSpace(item.Identity) &&
+                                 !string.IsNullOrWhiteSpace(item.Server) &&
+                                 item.Port is > 0 and <= 65535;
+            if (cache.SchemaVersion >= SchemaVersions.NodeCache && hasReadyFields &&
+                LinkParser.TryNormalizeOutbound(item.OutboundJson, out var normalizedOutbound))
             {
                 node = new ProxyNode
                 {
@@ -1477,16 +1500,33 @@ internal static class NodeSourceService
                     Port = item.Port,
                     Tag = item.Tag,
                     Identity = item.Identity,
-                    OutboundJson = item.OutboundJson,
+                    OutboundJson = normalizedOutbound,
                     AllowInsecure = item.AllowInsecure,
                     SourceName = item.SourceName,
                 };
             }
-            else
+
+            if (node is null && !string.IsNullOrWhiteSpace(item.RawLink))
             {
-                // Обычные ссылки разбирает LinkParser; sing-box JSON-серверы — SubscriptionParser.
-                node = LinkParser.Parse(item.RawLink, item.SourceName)
-                       ?? SubscriptionParser.Parse(item.RawLink, item.SourceName).FirstOrDefault();
+                node = ParseFromRaw();
+            }
+
+            if (node is null && hasReadyFields &&
+                LinkParser.TryNormalizeOutbound(item.OutboundJson, out var normalizedReady))
+            {
+                node = new ProxyNode
+                {
+                    RawLink = item.RawLink,
+                    Protocol = item.Protocol,
+                    Name = string.IsNullOrWhiteSpace(item.Name) ? item.Server : item.Name,
+                    Server = item.Server,
+                    Port = item.Port,
+                    Tag = item.Tag,
+                    Identity = item.Identity,
+                    OutboundJson = normalizedReady,
+                    AllowInsecure = item.AllowInsecure,
+                    SourceName = item.SourceName,
+                };
             }
 
             if (node is null)

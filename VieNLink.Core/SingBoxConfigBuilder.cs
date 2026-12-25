@@ -33,16 +33,39 @@ internal static class SingBoxConfigBuilder
         bool dnsThroughProxy = false,
         bool explicitDns = false)
     {
-        var included = new List<ProxyNode>(nodes.Count);
+        var included = new List<(ProxyNode Node, JsonObject Outbound)>(nodes.Count);
         var seenTags = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in nodes)
         {
-            if (string.IsNullOrWhiteSpace(node.OutboundJson) || !seenTags.Add(node.Tag))
+            if (string.IsNullOrWhiteSpace(node.OutboundJson) || seenTags.Contains(node.Tag))
             {
                 continue;
             }
 
-            included.Add(node);
+            // Один битый ключ (Shadowsocks 2022, Reality public_key) не должен валить весь
+            // конфиг и selector: такой сервер в конфиг не попадает, остальные работают.
+            if (!LinkParser.TryNormalizeOutbound(node.OutboundJson, out var normalizedOutbound))
+            {
+                continue;
+            }
+
+            JsonObject? outbound;
+            try
+            {
+                outbound = JsonNode.Parse(normalizedOutbound) as JsonObject;
+            }
+            catch (JsonException)
+            {
+                outbound = null;
+            }
+
+            if (outbound is null)
+            {
+                continue;
+            }
+
+            seenTags.Add(node.Tag);
+            included.Add((node, outbound));
         }
 
         if (included.Count == 0)
@@ -50,7 +73,7 @@ internal static class SingBoxConfigBuilder
             throw new InvalidOperationException("Нет серверов для запуска прокси");
         }
 
-        var tags = included.Select(n => n.Tag).ToList();
+        var tags = included.Select(item => item.Node.Tag).ToList();
         var defaultTag = !string.IsNullOrWhiteSpace(selectedTag) && tags.Contains(selectedTag) ? selectedTag : tags[0];
 
         var outbounds = new JsonArray
@@ -64,13 +87,8 @@ internal static class SingBoxConfigBuilder
             },
         };
 
-        foreach (var node in included)
+        foreach (var (_, outbound) in included)
         {
-            if (JsonNode.Parse(node.OutboundJson) is not JsonObject outbound)
-            {
-                continue;
-            }
-
             // Маскировка SNI: серверам Reality/TLS без собственного server_name подставляем домен из настроек,
             // чтобы вручную не прописывать sni= в каждой ссылке.
             if (!string.IsNullOrWhiteSpace(settings.DefaultSni) &&

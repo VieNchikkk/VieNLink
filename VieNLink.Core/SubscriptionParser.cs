@@ -266,6 +266,13 @@ internal static class SubscriptionParser
                     clone["tag"]?.ToString() ?? serverText + ":" + port);
                 // Идентичность не должна зависеть от поля tag (оно пересоздаётся иначе сервер «меняет» Id).
                 clone.Remove("tag");
+                // Готовая JSON-подписка не проходит через LinkParser.Parse: битый ключ
+                // Shadowsocks 2022 или Reality public_key с '=' отсюда тоже валил ядро.
+                if (!LinkParser.TryNormalizeOutboundObject(clone))
+                {
+                    return null;
+                }
+
                 var identity = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(clone.ToJsonString())))[..20];
                 var tag = "n" + identity[..10];
                 clone["tag"] = tag;

@@ -417,6 +417,126 @@ internal static class LinkParser
         }
     }
 
+    /// <summary>
+    /// Проверяет и при необходимости нормализует готовый outbound (из кэша, JSON-подписки,
+    /// отсева) к виду, который примет sing-box: ключ Shadowsocks 2022 — канонический base64,
+    /// Reality public_key — base64url без '=', short_id — hex, отпечаток uTLS — известный.
+    /// Если менять ничего не нужно, возвращает исходную строку (Id сервера не меняется).
+    /// false — outbound заведомо невалиден (например, мусорный ключ SS 2022), такой сервер
+    /// в конфиг не пускаем: иначе один битый ключ валит запуск всего ядра
+    /// («decode key: illegal base64 data»).
+    /// </summary>
+    internal static bool TryNormalizeOutbound(string? outboundJson, out string normalized)
+    {
+        normalized = outboundJson ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(outboundJson))
+        {
+            return false;
+        }
+
+        JsonObject? outbound;
+        try
+        {
+            outbound = JsonNode.Parse(outboundJson) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (outbound is null || !NormalizeOutboundObject(outbound, out var changed))
+        {
+            return false;
+        }
+
+        if (changed)
+        {
+            normalized = outbound.ToJsonString();
+        }
+
+        return true;
+    }
+
+    /// <summary>То же для уже разобранного объекта (JSON-подписки): правит поля на месте.</summary>
+    internal static bool TryNormalizeOutboundObject(JsonObject outbound) =>
+        NormalizeOutboundObject(outbound, out _);
+
+    private static bool NormalizeOutboundObject(JsonObject outbound, out bool changed)
+    {
+        changed = false;
+        var type = ReadJsonString(outbound["type"])?.ToLowerInvariant() ?? string.Empty;
+        if (type == "shadowsocks")
+        {
+            var method = ReadJsonString(outbound["method"]);
+            if (string.IsNullOrWhiteSpace(method) || !SupportedShadowsocksMethods.Contains(method))
+            {
+                return false;
+            }
+
+            var password = ReadJsonString(outbound["password"]) ?? string.Empty;
+            if (!TryNormalizeShadowsocks2022Password(method, password, out var normalizedPassword))
+            {
+                return false;
+            }
+
+            if (!string.Equals(password, normalizedPassword, StringComparison.Ordinal))
+            {
+                outbound["password"] = normalizedPassword;
+                changed = true;
+            }
+        }
+
+        if (outbound["tls"] is not JsonObject tls)
+        {
+            return true;
+        }
+
+        if (tls["reality"] is JsonObject reality &&
+            reality["enabled"] is JsonValue realityEnabled &&
+            realityEnabled.TryGetValue<bool>(out var realityOn) && realityOn)
+        {
+            var publicKey = ReadJsonString(reality["public_key"]);
+            var normalizedKey = string.IsNullOrWhiteSpace(publicKey) ? null : NormalizeRealityPublicKey(publicKey);
+            if (normalizedKey is null)
+            {
+                return false;
+            }
+
+            if (!string.Equals(publicKey, normalizedKey, StringComparison.Ordinal))
+            {
+                reality["public_key"] = normalizedKey;
+                changed = true;
+            }
+
+            var shortId = ReadJsonString(reality["short_id"]);
+            if (!string.IsNullOrWhiteSpace(shortId) && !IsValidShortId(shortId))
+            {
+                return false;
+            }
+        }
+
+        if (tls["utls"] is JsonObject utls &&
+            utls["enabled"] is JsonValue utlsEnabled &&
+            utlsEnabled.TryGetValue<bool>(out var utlsOn) && utlsOn)
+        {
+            var fingerprint = ReadJsonString(utls["fingerprint"]);
+            if (!string.IsNullOrWhiteSpace(fingerprint))
+            {
+                var normalizedFingerprint = NormalizeFingerprint(fingerprint);
+                if (!string.Equals(fingerprint, normalizedFingerprint, StringComparison.Ordinal))
+                {
+                    utls["fingerprint"] = normalizedFingerprint;
+                    changed = true;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static string? ReadJsonString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
     private static ProxyNode? ParseHysteria2(string raw, string sourceName)
     {
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(uri.Host))

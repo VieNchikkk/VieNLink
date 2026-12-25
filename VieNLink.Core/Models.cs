@@ -818,8 +818,12 @@ internal static class SchemaVersions
     /// 2 — добавлены необязательные отметки UniversalOk/DiscordOk; старый кэш читается как есть.
     /// 3 — добавлены разобранные поля сервера (Protocol/Name/Server/Port/Tag/Identity/OutboundJson):
     /// новый кэш читается без повторного разбора ссылок, старый — прежним путём.
+    /// 4 — кэш переразбирается из RawLink: готовый OutboundJson старых записей хранил
+    ///     ненормализованные ключи (Shadowsocks 2022 без padding, Reality public_key с '='),
+    ///     из-за чего sing-box падал с «decode key: illegal base64 data» и один сервер валил
+    ///     запуск всего ядра Android (25.12.2026).
     /// </summary>
-    public const int NodeCache = 3;
+    public const int NodeCache = 4;
 
     public const int MtProtoCache = 1;
 }

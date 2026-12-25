@@ -3,6 +3,55 @@
 Обновлено: 25.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.69 (25.12.2026): Android — «сервер не подключён»: битый ключ из старого кэша
+  валил запуск всего ядра.** Жалобы владельца (телефон RMX5120, 1.4.68): «vienlink на
+  андройде не работает», «не подключается», «сервер не подключён». По logcat
+  (`VieNLinkLog`): `Libbox.CheckConfig` → `initialize outbound[28]: decode key: illegal
+  base64 data at input byte 43`, затем `Ошибка запуска ядра`, «Туннель остановлен»
+  (при этом приложение писало «VPN не поднят: другой VPN занимает подключение» — это
+  ложный вывод из общей ветки ошибки, TUN просто не создавался). Причина: `LoadCache`
+  при `SchemaVersion >= 3` брал готовый `OutboundJson` без переразбора, поэтому
+  исправления парсера 1.4.68 (SS 2022 → канонический base64, Reality `public_key`
+  без `=`) не действовали на старые записи `nodes.json`/`nodes-working.json`; один
+  битый рабочий сервер валил весь конфиг. Исправления:
+  - Core `LinkParser`: `TryNormalizeOutbound` / `TryNormalizeOutboundObject` —
+    проверка/нормализация готового outbound (SS 2022: 16/32 байта, multi-user
+    `ключ:ключ`, URL-safe/без padding → канонический base64; Reality: `public_key`
+    43 символа base64url, `short_id` hex чётной длины ≤16; uTLS fingerprint →
+    известный или `chrome`). Если менять нечего — исходная строка не меняется
+    (Id/кэш стабильны). Мусорный ключ → `false`.
+  - Core `SubscriptionParser.FromJsonOutbound`: нормализация JSON-подписок до
+    вычисления `Identity` (раньше JSON-подписка с битым ключом шла в конфиг как есть).
+  - Core `SchemaVersions.NodeCache` = 4; `NodeSourceService.LoadCache`: кэш старой
+    схемы переразбирается из `RawLink`; готовый `OutboundJson` любой схемы проходит
+    `TryNormalizeOutbound`, при отказе — переразбор из ссылки, при неудаче запись
+    отбрасывается (`dropped`). Касается ПК, Android и ТВ.
+  - Core `RejectedNode.FromCached` (отсев и скрытый список): `OutboundJson` из файла
+    берётся только если валиден, иначе остаётся заново разобранный из `RawLink`.
+  - Core `SingBoxConfigBuilder.Build`: outbound'ы отбираются через
+    `TryNormalizeOutbound` + разбор JSON до построения selector; битые не попадают ни
+    в `outbounds`, ни в `selector`. Это же закрывает пробное ядро и партии проверки.
+  - Android `NodeStore.BuildTunnelConfig`: фильтр невалидных outbound'ов до лимита;
+    проверка собранного конфига `Libbox.CheckConfig`; при отказе `FilterIncompatible`
+    делит список пополам (до 80 проверок) и оставляет принятые серверы — копия
+    `ProxyManager.FilterBrokenNodesAsync` для Android (телефон и ТВ).
+  - SelfTest `parsers`: тесты нормализации/отбрасывания SS 2022 и Reality в готовом
+    `OutboundJson`, сборки конфига с битым сервером, переразбора старого кэша схемы 3.
+    `parsers`, `statuslogic`, `checkconfigs` — «всё в порядке»; сборка Android Debug и
+    Windows — 0 ошибок.
+  - Грабли сборки (25.12.2026): `publish-installer.ps1` и `publish-android.ps1` нельзя
+    запускать параллельно — оба в конце вызывают `clean.ps1` и чистят общие
+    `VieNLink\bin`, `VieNLink\obj`, `VieNLink.Core\bin`. Windows-публикация собрала
+    single-file exe без `VieNLink.Core.dll`, и установленная 1.4.69 падала с
+    `FileNotFoundException: VieNLink.Core, Version=1.4.69.0`; пересобрано
+    последовательно, релизы собирать строго по одному. Добавлено в `AGENTS.md`
+    («Грабли»).
+  - Проверка на телефоне RMX5120 (1.4.69): после `adb install -r` приложение само
+    подняло туннель — `шаг 2: конфиг проверен`, `TUN поднят`, `Ядро запущено,
+    состояние: Running`, ошибок `decode key` нет; фоновая автопроверка отсева идёт.
+  - Дальше: установка пересобранного Windows-релиза на ПК, публикация релизов,
+    чистка старых.
+
 - **1.4.68 (25.12.2026): звёзды — качество сервера; фоновая перепроверка рабочих;
   скрытый список непрошедших первую проверку.** Жалобы владельца (телефон RMX5120,
   1.4.67): (1) выбран Telegram, подключился запасной сервер Discord/«Другие» (Telegram

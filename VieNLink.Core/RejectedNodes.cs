@@ -97,7 +97,21 @@ internal sealed class RejectedNode
         node.Name = string.IsNullOrWhiteSpace(data.Name) ? node.Name : data.Name;
         node.Tag = string.IsNullOrWhiteSpace(data.Tag) ? node.Tag : data.Tag;
         node.Identity = data.Identity;
-        node.OutboundJson = string.IsNullOrWhiteSpace(data.OutboundJson) ? node.OutboundJson : data.OutboundJson;
+        // Готовый OutboundJson из отсева/скрытого списка мог остаться от старой версии
+        // с ненормализованным ключом: берём его только если он валиден, иначе остаётся
+        // заново разобранный из RawLink.
+        if (!string.IsNullOrWhiteSpace(data.OutboundJson) &&
+            LinkParser.TryNormalizeOutbound(data.OutboundJson, out var normalizedOutbound))
+        {
+            node.OutboundJson = normalizedOutbound;
+        }
+
+        if (!LinkParser.TryNormalizeOutbound(node.OutboundJson, out var finalOutbound))
+        {
+            return null;
+        }
+
+        node.OutboundJson = finalOutbound;
         node.DelayMs = data.DelayMs;
         node.CheckedAtUtc = data.CheckedAtUtc;
         node.TriedAtUtc = data.TriedAtUtc;

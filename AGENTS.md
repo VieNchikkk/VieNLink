@@ -394,6 +394,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
   релизов с GitHub нужна переустановка.
 
 ## Грабли
+- **Не запускать `publish-installer.ps1` и `publish-android.ps1` параллельно.** Оба в конце
+  вызывают `clean.ps1`, который чистит общие `VieNLink\bin`, `VieNLink\obj`, `VieNLink.Core\bin`:
+  Windows-публикация теряет `VieNLink.Core.dll` (single-file exe собирается без неё) и
+  установленное приложение падает с `FileNotFoundException: VieNLink.Core, Version=…`
+  (подтверждено 25.12.2026 на 1.4.69). Собирать релизы строго последовательно.
 - sing-box не понимает BOM; `xhttp/splithttp` не поддерживается (нужен второй движок).
 - Без секции `dns` sing-box не разрешает доменные адреса серверов: в Android/libbox
   `local`-DNS отдаёт `empty result`, рабочие серверы с доменным адресом бракуются.
