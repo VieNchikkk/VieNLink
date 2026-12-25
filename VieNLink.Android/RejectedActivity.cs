@@ -911,15 +911,29 @@ public sealed class RejectedActivity : BaseActivity
         // DNS — явный UDP (77.88.8.8 + 1.1.1.1, ipv4_only), как в обычном VPN-подключении
         // (NodeStore.BuildConfig): через прокси DNS даёт «DNS query loopback» у серверов
         // с доменным адресом, поэтому такой сервер из отсева не мог подняться.
-        var config = SingBoxConfigBuilder.Build(
-            new[] { node },
-            node.Tag,
-            CoreRuntime.MixedPort,
-            CoreRuntime.ApiPort,
-            CoreRuntime.ApiSecret,
-            settings,
-            dnsThroughProxy: false,
-            explicitDns: true);
+        string config;
+        try
+        {
+            config = SingBoxConfigBuilder.Build(
+                new[] { node },
+                node.Tag,
+                CoreRuntime.MixedPort,
+                CoreRuntime.ApiPort,
+                CoreRuntime.ApiSecret,
+                settings,
+                dnsThroughProxy: false,
+                explicitDns: true);
+            // Сервер из отсева мог прийти из старого кэша: проверяем конфиг до запуска,
+            // чтобы не передавать службе заведомо отклонённый ядром конфиг.
+            Libbox.Libbox.CheckConfig(config);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("nodes", "Сервер из отсева несовместим с ядром", exception);
+            SetStatus("Сервер несовместим с ядром: " + exception.Message);
+            return;
+        }
+
         _pendingConfig = config;
         _pendingNode = node;
 

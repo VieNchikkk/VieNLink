@@ -106,7 +106,11 @@ internal sealed class RejectedNode
             node.OutboundJson = normalizedOutbound;
         }
 
-        if (!LinkParser.TryNormalizeOutbound(node.OutboundJson, out var finalOutbound))
+        // Выравниваем внутренний тег по итоговому Tag узла: в старых записях отсева
+        // OutboundJson мог отсутствовать или иметь прежний тег, и тогда в рабочем списке
+        // оказывались два узла с разными Tag, но одинаковым тегом внутри JSON —
+        // sing-box отклонял запуск всего ядра («duplicate outbound/endpoint tag»).
+        if (!LinkParser.TryNormalizeOutbound(node.OutboundJson, out var finalOutbound, node.Tag))
         {
             return null;
         }

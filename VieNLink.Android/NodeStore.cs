@@ -2126,7 +2126,20 @@ internal static class NodeStore
                 return null;
             }
 
-            return BuildConfig(candidates);
+            // После фильтрации обязательно проверяем итоговый конфиг ещё раз: раньше он
+            // возвращался без проверки, и ошибка, проявлявшаяся только при объединении
+            // партий (например, дубль тега outbound), снова роняла запуск ядра в службе
+            // («Не удалось запустить ядро»). Лучше честная ошибка здесь, чем запуск
+            // заведомо отклонённого ядра.
+            var filteredConfig = BuildConfig(candidates);
+            if (CoreAcceptsConfig(filteredConfig, out var filteredError))
+            {
+                return filteredConfig;
+            }
+
+            error = "Ядро не принимает собранный конфиг: " + filteredError;
+            AppLog.Write("android", "Итоговый конфиг после фильтрации не прошёл проверку: " + filteredError);
+            return null;
         }
         catch (InvalidOperationException exception)
         {
@@ -2136,26 +2149,32 @@ internal static class NodeStore
     }
 
     /// <summary>Принимает ли ядро конфиг целиком (тот же Libbox.CheckConfig, что в TunnelService).</summary>
-    private static bool CoreAcceptsConfig(string configJson)
+    private static bool CoreAcceptsConfig(string configJson, out string? error)
     {
         try
         {
             Libbox.Libbox.CheckConfig(configJson);
+            error = null;
             return true;
         }
         catch (Exception exception)
         {
+            error = exception.Message;
             AppLog.Write("android", "Проверка конфига ядром: " + exception.Message);
             return false;
         }
     }
 
+    private static bool CoreAcceptsConfig(string configJson) => CoreAcceptsConfig(configJson, out _);
+
     /// <summary>
     /// Ищет серверы, из-за которых sing-box не принимает конфиг, делением списка пополам —
     /// копия <c>ProxyManager.FilterBrokenNodesAsync</c> для Android (телефон и ТВ).
-    /// Вызывается только когда обычный конфиг уже не прошёл проверку.
+    /// Вызывается только когда обычный конфиг уже не прошёл проверку. Общая также для
+    /// пакетной проверки серверов (:probe/NodeTester): один несовместимый сервер не
+    /// должен валить всю партию.
     /// </summary>
-    private static List<ProxyNode> FilterIncompatible(List<ProxyNode> candidates, AppSettings settings)
+    internal static List<ProxyNode> FilterIncompatible(List<ProxyNode> candidates, AppSettings settings)
     {
         var result = new List<ProxyNode>(candidates.Count);
         var queue = new Queue<List<ProxyNode>>();

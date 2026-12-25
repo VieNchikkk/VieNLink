@@ -1,5 +1,49 @@
 ﻿# История изменений
 
+## 1.4.71 — Windows и Android, 26.12.2026
+
+- **Android: «Не удалось запустить ядро» — дубль внутреннего тега outbound.** Жалоба
+  владельца (телефон RMX5120, 1.4.70). По logcat: `TunnelService.StartCore` →
+  `Libbox.CheckConfig` → `decode config: duplicate outbound/endpoint tag: n0ADB0CAA33`.
+  Перед этим `NodeStore.BuildTunnelConfig`: `Проверок конфига: 13, осталось серверов
+  67 из 67` — `FilterIncompatible` принимал половины по отдельности, после их
+  объединения снова получался тот же дубль, а итоговый конфиг уходил в службу без
+  проверки. Причина: внутренний тег `"tag"` в `OutboundJson` мог разойтись с
+  `ProxyNode.Tag` (старые записи отсева/скрытого списка и кэша после восстановления),
+  поэтому два разных сервера с разными `Tag` получали одинаковый тег внутри JSON,
+  а `SingBoxConfigBuilder` дедуплицировал только по `node.Tag`.
+- **Core: тег outbound'а всегда равен тегу сервера.** `SingBoxConfigBuilder.Build`
+  выравнивает `outbound["tag"]` по `node.Tag`, пропускает пустые и зарезервированные
+  (`proxy`, `direct`) теги и дубли; selector и `default` используют те же фактические
+  теги. Если теги уже совпадали, JSON не меняется; при исправлении пишется строка
+  в журнал (`Конфиг: тег outbound'а выровнен…`). `LinkParser.TryNormalizeOutbound`
+  получил необязательный `tag` для выравнивания; применяется в
+  `RejectedNode.FromCached` (отсев/скрытый список) и `NodeSourceService.LoadCache`
+  (готовый `OutboundJson`).
+- **Android: надёжная проверка конфига на всех путях.** `NodeStore.BuildTunnelConfig`
+  после `FilterIncompatible` обязательно проверяет итоговый конфиг (`CoreAcceptsConfig`)
+  и не возвращает заведомо отклонённый; текст ошибки показывается пользователю вместо
+  падения в службе. `FilterIncompatible` общий для `NodeStore`, `NodeTester` и
+  `ProbeService`: пакетная проверка серверов (`:probe`) тоже проверяет конфиг через
+  `Libbox.CheckConfig` и отбрасывает несовместимые серверы, а не валит всю партию.
+  `RejectedBootCheckService` проверяет конфиг каждого сервера из отсева до запуска
+  (несовместимый помечается и пропускается), `RejectedActivity.Connect` проверяет
+  конфиг и показывает ошибку вместо запуска заведомо битого туннеля.
+- **Android: фоновая проверка отсева больше не подменяет ошибку пользователя.**
+  `TunnelService` не выставляет и не очищает `LastError` при запуске, остановке и
+  сбоях тестового туннеля `_testTunnel`, поэтому на главном экране больше не
+  появляется «Не удалось запустить ядро» от фонового теста отсева.
+- **SelfTest:** `parsers` — тест конфликта внутренних тегов (два сервера с разными
+  `Tag` и одинаковым `"tag"` в `OutboundJson`: теги выровнены, дублей нет, selector
+  совпадает); `checkconfigs` — тот же случай проходит настоящий `sing-box check`.
+  Все режимы (`parsers`, `statuslogic`, `ranking`, `blacklist`, `providerpresets`,
+  `checkconfigs`, `forwarderudp`) — «ИТОГ: всё в порядке».
+- **Сборки и установка:** Windows (`setup.exe`, `win-x64.zip`), phone APK и TV APK —
+  0 ошибок. ПК обновлён до 1.4.71.0 (`%LOCALAPPDATA%\Programs\VieNLink`,
+  `installerExit=0`, запущен `--minimized`), телефон RMX5120 — `adb install -r`
+  `VieNLink-1.4.71-phone.apk` (versionCode 10516, данные сохранены).
+- `versionCode` 10516.
+
 ## 1.4.70 — Windows и Android, 25.12.2026
 
 - **Убраны проверки подписи при обновлении (требование владельца).** В 1.4.69 обновление

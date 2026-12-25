@@ -245,7 +245,11 @@ public sealed class TunnelService : VpnService
             // вызвать startForeground, иначе через ~5 секунд процесс падает с
             // ForegroundServiceDidNotStartInTimeException и приложение сворачивается.
             StartForegroundNotification();
-            LastError = null;
+            if (!_testTunnel)
+            {
+                LastError = null;
+            }
+
             LastTunDenied = false;
             // Явная остановка пользователем во время автопроверки отсева: прерываем
             // проверку, чтобы она не записала ложный провал сервера и не подняла
@@ -1311,7 +1315,13 @@ public sealed class TunnelService : VpnService
             }
 
             // Пока ядро поднимает TUN, состояние «Подключаюсь…», а не «VPN не подключён».
-            LastError = null;
+            // Тестовый туннель фоновой проверки отсева не должен ни затирать, ни
+            // подменять пользовательскую ошибку запуска на главном экране.
+            if (!_testTunnel)
+            {
+                LastError = null;
+            }
+
             LastTunDenied = false;
             _tunDenied = false;
             // Тестовый туннель отсева не «подключается» для пользователя: проверять
@@ -1353,9 +1363,13 @@ public sealed class TunnelService : VpnService
 #if JAVA_PLATFORM
                 LastTunDenied = JavaBridge.WasTunDenied();
 #endif
-                LastError = LastTunDenied
-                    ? "Отключите другой VPN и повторите"
-                    : "Ядро sing-box не запустилось — проверьте журнал";
+                if (!_testTunnel)
+                {
+                    LastError = LastTunDenied
+                        ? "Отключите другой VPN и повторите"
+                        : "Ядро sing-box не запустилось — проверьте журнал";
+                }
+
                 if (LastTunDenied)
                 {
                     VieNLink.AppLog.Write("android",
@@ -1388,14 +1402,20 @@ public sealed class TunnelService : VpnService
             if (!JavaBridge.HasTun() && JavaBridge.WasTunDenied())
             {
                 LastTunDenied = true;
-                LastError = "Отключите другой VPN и повторите";
+                if (!_testTunnel)
+                {
+                    LastError = "Отключите другой VPN и повторите";
+                }
             }
 #else
             State = _tunDescriptor is null ? TunnelState.Stopped : TunnelState.Running;
             if (_tunDescriptor is null && _tunDenied)
             {
                 LastTunDenied = true;
-                LastError = "Отключите другой VPN и повторите";
+                if (!_testTunnel)
+                {
+                    LastError = "Отключите другой VPN и повторите";
+                }
             }
 #endif
 
@@ -1426,9 +1446,13 @@ public sealed class TunnelService : VpnService
         }
         catch (Exception exception)
         {
-            LastError = string.IsNullOrWhiteSpace(exception.Message)
-                ? "Не удалось запустить ядро"
-                : "Не удалось запустить ядро: " + exception.Message;
+            if (!_testTunnel)
+            {
+                LastError = string.IsNullOrWhiteSpace(exception.Message)
+                    ? "Не удалось запустить ядро"
+                    : "Не удалось запустить ядро: " + exception.Message;
+            }
+
             State = TunnelState.Stopped;
             VieNLink.AppLog.Write("android", "Не удалось запустить ядро", exception);
             Android.Util.Log.Error("VieNLink", "Ошибка запуска ядра: " + exception);
@@ -1459,7 +1483,11 @@ public sealed class TunnelService : VpnService
             if (tunDenied || VpnStarter.IsOtherVpnActive(this))
             {
                 LastTunDenied = true;
-                LastError = "Отключите другой VPN и повторите";
+                if (!_testTunnel)
+                {
+                    LastError = "Отключите другой VPN и повторите";
+                }
+
                 VieNLink.AppLog.Write("android",
                     "VPN не поднят: другой VPN занимает подключение (TUN не создан)");
             }

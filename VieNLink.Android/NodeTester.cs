@@ -199,9 +199,11 @@ internal static class NodeTester
                 AppList = string.Empty,
             };
 
-            var config = SingBoxConfigBuilder.Build(
-                candidates,
-                candidates[0].Tag,
+            CoreRuntime.EnsureSetup(Android.App.Application.Context);
+
+            string BuildConfig(List<ProxyNode> list) => SingBoxConfigBuilder.Build(
+                list,
+                list[0].Tag,
                 CoreRuntime.MixedPort,
                 CoreRuntime.ApiPort,
                 CoreRuntime.ApiSecret,
@@ -211,7 +213,36 @@ internal static class NodeTester
                 dnsThroughProxy: false,
                 explicitDns: true);
 
-            CoreRuntime.EnsureSetup(Android.App.Application.Context);
+            string config;
+            try
+            {
+                config = BuildConfig(candidates);
+                Libbox.Libbox.CheckConfig(config);
+            }
+            catch (Exception checkError)
+            {
+                // Один несовместимый сервер не должен валить всю партию проверки.
+                AppLog.Write("test",
+                    "Конфиг проверки не прошёл ядро: " + checkError.Message +
+                    " — исключаю несовместимые серверы");
+                candidates = NodeStore.FilterIncompatible(candidates, testSettings);
+                if (candidates.Count == 0)
+                {
+                    return new NodeTestSummary(0, 0, 0,
+                        "Ядро не принимает ни один сервер из партии: " + checkError.Message);
+                }
+
+                try
+                {
+                    config = BuildConfig(candidates);
+                    Libbox.Libbox.CheckConfig(config);
+                }
+                catch (Exception secondError)
+                {
+                    return new NodeTestSummary(0, 0, 0,
+                        "Конфиг проверки не принят ядром: " + secondError.Message);
+                }
+            }
 
             // TUN в этом конфиге нет: OpenTun не вызывается, служба не нужна.
             if (!CoreRuntime.Start(config))

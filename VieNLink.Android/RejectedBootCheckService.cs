@@ -209,15 +209,43 @@ internal static class RejectedBootCheckService
                 // DNS — явный UDP, как в обычном VPN-подключении (NodeStore.BuildConfig):
                 // через прокси DNS даёт «DNS query loopback» у серверов с доменным адресом,
                 // и автоподключение отсева всегда оставляло их «запрос не прошёл».
-                var config = SingBoxConfigBuilder.Build(
-                    new[] { node },
-                    node.Tag,
-                    CoreRuntime.MixedPort,
-                    CoreRuntime.ApiPort,
-                    CoreRuntime.ApiSecret,
-                    tunnel,
-                    dnsThroughProxy: false,
-                    explicitDns: true);
+                // Конфиг проверяем до запуска: несовместимый сервер из отсева не должен
+                // ронять автоподключение и оставлять на главном экране «Не удалось
+                // запустить ядро» (26.12.2026).
+                string config;
+                try
+                {
+                    config = SingBoxConfigBuilder.Build(
+                        new[] { node },
+                        node.Tag,
+                        CoreRuntime.MixedPort,
+                        CoreRuntime.ApiPort,
+                        CoreRuntime.ApiSecret,
+                        tunnel,
+                        dnsThroughProxy: false,
+                        explicitDns: true);
+                    Libbox.Libbox.CheckConfig(config);
+                }
+                catch (Exception invalid)
+                {
+                    node.TriedAtUtc = DateTime.UtcNow;
+                    var storedInvalid = RejectedNodeStore.Load();
+                    var invalidEntry = storedInvalid.FirstOrDefault(candidate =>
+                        candidate.Node.Id.Equals(node.Id, StringComparison.OrdinalIgnoreCase));
+                    if (invalidEntry is not null)
+                    {
+                        invalidEntry.Node = node;
+                        invalidEntry.NodeData = RejectedNode.ToCached(node);
+                        invalidEntry.Reason = "несовместим с ядром sing-box";
+                        RejectedNodeStore.Save(storedInvalid);
+                    }
+
+                    AppLog.Write("nodes",
+                        $"Автоподключение отсева: «{node.Name}» пропущен — ядро не принимает конфиг: " +
+                        invalid.Message);
+                    continue;
+                }
+
                 if (token.IsCancellationRequested || IsUserConnectActive)
                 {
                     loopDone = false;

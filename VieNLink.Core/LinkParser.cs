@@ -422,11 +422,15 @@ internal static class LinkParser
     /// отсева) к виду, который примет sing-box: ключ Shadowsocks 2022 — канонический base64,
     /// Reality public_key — base64url без '=', short_id — hex, отпечаток uTLS — известный.
     /// Если менять ничего не нужно, возвращает исходную строку (Id сервера не меняется).
+    /// <paramref name="tag"/> (если задан) выравнивает внутренний тег outbound'а по тегу
+    /// сервера: старые записи отсева/скрытого списка могли сохранить тег внутри JSON,
+    /// разошедшийся с Tag узла, из-за чего два сервера получали одинаковый внутренний тег
+    /// и sing-box отклонял весь конфиг («duplicate outbound/endpoint tag»).
     /// false — outbound заведомо невалиден (например, мусорный ключ SS 2022), такой сервер
     /// в конфиг не пускаем: иначе один битый ключ валит запуск всего ядра
     /// («decode key: illegal base64 data»).
     /// </summary>
-    internal static bool TryNormalizeOutbound(string? outboundJson, out string normalized)
+    internal static bool TryNormalizeOutbound(string? outboundJson, out string normalized, string? tag = null)
     {
         normalized = outboundJson ?? string.Empty;
         if (string.IsNullOrWhiteSpace(outboundJson))
@@ -447,6 +451,16 @@ internal static class LinkParser
         if (outbound is null || !NormalizeOutboundObject(outbound, out var changed))
         {
             return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(tag))
+        {
+            var existingTag = ReadJsonString(outbound["tag"]);
+            if (!string.Equals(existingTag, tag, StringComparison.Ordinal))
+            {
+                outbound["tag"] = tag;
+                changed = true;
+            }
         }
 
         if (changed)

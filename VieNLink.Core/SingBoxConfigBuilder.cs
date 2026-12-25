@@ -33,11 +33,14 @@ internal static class SingBoxConfigBuilder
         bool dnsThroughProxy = false,
         bool explicitDns = false)
     {
-        var included = new List<(ProxyNode Node, JsonObject Outbound)>(nodes.Count);
-        var seenTags = new HashSet<string>(StringComparer.Ordinal);
+        var included = new List<(ProxyNode Node, JsonObject Outbound, string Tag)>(nodes.Count);
+        // Зарезервированные теги конфига (selector и служебный direct) не должны
+        // достаться outbound'у сервера: иначе ядро отклонит конфиг как дубль тега.
+        var seenTags = new HashSet<string>(StringComparer.Ordinal) { SelectorTag, DirectTag };
+        var repairedTags = 0;
         foreach (var node in nodes)
         {
-            if (string.IsNullOrWhiteSpace(node.OutboundJson) || seenTags.Contains(node.Tag))
+            if (string.IsNullOrWhiteSpace(node.OutboundJson))
             {
                 continue;
             }
@@ -64,8 +67,35 @@ internal static class SingBoxConfigBuilder
                 continue;
             }
 
-            seenTags.Add(node.Tag);
-            included.Add((node, outbound));
+            // Внутренний тег outbound'а обязан совпадать с тегом сервера: на него ссылаются
+            // selector, Clash API и CoreRuntime.LoadedTags. В старом кэше или после
+            // восстановления из отсева тег внутри JSON мог разойтись с node.Tag — тогда два
+            // разных сервера получали одинаковый внутренний тег, и sing-box отклонял весь
+            // конфиг: «decode config: duplicate outbound/endpoint tag» (26.12.2026, Android).
+            // Выравниваем тег по node.Tag (уникальность уже гарантирует seenTags); если
+            // теги совпадали, JSON не меняется.
+            var tag = string.IsNullOrWhiteSpace(node.Tag) ? string.Empty : node.Tag;
+            var outboundTag = outbound["tag"] is JsonValue tagValue &&
+                              tagValue.TryGetValue<string>(out var tagText)
+                ? tagText
+                : string.Empty;
+            if (tag.Length == 0)
+            {
+                tag = outboundTag;
+            }
+
+            if (string.IsNullOrWhiteSpace(tag) || !seenTags.Add(tag))
+            {
+                continue;
+            }
+
+            if (!string.Equals(outboundTag, tag, StringComparison.Ordinal))
+            {
+                repairedTags++;
+            }
+
+            outbound["tag"] = tag;
+            included.Add((node, outbound, tag));
         }
 
         if (included.Count == 0)
@@ -73,7 +103,14 @@ internal static class SingBoxConfigBuilder
             throw new InvalidOperationException("Нет серверов для запуска прокси");
         }
 
-        var tags = included.Select(item => item.Node.Tag).ToList();
+        if (repairedTags > 0)
+        {
+            AppLog.Write("nodes",
+                $"Конфиг: тег outbound'а выровнен с тегом сервера у {repairedTags} серверов " +
+                "(защита от дублей тегов)");
+        }
+
+        var tags = included.Select(item => item.Tag).ToList();
         var defaultTag = !string.IsNullOrWhiteSpace(selectedTag) && tags.Contains(selectedTag) ? selectedTag : tags[0];
 
         var outbounds = new JsonArray
@@ -87,7 +124,7 @@ internal static class SingBoxConfigBuilder
             },
         };
 
-        foreach (var (_, outbound) in included)
+        foreach (var (_, outbound, _) in included)
         {
             // Маскировка SNI: серверам Reality/TLS без собственного server_name подставляем домен из настроек,
             // чтобы вручную не прописывать sni= в каждой ссылке.

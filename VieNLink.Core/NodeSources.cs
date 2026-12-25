@@ -1489,7 +1489,7 @@ internal static class NodeSourceService
                                  !string.IsNullOrWhiteSpace(item.Server) &&
                                  item.Port is > 0 and <= 65535;
             if (cache.SchemaVersion >= SchemaVersions.NodeCache && hasReadyFields &&
-                LinkParser.TryNormalizeOutbound(item.OutboundJson, out var normalizedOutbound))
+                LinkParser.TryNormalizeOutbound(item.OutboundJson, out var normalizedOutbound, item.Tag))
             {
                 node = new ProxyNode
                 {
@@ -1512,7 +1512,7 @@ internal static class NodeSourceService
             }
 
             if (node is null && hasReadyFields &&
-                LinkParser.TryNormalizeOutbound(item.OutboundJson, out var normalizedReady))
+                LinkParser.TryNormalizeOutbound(item.OutboundJson, out var normalizedReady, item.Tag))
             {
                 node = new ProxyNode
                 {

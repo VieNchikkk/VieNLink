@@ -412,10 +412,10 @@ public sealed class ProbeService : Service
             settings.AppRouteMode = AppRouteMode.All;
             settings.AppList = string.Empty;
 
-            var config = request?.DnsThroughProxy == true
+            string BuildConfig(List<ProxyNode> list) => request?.DnsThroughProxy == true
                 ? SingBoxConfigBuilder.Build(
-                    nodes,
-                    nodes[0].Tag,
+                    list,
+                    list[0].Tag,
                     CoreRuntime.MixedPort,
                     CoreRuntime.ApiPort,
                     CoreRuntime.ApiSecret,
@@ -424,8 +424,8 @@ public sealed class ProbeService : Service
                     // DNS через сам сервер.
                     dnsThroughProxy: true)
                 : SingBoxConfigBuilder.Build(
-                    nodes,
-                    nodes[0].Tag,
+                    list,
+                    list[0].Tag,
                     CoreRuntime.MixedPort,
                     CoreRuntime.ApiPort,
                     CoreRuntime.ApiSecret,
@@ -433,6 +433,36 @@ public sealed class ProbeService : Service
                     // Пакетная проверка: DNS 77.88.8.8 (Яндекс) — 1.1.1.1 у части
                     // мобильных операторов блокируется.
                     explicitDns: true);
+
+            var config = BuildConfig(nodes);
+            try
+            {
+                Libbox.Libbox.CheckConfig(config);
+            }
+            catch (Exception checkError)
+            {
+                // Один несовместимый сервер не должен валить всю партию проверки.
+                AppLog.Write(Tag,
+                    "Конфиг не прошёл проверку ядра: " + checkError.Message +
+                    " — исключаю несовместимые серверы");
+                nodes = NodeStore.FilterIncompatible(nodes, settings);
+                if (nodes.Count == 0)
+                {
+                    result.Error = "Ядро не принимает ни один сервер из партии: " + checkError.Message;
+                    return;
+                }
+
+                try
+                {
+                    config = BuildConfig(nodes);
+                    Libbox.Libbox.CheckConfig(config);
+                }
+                catch (Exception secondError)
+                {
+                    result.Error = "Конфиг не принят ядром: " + secondError.Message;
+                    return;
+                }
+            }
 
             AppLog.Write(Tag, $"Отдельный процесс: серверов {nodes.Count}, mixed {CoreRuntime.MixedPort}");
             if (!CoreRuntime.Start(config))

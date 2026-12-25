@@ -2604,6 +2604,45 @@ internal static class Program
                 "конфиг: битый outbound не попадает в конфиг и не валит остальные серверы");
         }
 
+        // 26.12.2026, Android: внутренний тег OutboundJson мог разойтись с Tag узла
+        // (старый кэш/восстановление из отсева). Два сервера получали один внутренний
+        // тег, и sing-box отклонял весь конфиг «duplicate outbound/endpoint tag».
+        // Builder обязан выровнять внутренний тег по тегу узла и selector.
+        var tagMismatchA = LinkParser.Parse(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws&path=%2Fa#TagA", "test");
+        var tagMismatchB = LinkParser.Parse(
+            "vless://22222222-3333-4444-5555-666666666666@example.org:443?security=tls&type=ws&path=%2Fb#TagB", "test");
+        Check(tagMismatchA is not null && tagMismatchB is not null,
+            "конфиг: тестовые серверы для проверки расхождения тегов разобрались");
+        if (tagMismatchA is not null && tagMismatchB is not null)
+        {
+            tagMismatchA.OutboundJson = tagMismatchA.OutboundJson.Replace(
+                "\"tag\":\"" + tagMismatchA.Tag + "\"", "\"tag\":\"nDUPTAG0001\"");
+            tagMismatchB.OutboundJson = tagMismatchB.OutboundJson.Replace(
+                "\"tag\":\"" + tagMismatchB.Tag + "\"", "\"tag\":\"nDUPTAG0001\"");
+            var mismatchConfig = SingBoxConfigBuilder.Build(
+                new[] { tagMismatchA, tagMismatchB }, tagMismatchA.Tag, 20800, 20801, "s", new AppSettings());
+            using var mismatchDocument = System.Text.Json.JsonDocument.Parse(mismatchConfig);
+            var mismatchOutbounds = mismatchDocument.RootElement.GetProperty("outbounds");
+            var selector = mismatchOutbounds.EnumerateArray()
+                .FirstOrDefault(item => item.TryGetProperty("outbounds", out _) &&
+                                        item.GetProperty("tag").GetString() == SingBoxConfigBuilder.SelectorTag);
+            var mismatchNodeTags = mismatchOutbounds.EnumerateArray()
+                .Where(item => item.TryGetProperty("tag", out var tagElement) &&
+                               tagElement.GetString() is not (SingBoxConfigBuilder.SelectorTag or SingBoxConfigBuilder.DirectTag))
+                .Select(item => item.GetProperty("tag").GetString()!)
+                .ToList();
+            var selectorTags = selector.ValueKind == System.Text.Json.JsonValueKind.Object
+                ? selector.GetProperty("outbounds").EnumerateArray().Select(item => item.GetString()!).ToList()
+                : new List<string>();
+            Check(mismatchNodeTags.Count == 2 &&
+                  mismatchNodeTags.Contains(tagMismatchA.Tag) &&
+                  mismatchNodeTags.Contains(tagMismatchB.Tag) &&
+                  mismatchNodeTags.Distinct().Count() == 2 &&
+                  selectorTags.SequenceEqual(mismatchNodeTags),
+                "конфиг: внутренние теги outbound выровнены с тегами узлов, дублей нет, selector совпадает");
+        }
+
         // Старый кэш (схема 3) с тем же битым ключом в готовом OutboundJson: при загрузке
         // запись переразбирается из RawLink и нормализуется, а не валит ядро.
         var legacyCachePath = Path.Combine(Path.GetTempPath(),
@@ -4719,6 +4758,37 @@ internal static class Program
             catch (Exception exception)
             {
                 Check(false, name + " — " + exception.Message);
+            }
+        }
+
+        // 26.12.2026: одинаковые внутренние теги outbound у двух разных серверов
+        // (расхождение с Tag узла) реальный sing-box отклоняет как duplicate tag;
+        // после выравнивания тегов в builder конфиг обязан проходить.
+        var dupTagA = LinkParser.Parse(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws&path=%2Fa#DupA", "t");
+        var dupTagB = LinkParser.Parse(
+            "vless://22222222-3333-4444-5555-666666666666@example.org:443?security=tls&type=ws&path=%2Fb#DupB", "t");
+        if (dupTagA is null || dupTagB is null)
+        {
+            Check(false, "одинаковые внутренние теги — тестовые узлы не разобрались");
+        }
+        else
+        {
+            dupTagA.OutboundJson = dupTagA.OutboundJson.Replace(
+                "\"tag\":\"" + dupTagA.Tag + "\"", "\"tag\":\"nDUPTAG0001\"");
+            dupTagB.OutboundJson = dupTagB.OutboundJson.Replace(
+                "\"tag\":\"" + dupTagB.Tag + "\"", "\"tag\":\"nDUPTAG0001\"");
+            var dupConfig = SingBoxConfigBuilder.Build(
+                new[] { dupTagA, dupTagB }, dupTagA.Tag, 22000, 22001, "s", new AppSettings());
+            SingBoxConfigBuilder.WriteToFile(path, dupConfig);
+            try
+            {
+                await SingBoxRunner.CheckConfigAsync(path, CancellationToken.None);
+                Check(true, "два сервера с совпадавшими внутренними тегами outbound");
+            }
+            catch (Exception exception)
+            {
+                Check(false, "два сервера с совпадавшими внутренними тегами outbound — " + exception.Message);
             }
         }
 
