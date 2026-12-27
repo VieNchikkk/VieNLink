@@ -1088,11 +1088,13 @@ public sealed class BypassActivity : BaseActivity
                     : ForwarderHost.UdpAssociations > 0
                         ? $"QUIC-сессии есть ({ForwarderHost.UdpAssociations}), ответов нет — возможно, режут"
                         : "пока не наблюдалось";
+            var fakeReplies = ForwarderHost.FakeQuicReplies;
             var quicLine = ForwarderHost.UdpAssociations > 0
                 ? $"QUIC: {ForwarderHost.UdpAssociations} сессий, {ForwarderHost.FakeQuicPackets} фейков · " +
                   $"вверх {FormatBytes(ForwarderHost.QuicUplinkBytes)}, " +
                   $"вниз {FormatBytes(quicDownlink)}" +
-                  (ForwarderHost.QuicDownlinkPackets == 0 ? " (ответов нет)" : string.Empty)
+                  (ForwarderHost.QuicDownlinkPackets == 0 ? " (ответов нет)" : string.Empty) +
+                  (fakeReplies > 0 ? $" · ответов на фейк {fakeReplies} (отброшено)" : string.Empty)
                 : "QUIC: сессий нет";
             _statsForwarder.Text = ForwarderHost.IsRunning
                 ? $"Порт {ForwarderHost.Port} · стр. {ForwarderHost.Mode} · превью {ForwarderHost.PreviewMode} · " +

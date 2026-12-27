@@ -1648,7 +1648,7 @@ internal static class Program
                 };
                 foreach (var argument in new[]
                          {
-                             "-4", "-s", "-o", "NUL", "-w", "%{http_code}", "--max-time", "12",
+                             "-4", "-s", "-o", "NUL", "-w", "%{http_code}", "--max-time", "4",
                              "-x", $"socks5h://127.0.0.1:{forwarder.Port}", url,
                          })
                 {
@@ -1854,6 +1854,17 @@ internal static class Program
                         await echo.SendToAsync("ok"u8.ToArray(), SocketFlags.None, result.RemoteEndPoint,
                             timeout.Token);
                     }
+                    else if (result.ReceivedBytes == QuicFake.Template.Length)
+                    {
+                        // Ответ сервера на поддельный Initial: длинный заголовок с пустым DCID
+                        // (у шаблона пустой SCID). Релей обязан его отбросить, не отдавая клиенту.
+                        var fakeReply = new byte[32];
+                        fakeReply[0] = 0xC0;
+                        fakeReply[4] = 0x01;
+                        fakeReply[5] = 0; // DCID длины 0
+                        fakeReply[6] = 8; // SCID сервера
+                        await echo.SendToAsync(fakeReply, SocketFlags.None, result.RemoteEndPoint, timeout.Token);
+                    }
                 }
             }
             catch (Exception exception) when (exception is OperationCanceledException or SocketException
@@ -1892,6 +1903,8 @@ internal static class Program
             initial[2] = 0x00;
             initial[3] = 0x00;
             initial[4] = 0x01;
+            initial[5] = 8; // DCID клиента
+            initial[14] = 8; // SCID клиента — непустой, как у настоящего QUIC-клиента
 
             var request = BuildUdpDatagram(IPAddress.Loopback, echoPort, initial);
             await client.SendToAsync(request, SocketFlags.None, relay, timeout.Token);
@@ -1917,6 +1930,9 @@ internal static class Program
                 $"QUIC-фейк: отправлено {forwarder.FakeQuicPackets} копий перед настоящим");
             Check(sizes.Count(size => size == QuicFake.Template.Length) > 0,
                 "QUIC-фейк: эхо-сервер видит поддельный Initial (1200 байт)");
+            await WaitForAsync(() => forwarder.FakeQuicReplies >= QuicFake.Repeats, timeout.Token);
+            Check(forwarder.FakeQuicReplies >= QuicFake.Repeats,
+                $"QUIC-фейк: ответы на подделку ({forwarder.FakeQuicReplies}) отброшены, клиенту не отданы");
 
             // Повторная датаграмма к тому же назначению фейк не дублирует (окно 10 с),
             // а короткая датаграмма Initial не считается вовсе.
@@ -1931,6 +1947,75 @@ internal static class Program
                 SocketFlags.None, relay, timeout.Token);
             await Task.Delay(200, timeout.Token);
             Check(forwarder.FakeQuicPackets == seen, "QUIC-фейк: короткая датаграмма пропускается как есть");
+
+            // Быстрый отказ обречённому TCP-потоку видео-CDN, когда QUIC только что работал:
+            // сервер принимает ClientHello и молчит, пересыльщик должен закрыть соединение
+            // через заданный таймаут, а не держать его до 5–8 секунд.
+            var originalSilence = TlsFragmentForwarder.VideoTcpSilenceMilliseconds;
+            var blackhole = new TcpListener(IPAddress.Loopback, 0);
+            blackhole.Start();
+            var blackholePort = ((IPEndPoint)blackhole.LocalEndpoint).Port;
+            var blackholeTask = Task.Run(async () =>
+            {
+                try
+                {
+                    using var server = await blackhole.AcceptTcpClientAsync(timeout.Token);
+                    var buffer = new byte[4096];
+                    while (await server.GetStream().ReadAsync(buffer, timeout.Token) > 0)
+                    {
+                        // Молчим: имитация SNI-блока, при котором сервер не отвечает.
+                    }
+                }
+                catch (Exception exception) when (exception is OperationCanceledException or IOException
+                                                      or SocketException)
+                {
+                }
+            }, timeout.Token);
+            try
+            {
+                TlsFragmentForwarder.VideoTcpSilenceMilliseconds = 250;
+                var tlsPacket = BuildClientHelloPacket("rr1---sn-test.googlevideo.com");
+                DesyncService.TryParseClientHello(tlsPacket, out var videoHello);
+                var tlsPayload = tlsPacket.AsSpan(videoHello.PayloadOffset, videoHello.PayloadLength).ToArray();
+                using var videoClient = new TcpClient();
+                await videoClient.ConnectAsync(IPAddress.Loopback, forwarder.Port, timeout.Token);
+                var videoStream = videoClient.GetStream();
+                await videoStream.WriteAsync(new byte[] { 5, 1, 0 }, timeout.Token);
+                var videoGreeting = new byte[2];
+                await videoStream.ReadExactlyAsync(videoGreeting, timeout.Token);
+                var connectRequest = new byte[10]
+                {
+                    5, 1, 0, 1, 127, 0, 0, 1, (byte)(blackholePort >> 8), (byte)blackholePort,
+                };
+                await videoStream.WriteAsync(connectRequest, timeout.Token);
+                var connectReply = new byte[10];
+                await videoStream.ReadExactlyAsync(connectReply, timeout.Token);
+                var watch = Stopwatch.StartNew();
+                await videoStream.WriteAsync(tlsPayload, timeout.Token);
+                var eof = new byte[1];
+                using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                readTimeout.CancelAfter(TimeSpan.FromSeconds(3));
+                int got;
+                try
+                {
+                    got = await videoStream.ReadAsync(eof, readTimeout.Token);
+                }
+                catch (Exception exception) when (exception is IOException or SocketException)
+                {
+                    got = 0;
+                }
+
+                watch.Stop();
+                Check(got == 0 && watch.ElapsedMilliseconds >= 200 && watch.ElapsedMilliseconds < 1500,
+                    $"TCP-видео: обречённое соединение закрыто за {watch.ElapsedMilliseconds} мс " +
+                    "при работающем QUIC");
+                await blackholeTask.WaitAsync(TimeSpan.FromSeconds(2), timeout.Token);
+            }
+            finally
+            {
+                TlsFragmentForwarder.VideoTcpSilenceMilliseconds = originalSilence;
+                blackhole.Stop();
+            }
         }
         catch (Exception exception)
         {

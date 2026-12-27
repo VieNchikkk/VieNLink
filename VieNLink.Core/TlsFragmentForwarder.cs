@@ -240,6 +240,7 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
     private long _fragmentedConnections;
     private long _udpAssociations;
     private long _fakeQuicPackets;
+    private long _fakeQuicReplies;
     private long _videoBytes;
     private long _videoConnections;
     private long _quicUplink;
@@ -259,7 +260,24 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
     /// </summary>
     internal static Action? QuicDownlinkSeen { get; set; }
 
-    private DateTime _quicSeenNotifiedUtc;
+    private long _lastQuicDownlinkTick;
+    private long _lastQuicDownlinkNotifyTick;
+    private int _ttlReported;
+
+    /// <summary>Кэш DNS для UDP-релея: имена хостов из SOCKS5 не должны разрешаться на каждой датаграмме.</summary>
+    private readonly ConcurrentDictionary<string, CachedDns> _dnsCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly record struct CachedDns(IPAddress Address, long ExpiresTick);
+
+    private const long DnsCacheMilliseconds = 5 * 60 * 1000;
+
+    /// <summary>
+    /// Сколько ждать первый ответ сервера на TCP-поток видео-CDN, если QUIC уже реально
+    /// работает. Обречённое TCP-соединение (SNI-блок) иначе держит YouTube/Кронет до
+    /// 5–8 секунд, прежде чем тот перейдёт на QUIC; закрываем его раньше.
+    /// </summary>
+    internal static int VideoTcpSilenceMilliseconds { get; set; } = 700;
+
+    internal const int QuicDownlinkFreshMilliseconds = 60 * 1000;
 
     /// <summary>
     /// Чтобы не заливать один и тот же QUIC-сервер фейками: ключ — локальный порт
@@ -292,6 +310,12 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
     /// <summary>Сколько фейковых QUIC Initial отправлено.</summary>
     public long FakeQuicPackets => Interlocked.Read(ref _fakeQuicPackets);
+
+    /// <summary>
+    /// Сколько ответов пришло на поддельный QUIC Initial (пустой DCID) — сервер их
+    /// увидел (TTL фейка не истёк раньше). Клиенту такие пакеты не пересылаются.
+    /// </summary>
+    public long FakeQuicReplies => Interlocked.Read(ref _fakeQuicReplies);
 
     /// <summary>Сколько QUIC-датаграмм ушло через релей.</summary>
     public long QuicUplinkPackets => Interlocked.Read(ref _quicUplink);
@@ -456,10 +480,21 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
                 }
 
                 long downloadBytes = 0;
+                var serverReplied = 0;
                 var clientToTarget = RelayAsync(clientStream, targetStream, connection.Token);
                 var targetToClient = RelayAsync(
                     targetStream, clientStream, connection.Token,
-                    read => Interlocked.Add(ref downloadBytes, read));
+                    read =>
+                    {
+                        Interlocked.Exchange(ref serverReplied, 1);
+                        Interlocked.Add(ref downloadBytes, read);
+                    });
+                if (sniHost is not null && TlsHello.IsStreamHost(sniHost))
+                {
+                    _ = FailFastSilentVideoTcpAsync(
+                        connection, sniHost, () => Volatile.Read(ref serverReplied) != 0);
+                }
+
                 await Task.WhenAny(clientToTarget, targetToClient).ConfigureAwait(false);
                 connection.Cancel();
                 try
@@ -534,14 +569,30 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
     private async Task<int> ReadFirstChunkAsync(NetworkStream stream, byte[] buffer, CancellationToken cancellationToken)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMilliseconds(1500));
+        // Сначала ждём первые данные до 1,5 с (клиент мог открыть соединение заранее),
+        // а после первых байт — не больше 250 мс тишины: иначе частичный заголовок
+        // (например, 2 байта TLS) задерживал бы пересылку всего соединения на 1,5 с.
+        const int firstDataTimeoutMs = 1500;
+        const int partialIdleMs = 250;
+        using var totalTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        totalTimeout.CancelAfter(TimeSpan.FromMilliseconds(firstDataTimeoutMs));
         var total = 0;
         try
         {
             while (total < buffer.Length)
             {
-                var read = await stream.ReadAsync(buffer.AsMemory(total), timeout.Token).ConfigureAwait(false);
+                using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(totalTimeout.Token);
+                readTimeout.CancelAfter(TimeSpan.FromMilliseconds(total > 0 ? partialIdleMs : firstDataTimeoutMs));
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(buffer.AsMemory(total), readTimeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 if (read == 0)
                 {
                     break;
@@ -568,12 +619,51 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
                 }
             }
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        finally
         {
-            // Клиент не прислал данные за 1,5 с — начнём обычную пересылку.
+            totalTimeout.Dispose();
         }
 
         return total;
+    }
+
+    /// <summary>
+    /// Быстрый отказ обречённому TCP-потоку видео-CDN: сервер не прислал ни одного байта
+    /// за <see cref="VideoTcpSilenceMilliseconds"/>, а QUIC через релей только что работал.
+    /// Закрываем соединение, чтобы приложение скорее перешло на QUIC (иначе — таймаут 5–8 с).
+    /// </summary>
+    private async Task FailFastSilentVideoTcpAsync(
+        CancellationTokenSource connection, string host, Func<bool> serverReplied)
+    {
+        try
+        {
+            await Task.Delay(VideoTcpSilenceMilliseconds, connection.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (serverReplied() || connection.IsCancellationRequested || !QuicDownlinkRecent())
+        {
+            return;
+        }
+
+        Trace?.Invoke($"  видео {host}: TCP молчит {VideoTcpSilenceMilliseconds} мс, " +
+                      "QUIC работает — закрываю для быстрого перехода");
+        try
+        {
+            connection.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private bool QuicDownlinkRecent()
+    {
+        var last = Volatile.Read(ref _lastQuicDownlinkTick);
+        return last != 0 && Environment.TickCount64 - last <= QuicDownlinkFreshMilliseconds;
     }
 
     /// <returns>
@@ -832,6 +922,19 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         finally
         {
             TrySetTtl(target.Socket, DefaultTtl);
+        }
+    }
+
+    private static int ReadTtl(Socket socket)
+    {
+        try
+        {
+            return Convert.ToInt32(socket.GetSocketOption(SocketOptionLevel.IP, SocketOptionName.IpTimeToLive));
+        }
+        catch (Exception exception) when (exception is SocketException or ObjectDisposedException
+                                              or PlatformNotSupportedException or InvalidCastException)
+        {
+            return -1;
         }
     }
 
@@ -1221,12 +1324,14 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         }
 
         // Адрес клиента узнаём из первой датаграммы (в запросе sing-box обычно 0.0.0.0:0).
-        var clientEndPoint = new IPEndPoint(IPAddress.Loopback, 0);
+        var clientAddress = new UdpClientAddress();
         // Счётчики этой ассоциации, а не общие по процессу: иначе после первой же
         // сессии с ответами все следующие выглядели бы «не молчащими».
         var associationCounters = new UdpAssociationCounters();
-        var clientToUpstream = ClientToUpstreamAsync(local, upstream, clientEndPoint, association, associationCounters);
-        var upstreamToClient = UpstreamToClientAsync(local, upstream, clientEndPoint, association, associationCounters);
+        var clientToUpstream = ClientToUpstreamAsync(
+            local, upstream, clientAddress, association, associationCounters, associationIndex);
+        var upstreamToClient = UpstreamToClientAsync(
+            local, upstream, clientAddress, association, associationCounters, associationIndex);
         var controlWatch = WaitForCloseAsync(control, association);
         await Task.WhenAny(clientToUpstream, upstreamToClient, controlWatch).ConfigureAwait(false);
         association.Cancel();
@@ -1241,6 +1346,14 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
         var uplink = Volatile.Read(ref associationCounters.Uplink);
         var downlink = Volatile.Read(ref associationCounters.Downlink);
+        if (associationIndex <= 20)
+        {
+            var destination = associationCounters.FirstDestination ?? "—";
+            var fakeReplies = Volatile.Read(ref associationCounters.FakeReplies);
+            Trace?.Invoke($"QUIC: ассоциация №{associationIndex} закрыта: {destination}, " +
+                          $"вверх {uplink}, вниз {downlink}, ответов на фейк {fakeReplies}");
+        }
+
         if (uplink > 0 || downlink > 0)
         {
             try
@@ -1254,18 +1367,39 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Конечная точка клиента SOCKS5 UDP. Обновляется из задачи чтения и читается из задачи
+    /// ответов; храним неизменяемый снимок через Volatile, чтобы не было гонки на полях.
+    /// </summary>
+    private sealed class UdpClientAddress
+    {
+        private IPEndPoint? _value;
+
+        public IPEndPoint? Value
+        {
+            get => Volatile.Read(ref _value);
+            set => Volatile.Write(ref _value, value);
+        }
+    }
+
     private sealed class UdpAssociationCounters
     {
         public int Uplink;
         public int Downlink;
+        public int ClientHasScid;
+        public int FirstDownlink;
+        public int FirstPackets;
+        public int FakeReplies;
+        public string? FirstDestination;
     }
 
     private async Task ClientToUpstreamAsync(
         Socket local,
         Socket upstream,
-        IPEndPoint clientEndPoint,
+        UdpClientAddress clientAddress,
         CancellationTokenSource association,
-        UdpAssociationCounters counters)
+        UdpAssociationCounters counters,
+        long associationIndex)
     {
         var cancellationToken = association.Token;
         var buffer = new byte[65535];
@@ -1274,7 +1408,8 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
             SocketReceiveFromResult received;
             try
             {
-                received = await local.ReceiveFromAsync(buffer, SocketFlags.None, clientEndPoint, cancellationToken)
+                received = await local.ReceiveFromAsync(
+                        buffer, SocketFlags.None, new IPEndPoint(IPAddress.Loopback, 0), cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is OperationCanceledException or SocketException
@@ -1292,8 +1427,7 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
             // IPEndPoint, поэтому копируем из результата явно.
             if (received.RemoteEndPoint is IPEndPoint sender)
             {
-                clientEndPoint.Address = sender.Address;
-                clientEndPoint.Port = sender.Port;
+                clientAddress.Value = new IPEndPoint(sender.Address, sender.Port);
             }
 
             if (!TryParseUdpHeader(buffer.AsSpan(0, received.ReceivedBytes), out var host, out var port,
@@ -1318,6 +1452,20 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
             }
 
             var payload = buffer.AsMemory(offset, received.ReceivedBytes - offset);
+            counters.FirstDestination ??= destination.ToString();
+            if (counters.Uplink == 0 && associationIndex <= 20)
+            {
+                var head = payload.Span[..Math.Min(payload.Length, 24)];
+                Trace?.Invoke($"QUIC: ассоциация №{associationIndex} — первый пакет " +
+                              $"{payload.Length} Б, {Convert.ToHexString(head)}, " +
+                              $"SCID {(HasNonZeroQuicSourceCid(payload.Span) ? "есть" : "нет")}");
+            }
+
+            if (HasNonZeroQuicSourceCid(payload.Span))
+            {
+                Volatile.Write(ref counters.ClientHasScid, 1);
+            }
+
             Interlocked.Increment(ref _quicUplink);
             Interlocked.Increment(ref counters.Uplink);
             Interlocked.Add(ref _quicUplinkBytes, payload.Length);
@@ -1339,13 +1487,16 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
     private async Task UpstreamToClientAsync(
         Socket local,
         Socket upstream,
-        IPEndPoint clientEndPoint,
+        UdpClientAddress clientAddress,
         CancellationTokenSource association,
-        UdpAssociationCounters counters)
+        UdpAssociationCounters counters,
+        long associationIndex)
     {
         var cancellationToken = association.Token;
         var buffer = new byte[65535];
-        var header = new byte[22];
+        // Переиспользуемый буфер ответа (заголовок SOCKS5 + датаграмма) вместо
+        // аллокации нового массива на каждый пакет видео-потока.
+        var outPacket = new byte[22 + 65535];
         while (!cancellationToken.IsCancellationRequested)
         {
             SocketReceiveFromResult received;
@@ -1361,37 +1512,80 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
                 break;
             }
 
-            if (received.ReceivedBytes <= 0 || clientEndPoint.Port == 0)
+            var clientEndPoint = clientAddress.Value;
+            if (received.ReceivedBytes <= 0 || clientEndPoint is null)
             {
                 continue;
             }
 
+            // Ответ сервера на наш поддельный Initial (у шаблона пустой SCID, значит и DCID
+            // ответа пустой) не принадлежит клиентскому соединению. Если у клиента есть
+            // настоящий SCID, такой пакет — чужой: клиенту его не отдаём, иначе Cronet
+            // получает ERR_QUIC_PROTOCOL_ERROR, а мы ложно считаем, что QUIC работает.
+            // Ответ сервера на наш поддельный Initial адресуется пустому SCID шаблона.
+            // Если у клиента SCID непустой, такой пакет чужой — не отдаём его.
+            // У Cronet SCID пустой (это норма), поэтому там фильтр не применяется.
+            if (Volatile.Read(ref counters.ClientHasScid) != 0 &&
+                IsZeroDcidQuicPacket(buffer.AsSpan(0, received.ReceivedBytes)))
+            {
+                Interlocked.Increment(ref _fakeQuicReplies);
+                if (Interlocked.Increment(ref counters.FakeReplies) == 1 && associationIndex <= 20)
+                {
+                    Trace?.Invoke($"QUIC: ответ на поддельный Initial с пустым DCID от " +
+                                  $"{received.RemoteEndPoint} — отбрасываю");
+                }
+
+                continue;
+            }
+
+            if (Interlocked.Exchange(ref counters.FirstDownlink, 1) == 0 && associationIndex <= 20)
+            {
+                Trace?.Invoke($"QUIC: ассоциация №{associationIndex} — первый ответ от {received.RemoteEndPoint}");
+            }
+
+            if (Interlocked.Increment(ref counters.FirstPackets) <= 3 && associationIndex <= 20)
+            {
+                var head = buffer.AsSpan(0, Math.Min(received.ReceivedBytes, 12));
+                Trace?.Invoke($"QUIC: ассоциация №{associationIndex} — ответ {received.ReceivedBytes} Б, " +
+                              $"{Convert.ToHexString(head)}");
+            }
+
             Interlocked.Increment(ref _quicDownlink);
             Interlocked.Increment(ref counters.Downlink);
+            Volatile.Write(ref _lastQuicDownlinkTick, Environment.TickCount64);
 
             // Отмечаем «видео шло по QUIC» по ходу сессии, не дожидаясь её закрытия.
-            var notifyNow = DateTime.UtcNow;
-            if (notifyNow - _quicSeenNotifiedUtc >= TimeSpan.FromSeconds(10))
+            // Обработчик уходит в пул потоков: запись в базу не должна задерживать приём.
+            var notifyNow = Environment.TickCount64;
+            var notified = Volatile.Read(ref _lastQuicDownlinkNotifyTick);
+            if (notifyNow - notified >= 10_000 &&
+                Interlocked.CompareExchange(ref _lastQuicDownlinkNotifyTick, notifyNow, notified) == notified)
             {
-                _quicSeenNotifiedUtc = notifyNow;
-                try
+                var callback = QuicDownlinkSeen;
+                if (callback is not null)
                 {
-                    QuicDownlinkSeen?.Invoke();
-                }
-                catch (Exception exception)
-                {
-                    AppLog.Write("tun-bypass", "Обработчик QUIC-ответов упал", exception);
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            callback();
+                        }
+                        catch (Exception exception)
+                        {
+                            AppLog.Write("tun-bypass", "Обработчик QUIC-ответов упал", exception);
+                        }
+                    });
                 }
             }
             Interlocked.Add(ref _quicDownlinkBytes, received.ReceivedBytes);
 
-            var headerLength = BuildUdpHeader((IPEndPoint)received.RemoteEndPoint, header);
-            var packet = new byte[headerLength + received.ReceivedBytes];
-            header.AsSpan(0, headerLength).CopyTo(packet);
-            buffer.AsSpan(0, received.ReceivedBytes).CopyTo(packet.AsSpan(headerLength));
+            var headerLength = BuildUdpHeader((IPEndPoint)received.RemoteEndPoint, outPacket);
+            var packetLength = headerLength + received.ReceivedBytes;
+            buffer.AsSpan(0, received.ReceivedBytes).CopyTo(outPacket.AsSpan(headerLength));
             try
             {
-                await local.SendToAsync(packet, SocketFlags.None, clientEndPoint, cancellationToken)
+                await local.SendToAsync(
+                        outPacket.AsMemory(0, packetLength), SocketFlags.None, clientEndPoint, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is SocketException or OperationCanceledException
@@ -1453,7 +1647,10 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
 
         _quicSeen[key] = now;
         var template = QuicFake.Template.Span;
+        var reportTtl = Interlocked.Exchange(ref _ttlReported, 1) == 0;
+        var ttlBefore = reportTtl ? ReadTtl(upstream) : 0;
         var ttlSet = TrySetTtl(upstream, QuicFake.Ttl);
+        var ttlAfterSet = reportTtl ? ReadTtl(upstream) : 0;
         var sent = 0;
         try
         {
@@ -1478,8 +1675,40 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
             }
         }
 
+        if (reportTtl)
+        {
+            Trace?.Invoke($"QUIC: TTL сокета: было {ttlBefore}, после установки {ttlAfterSet} " +
+                          $"(применилось: {ttlSet}), после возврата {ReadTtl(upstream)}");
+        }
+
         Interlocked.Add(ref _fakeQuicPackets, sent);
         Trace?.Invoke($"QUIC: фейк Initial ×{sent} (TTL {QuicFake.Ttl}) → {destination}");
+    }
+
+    /// <summary>
+    /// Длинный заголовок QUIC (Initial/Handshake/Retry/Version Negotiation) с пустым
+    /// DCID. Настоящие ответы сервера адресуются SCID клиента; пустой DCID бывает
+    /// только у ответа на поддельный Initial с пустым SCID.
+    /// </summary>
+    private static bool IsZeroDcidQuicPacket(ReadOnlySpan<byte> datagram) =>
+        datagram.Length >= 6 && (datagram[0] & 0x80) != 0 && datagram[5] == 0;
+
+    /// <summary>Длинный заголовок QUIC, у которого клиент указал непустой SCID.</summary>
+    private static bool HasNonZeroQuicSourceCid(ReadOnlySpan<byte> datagram)
+    {
+        if (datagram.Length < 7 || (datagram[0] & 0x80) == 0)
+        {
+            return false;
+        }
+
+        if (datagram[1] == 0 && datagram[2] == 0 && datagram[3] == 0 && datagram[4] == 0)
+        {
+            return false; // Version Negotiation — не Initial клиента
+        }
+
+        var dcidLength = datagram[5];
+        var scidLengthOffset = 6 + dcidLength;
+        return scidLengthOffset < datagram.Length && datagram[scidLengthOffset] > 0;
     }
 
     private static bool TryParseUdpHeader(
@@ -1557,18 +1786,36 @@ internal sealed class TlsFragmentForwarder : IAsyncDisposable
         return 22;
     }
 
-    private static async Task<IPEndPoint?> ResolveAsync(string host, int port, CancellationToken cancellationToken)
+    private async Task<IPEndPoint?> ResolveAsync(string host, int port, CancellationToken cancellationToken)
     {
         if (IPAddress.TryParse(host, out var address))
         {
             return new IPEndPoint(address, port);
         }
 
+        var now = Environment.TickCount64;
+        if (_dnsCache.TryGetValue(host, out var cached) && now < cached.ExpiresTick)
+        {
+            return new IPEndPoint(cached.Address, port);
+        }
+
         try
         {
             var addresses = await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, cancellationToken)
                 .ConfigureAwait(false);
-            return addresses.Length > 0 ? new IPEndPoint(addresses[0], port) : null;
+            var resolved = addresses.FirstOrDefault(item => item.AddressFamily == AddressFamily.InterNetwork);
+            if (resolved is null)
+            {
+                return null;
+            }
+
+            if (_dnsCache.Count > 512)
+            {
+                _dnsCache.Clear();
+            }
+
+            _dnsCache[host] = new CachedDns(resolved, now + DnsCacheMilliseconds);
+            return new IPEndPoint(resolved, port);
         }
         catch (Exception exception) when (exception is SocketException or OperationCanceledException)
         {

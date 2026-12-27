@@ -49,6 +49,14 @@ internal sealed class LanPacket
     /// </summary>
     public string Fingerprint { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Просьба ответить unicast-hello, даже если отправитель уже известен.
+    /// Нужна после перезапуска LAN-обмена на устройстве: его список соседей пуст,
+    /// а остальные уже знают его и без флага молчат (иначе был бы пинг-понг).
+    /// В ответе всегда false.
+    /// </summary>
+    public bool RequestReply { get; set; }
+
     public DateTime GeneratedAtUtc { get; set; }
     public List<LanSharedNode> Nodes { get; set; } = new();
 }
@@ -347,7 +355,9 @@ internal static class LanPeerService
         {
             try
             {
-                await BroadcastHelloAsync(CancellationToken.None).ConfigureAwait(false);
+                // RequestReply: соседи, которые уже знают это устройство, тоже ответят,
+                // и после перезапуска LAN-обмена мы снова получим их адреса.
+                await BroadcastHelloAsync(CancellationToken.None, requestReply: true).ConfigureAwait(false);
                 await Task.Delay(1500).ConfigureAwait(false);
                 await PullPeersAsync(CancellationToken.None).ConfigureAwait(false);
             }
@@ -425,7 +435,7 @@ internal static class LanPeerService
                b[0] == 127;
     }
 
-    private static LanPacket BuildHello(IReadOnlyList<LanSharedNode> shared) => new()
+    private static LanPacket BuildHello(IReadOnlyList<LanSharedNode> shared, bool requestReply = false) => new()
     {
         Kind = "hello",
         Id = _deviceId,
@@ -434,6 +444,7 @@ internal static class LanPeerService
         HttpPort = HttpPort,
         NodeCount = shared.Count,
         Fingerprint = ComputeFingerprint(shared),
+        RequestReply = requestReply,
         GeneratedAtUtc = DateTime.UtcNow,
     };
 
@@ -532,7 +543,7 @@ internal static class LanPeerService
         }
     }
 
-    private static async Task BroadcastHelloAsync(CancellationToken token)
+    private static async Task BroadcastHelloAsync(CancellationToken token, bool requestReply = false)
     {
         var udp = _udp;
         if (udp is null)
@@ -543,12 +554,13 @@ internal static class LanPeerService
         try
         {
             var shared = GetSharedSnapshot();
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(BuildHello(shared), Json);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(BuildHello(shared, requestReply), Json);
             if (bytes.Length > 1400)
             {
                 // Hello должен влезать в один UDP-пакет; список серверов тут не передаём
                 // (только счётчик и отпечаток состава).
-                bytes = JsonSerializer.SerializeToUtf8Bytes(BuildHello(Array.Empty<LanSharedNode>()), Json);
+                bytes = JsonSerializer.SerializeToUtf8Bytes(
+                    BuildHello(Array.Empty<LanSharedNode>(), requestReply), Json);
             }
 
             foreach (var target in BroadcastTargets())
@@ -700,10 +712,12 @@ internal static class LanPeerService
                     }
                 }
 
-                // Отвечаем unicast-hello только новому соседу или при смене его адреса:
-                // ответ на каждый hello порождал бесконечный пинг-понг hello между
+                // Отвечаем unicast-hello только новому соседу, при смене его адреса или
+                // по явной просьбе (RequestReply — ручной сбор/перезапуск LAN): ответ
+                // на каждый обычный hello порождал бесконечный пинг-понг hello между
                 // устройствами (постоянный CPU и трафик, на ТВ — до 90% ядра).
-                if (isNew || endpointChanged)
+                // В ответе RequestReply не выставляем, поэтому цепочка обрывается.
+                if (isNew || endpointChanged || packet.RequestReply)
                 {
                     try
                     {

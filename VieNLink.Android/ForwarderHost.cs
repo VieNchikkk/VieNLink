@@ -30,6 +30,9 @@ internal static class ForwarderHost
     /// <summary>Сколько фейковых QUIC Initial отправлено.</summary>
     public static long FakeQuicPackets => _forwarder?.FakeQuicPackets ?? 0;
 
+    /// <summary>Сколько ответов пришло на поддельный QUIC Initial (отброшены).</summary>
+    public static long FakeQuicReplies => _forwarder?.FakeQuicReplies ?? 0;
+
     /// <summary>QUIC-датаграммы вверх и ответы (downlink) через релей.</summary>
     public static long QuicUplinkPackets => _forwarder?.QuicUplinkPackets ?? 0;
 
@@ -122,9 +125,26 @@ internal static class ForwarderHost
         }
     }
 
+    private static readonly object PresetGate = new();
     private static DateTime _lastVideoPresetUtc;
     private static DateTime _lastQuicPresetUtc;
     private static DateTime _lastQuicVideoUtc;
+
+    /// <summary>Не чаще раза в 5 минут: события приходят из разных потоков релея.</summary>
+    private static bool TryTakePresetSlot(ref DateTime last)
+    {
+        var now = DateTime.UtcNow;
+        lock (PresetGate)
+        {
+            if (now - last < TimeSpan.FromMinutes(5))
+            {
+                return false;
+            }
+
+            last = now;
+            return true;
+        }
+    }
 
     /// <summary>
     /// Реальный видео-поток — лучшее доказательство, что стратегия работает: подтверждаем
@@ -133,12 +153,11 @@ internal static class ForwarderHost
     /// </summary>
     private static void OnVideoObserved(string host, long bytes)
     {
-        if (DateTime.UtcNow - _lastVideoPresetUtc < TimeSpan.FromMinutes(5))
+        if (!TryTakePresetSlot(ref _lastVideoPresetUtc))
         {
             return;
         }
 
-        _lastVideoPresetUtc = DateTime.UtcNow;
         try
         {
             var context = Android.App.Application.Context;
@@ -165,12 +184,11 @@ internal static class ForwarderHost
     /// </summary>
     private static void OnQuicDownlinkSeen()
     {
-        if (DateTime.UtcNow - _lastQuicVideoUtc < TimeSpan.FromMinutes(5))
+        if (!TryTakePresetSlot(ref _lastQuicVideoUtc))
         {
             return;
         }
 
-        _lastQuicVideoUtc = DateTime.UtcNow;
         try
         {
             var context = Android.App.Application.Context;
@@ -201,12 +219,11 @@ internal static class ForwarderHost
             var blocked = NetworkPresets.GetBlockQuic(context);
             if (downlink > 0)
             {
-                if (!blocked || DateTime.UtcNow - _lastQuicPresetUtc < TimeSpan.FromMinutes(5))
+                if (!blocked || !TryTakePresetSlot(ref _lastQuicPresetUtc))
                 {
                     return;
                 }
 
-                _lastQuicPresetUtc = DateTime.UtcNow;
                 NetworkPresets.SetBlockQuic(context, false);
                 AppLog.Write("presets",
                     $"QUIC реально работает ({uplink} вверх / {downlink} вниз) — разрешаю для " +
@@ -218,12 +235,11 @@ internal static class ForwarderHost
             // при снятой блокировке QUIC (blocked == false). Именно её молчание
             // (пакеты вверх есть, ответов нет) и должно включать блокировку.
             if (uplink < 50 || blocked || VideoBytes > 0 ||
-                DateTime.UtcNow - _lastQuicPresetUtc < TimeSpan.FromMinutes(5))
+                !TryTakePresetSlot(ref _lastQuicPresetUtc))
             {
                 return;
             }
 
-            _lastQuicPresetUtc = DateTime.UtcNow;
             NetworkPresets.SetBlockQuic(context, true);
             AppLog.Write("presets",
                 $"QUIC молчит ({uplink} пакетов вверх, 0 вниз, видео не шло) — " +
