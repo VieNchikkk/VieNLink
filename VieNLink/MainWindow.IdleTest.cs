@@ -143,7 +143,8 @@ public partial class MainWindow
         }
 
         var rows = due.Select(item => new RejectedNodeRow(item)).ToList();
-        await RecheckRejectedAsync(rows);
+        // Авто-перепроверка не удаляет неработающие из отсева — только ручная.
+        await RecheckRejectedAsync(rows, removeFailed: false);
     }
 
     private async Task RunIdleTestAsync(bool userIdle, bool searchNew = true)

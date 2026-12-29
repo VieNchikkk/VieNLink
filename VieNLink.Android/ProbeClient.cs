@@ -393,10 +393,15 @@ internal static class ProbeClient
     /// сводку (Tested — всего за все партии) и число выполненных партий.
     /// </summary>
     /// <summary>
-    /// Одиночная проверка серверов из отсева через отдельный процесс :probe.
+    /// Ручная проверка серверов из отсева через отдельный процесс :probe.
     /// DNS — явный UDP (как в пакетной проверке), текущий VPN не трогается.
+    /// Проверяем партиями по 20 (быстрее одиночных запусков :probe и с TCP-предпроверкой):
+    /// в статусе видно, какие серверы в текущей партии, затем итог партии — кто вернулся
+    /// в рабочие, кто удалён. Открывшиеся возвращаются в рабочие, неработающие после
+    /// ручной перепроверки удаляются из отсева (требование владельца 29.12.2026).
+    /// Возвращает имена обеих групп.
     /// </summary>
-    public static async Task RecheckRejectedAsync(
+    public static async Task<RejectedRecheckOutcome> RecheckRejectedAsync(
         IReadOnlyList<RejectedNode> items,
         IProgress<string>? progress,
         CancellationToken cancellationToken)
@@ -411,27 +416,40 @@ internal static class ProbeClient
         // пропускается. Прежнее значение возвращаем, если параллельно шёл другой ручной прогон.
         var previousManualRun = _manualRun;
         _manualRun = true;
+        var tested = 0;
+        var restored = new List<string>();
+        var removed = new List<string>();
+        const int batchSize = 20;
         try
         {
-            foreach (var item in items)
+            for (var start = 0; start < items.Count; start += batchSize)
             {
                 if (cancellationToken.IsCancellationRequested)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                progress?.Report($"Проверяю из отсева: {item.Node.Name}");
+                var chunk = items.Skip(start).Take(batchSize).ToList();
+                var range = chunk.Count == 1
+                    ? $"{start + 1} из {items.Count}"
+                    : $"{start + 1}–{start + chunk.Count} из {items.Count}";
+                progress?.Report(
+                    $"Проверяю из отсева ({range}): " +
+                    string.Join(", ", chunk.Take(4).Select(item => item.Node.Name)) +
+                    (chunk.Count > 4 ? $" и ещё {chunk.Count - 4}" : string.Empty));
+
                 // «Занято» может значить, что :probe ещё доигрывает чужую партию.
-                // Ждём её до двух минут, а не пропускаем сервер молча.
+                // Ждём её до двух минут, а не пропускаем серверы молча.
                 var busyWaits = 0;
+                NodeTestSummary summary;
                 while (true)
                 {
                     // DNS — явный UDP (77.88.8.8), как в пакетной проверке, а не через
                     // сам сервер: иначе у сервера с доменным адресом резолв его имени
                     // уходит в тот же прокси (DNS query loopback) и проверка всегда
                     // проваливается (сервер навсегда застревает в отсеве).
-                    var summary = await RunAsync(
-                        new[] { item.Node }, cancellationToken, null,
+                    summary = await RunAsync(
+                        chunk.Select(item => item.Node).ToList(), cancellationToken, null,
                         fullDomains: false).ConfigureAwait(false);
                     // RunAsync при отмене возвращает обычную сводку «Поиск серверов остановлен»,
                     // не бросая исключение. Без этой проверки отмена выглядела как успешное
@@ -448,18 +466,65 @@ internal static class ProbeClient
 
                     if (++busyWaits >= 240)
                     {
-                        // Не отчитываемся «Перепроверено N», если сервер так и не проверили.
+                        // Не отчитываемся «Перепроверено N», если серверы так и не проверили.
                         throw new InvalidOperationException("Проверка уже идёт — повторите позже");
                     }
 
                     await Task.Delay(500, cancellationToken).ConfigureAwait(false);
                 }
+
+                if (summary.Error is not null)
+                {
+                    // Ошибка сети/ядра или остановка — партия не проверена, из отсева
+                    // её не удаляем: прерываем прогон, уже проверенные учтены.
+                    throw new InvalidOperationException(summary.Error);
+                }
+
+                tested += chunk.Count;
+                // ApplyRejected уже вернул открывшихся в рабочие (их записи исчезли
+                // из отсева). Кто остался — не открылся (или не ответил по TCP):
+                // после ручной перепроверки удаляем его из отсева вообще.
+                var stillRejected = RejectedNodeStore.Load()
+                    .Select(item => item.Node.Id)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var batchRestored = new List<string>();
+                var batchRemoved = new List<string>();
+                foreach (var item in chunk)
+                {
+                    if (stillRejected.Contains(item.Node.Id))
+                    {
+                        RejectedNodeStore.Remove(new[] { item.Node.Id });
+                        removed.Add(item.Node.Name);
+                        batchRemoved.Add(item.Node.Name);
+                        AppLog.Write("probe",
+                            $"Отсев: «{item.Node.Name}» не открылся — удалён из отсева");
+                    }
+                    else
+                    {
+                        restored.Add(item.Node.Name);
+                        batchRestored.Add(item.Node.Name);
+                    }
+                }
+
+                progress?.Report(
+                    $"Партия ({range}): в рабочие {batchRestored.Count}" +
+                    (batchRestored.Count > 0
+                        ? $" ({string.Join(", ", batchRestored.Take(4))}" +
+                          (batchRestored.Count > 4 ? $" и ещё {batchRestored.Count - 4}" : string.Empty) + ")"
+                        : string.Empty) +
+                    $" · удалено из отсева {batchRemoved.Count}" +
+                    (batchRemoved.Count > 0
+                        ? $" ({string.Join(", ", batchRemoved.Take(4))}" +
+                          (batchRemoved.Count > 4 ? $" и ещё {batchRemoved.Count - 4}" : string.Empty) + ")"
+                        : string.Empty));
             }
         }
         finally
         {
             _manualRun = previousManualRun;
         }
+
+        return new RejectedRecheckOutcome(tested, restored, removed);
     }
 
     /// <summary>
@@ -1535,7 +1600,9 @@ internal static class ProbeClient
                 rejected.NodeData = RejectedNode.ToCached(node);
                 rejected.Reason = "не открылся при проверке отсева";
                 RejectedNodeStore.Save(rejectedItems);
-                AppLog.Write("probe", $"Отсев: «{node.Name}» не открылся, оставлен");
+                // RecheckRejectedAsync сразу после RunAsync удалит запись из отсева
+                // (ручная перепроверка неработающих не оставляет).
+                AppLog.Write("probe", $"Отсев: «{node.Name}» не открылся");
             }
 
             return true;

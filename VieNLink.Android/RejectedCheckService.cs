@@ -1,12 +1,28 @@
 namespace VieNLink.Mobile;
 
-/// <summary>Итог перепроверки отсева.</summary>
-internal sealed record RejectedCheckResult(int Tested, int Working, int Restored, string? Error);
+/// <summary>Итог ручной перепроверки отсева (с именами вернувшихся и удалённых).</summary>
+internal sealed record RejectedCheckResult(
+    int Tested,
+    int Working,
+    int Restored,
+    string? Error,
+    IReadOnlyList<string>? RestoredNames = null,
+    IReadOnlyList<string>? RemovedNames = null)
+{
+    public int Removed => RemovedNames?.Count ?? 0;
+}
+
+/// <summary>Итог одного прохода :probe по отсеву: сколько проверено и имена групп.</summary>
+internal sealed record RejectedRecheckOutcome(
+    int Tested,
+    List<string> Restored,
+    List<string> Removed);
 
 /// <summary>
-/// Перепроверка отсева через отдельный процесс :probe: он не трогает VpnService
+/// Ручная перепроверка отсева через отдельный процесс :probe: он не трогает VpnService
 /// и текущее подключение. DNS — явный UDP (как в пакетной проверке), серверы
-/// проверяются по одному. Открывшиеся возвращаются в рабочие, остальные остаются.
+/// проверяются партиями по 20. Открывшиеся возвращаются в рабочие, неработающие
+/// удаляются из отсева (требование владельца 29.12.2026).
 /// </summary>
 internal static class RejectedCheckService
 {
@@ -35,15 +51,13 @@ internal static class RejectedCheckService
             var batch = items
                 .Take(NodeTester.MaxBatch)
                 .ToList();
-            progress?.Report($"Перепроверяю отсев: {batch.Count} серверов");
-            await ProbeClient.RecheckRejectedAsync(batch, progress, cancellationToken);
-
-            // Что вернулось: записи, которых больше нет в отсеве.
-            var remaining = RejectedNodeStore.Load()
-                .Select(item => item.Node.Id)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var restored = batch.Count(item => !remaining.Contains(item.Node.Id));
-            return new RejectedCheckResult(batch.Count, restored, restored, null);
+            progress?.Report(items.Count > batch.Count
+                ? $"Перепроверяю отсев: первые {batch.Count} из {items.Count} серверов (лимит {NodeTester.MaxBatch})"
+                : $"Перепроверяю отсев: {batch.Count} серверов");
+            var outcome = await ProbeClient.RecheckRejectedAsync(batch, progress, cancellationToken);
+            return new RejectedCheckResult(
+                outcome.Tested, outcome.Restored.Count, outcome.Restored.Count, null,
+                outcome.Restored, outcome.Removed);
         }
         catch (System.OperationCanceledException)
         {

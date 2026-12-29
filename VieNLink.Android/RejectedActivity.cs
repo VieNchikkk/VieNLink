@@ -150,7 +150,8 @@ public sealed class RejectedActivity : BaseActivity
             "Перепроверка запускается кнопкой «Перепроверить всё» (отдельный процесс, VPN не " +
             "трогает) и автоматически при запуске приложения, если VPN выключен (по очереди " +
             "поднимает VPN на нескольких серверах отсева и отключает его): серверы, которые " +
-            "открылись, возвращаются в рабочие, остальные остаются в отсеве."));
+            "открылись, возвращаются в рабочие, а неработающие после ручной перепроверки " +
+            "удаляются из отсева."));
 
         page.AddView(Ui.Section(this, "Фильтр", P));
         var filterScroll = new HorizontalScrollView(this)
@@ -1047,10 +1048,35 @@ public sealed class RejectedActivity : BaseActivity
         {
             var result = await RejectedCheckService.RecheckAsync(
                 new Progress<string>(SetStatus), _cts.Token);
-            SetStatus(result.Error ?? (result.Restored > 0
-                ? $"Перепроверено {result.Tested}: в рабочие возвращено {result.Restored}."
-                : $"Перепроверено {result.Tested}: рабочих {result.Working}. " +
-                  "В рабочие никто не вернулся."));
+            if (result.Error is not null)
+            {
+                SetStatus(result.Error);
+            }
+            else
+            {
+                var restoredNames = ShortNames(result.RestoredNames);
+                var removedNames = ShortNames(result.RemovedNames);
+                var restoredText = result.Restored > 0
+                    ? $"в рабочие {result.Restored}" +
+                      (restoredNames.Length > 0 ? $" ({restoredNames})" : string.Empty)
+                    : "в рабочие 0";
+                var removedText = result.Removed > 0
+                    ? $"удалено из отсева {result.Removed}" +
+                      (removedNames.Length > 0 ? $" ({removedNames})" : string.Empty)
+                    : "удалено из отсева 0";
+                SetStatus($"Перепроверено {result.Tested} серверов: {restoredText} · {removedText}");
+                Ui.Toast(this, $"В рабочие: {result.Restored}, удалено из отсева: {result.Removed}");
+                AppLog.Write("probe",
+                    $"Ручная перепроверка отсева: проверено {result.Tested}, в рабочие {result.Restored}" +
+                    (result.RestoredNames is { Count: > 0 } restoredList
+                        ? " [" + string.Join("; ", restoredList) + "]"
+                        : string.Empty) +
+                    $", удалено из отсева {result.Removed}" +
+                    (result.RemovedNames is { Count: > 0 } removedList
+                        ? " [" + string.Join("; ", removedList) + "]"
+                        : string.Empty));
+            }
+
             Reload();
         }
         catch (System.OperationCanceledException)
@@ -1128,6 +1154,24 @@ public sealed class RejectedActivity : BaseActivity
         RejectedNodeStore.Remove(new[] { node.Id });
         SetStatus("Удалён из отсева: " + node.Name);
         Reload();
+    }
+
+    private static string ShortNames(IReadOnlyList<string>? names, int max = 6)
+    {
+        if (names is null || names.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var clean = names.Where(name => !string.IsNullOrWhiteSpace(name)).ToList();
+        if (clean.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return clean.Count <= max
+            ? string.Join(", ", clean)
+            : string.Join(", ", clean.Take(max)) + $" и ещё {clean.Count - max}";
     }
 
     private void SetStatus(string text) => RunOnUiThread(() =>

@@ -140,40 +140,110 @@ public partial class MainWindow
             return;
         }
 
-        await RecheckRejectedAsync(rows);
+        await RecheckRejectedAsync(rows, removeFailed: true);
     }
 
     private async void OnRecheckAllRejectedClick(object sender, RoutedEventArgs e)
     {
-        var rows = (_rejectedView?.Cast<RejectedNodeRow>() ?? _rejectedRows)
-            .Take(200)
-            .ToList();
+        // В отсеве может быть больше 200 записей: проверяем первые 200 (как и раньше),
+        // но явно пишем на вкладке, сколько проверяется и сколько всего.
+        var all = (_rejectedView?.Cast<RejectedNodeRow>() ?? _rejectedRows).ToList();
+        var rows = all.Take(200).ToList();
         if (rows.Count == 0)
         {
             SetStatus("Отсев пуст", "Перепроверять нечего");
             return;
         }
 
-        await RecheckRejectedAsync(rows);
+        if (all.Count > rows.Count)
+        {
+            SetRejectedProgress($"Проверяю первые {rows.Count} из {all.Count} серверов отсева (лимит 200)…");
+        }
+
+        await RecheckRejectedAsync(rows, removeFailed: true);
     }
 
-    private async Task RecheckRejectedAsync(IReadOnlyList<RejectedNodeRow> rows)
+    /// <summary>Строка хода/итога перепроверки отсева на вкладке «Отсев — Перепроверка».</summary>
+    private void SetRejectedProgress(string text)
+    {
+        if (RejectedProgressText is null)
+        {
+            return;
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            RejectedProgressText.Text = text;
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(new Action(() => RejectedProgressText.Text = text));
+        }
+    }
+
+    private static string ShortNames(IEnumerable<string> names, int max = 8)
+    {
+        var list = names.Where(name => !string.IsNullOrWhiteSpace(name)).ToList();
+        if (list.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return list.Count <= max
+            ? string.Join(", ", list)
+            : string.Join(", ", list.Take(max)) + $" и ещё {list.Count - max}";
+    }
+
+    /// <summary>
+    /// Перепроверка серверов из отсева. Ручная (кнопки «Перепроверить выбранные»/«Перепроверить
+    /// все»): открывшиеся возвращаются в рабочие, неработающие полностью удаляются из отсева.
+    /// Авто-перепроверка (<paramref name="removeFailed"/> = false): неработающие остаются в отсеве
+    /// до следующего прохода, чтобы фоновый проход не вычистил весь список.
+    /// Ход проверки виден на вкладке отсева: имя проверяемого сервера, счётчик и результат.
+    /// </summary>
+    private async Task RecheckRejectedAsync(IReadOnlyList<RejectedNodeRow> rows, bool removeFailed = false)
     {
         if (!BeginOperation("перепроверку отсева"))
         {
             return;
         }
 
+        var total = rows.Count;
+        var done = 0;
+        var okSoFar = 0;
+        var failedSoFar = 0;
         try
         {
-            SetStatus("Перепроверяю отсев", $"{rows.Count} серверов…");
+            SetStatus("Перепроверяю отсев", $"{total} серверов…");
+            SetRejectedProgress($"Проверяю отсев: 0 из {total}…");
             var nodes = rows.Select(row => row.Entry.Node).ToList();
             var progress = new Progress<string>(line => StatusDetail.Text = line);
             var summary = await _probe.TestAsync(
                 nodes,
                 _settings,
                 progress,
-                null,
+                node =>
+                {
+                    // onNodeTested вызывается из рабочих потоков (и повторно для
+                    // подтверждённых провалов) — обновление вкладки через Dispatcher.
+                    var checkedCount = Interlocked.Increment(ref done);
+                    var working = node.Status == NodeStatus.Working;
+                    if (working)
+                    {
+                        Interlocked.Increment(ref okSoFar);
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref failedSoFar);
+                    }
+
+                    var result = working
+                        ? "работает → в рабочие"
+                        : removeFailed ? "не работает → удалён из отсева" : "не работает";
+                    var line = $"Проверяю отсев ({checkedCount} из {total}): {node.Name} — {result}";
+                    SetRejectedProgress(line);
+                    AppLog.Write("probe", "Отсев: " + line);
+                },
                 _operation!.Token,
                 concurrency: 3,
                 timeoutMs: 4000);
@@ -181,41 +251,81 @@ public partial class MainWindow
             var recovered = nodes
                 .Where(node => node.Status == NodeStatus.Working)
                 .ToList();
+            var failed = nodes
+                .Where(node => node.Status != NodeStatus.Working)
+                .ToList();
 
             // Успешные сразу возвращаем в рабочие: это та же проверка, что и кнопка,
-            // а не отдельное ручное решение. Остальные остаются в отсеве.
+            // а не отдельное ручное решение. Из отсева они при этом удаляются.
             if (recovered.Count > 0)
             {
                 RestoreRejectedNodes(recovered, "Перепроверка отсева",
                     $"В рабочие возвращено: {recovered.Count}");
             }
 
-            var remaining = RejectedNodeStore.Load();
-            var testedById = nodes.ToDictionary(node => node.Id, StringComparer.OrdinalIgnoreCase);
-            foreach (var item in remaining)
+            if (removeFailed)
             {
-                if (testedById.TryGetValue(item.Node.Id, out var tested))
+                // Ручная перепроверка: неработающие серверы полностью удаляем из отсева.
+                if (failed.Count > 0)
                 {
-                    item.Node = tested;
-                    item.RejectedAtUtc = DateTime.UtcNow;
+                    RejectedNodeStore.Remove(failed.Select(node => node.Id));
+                }
+            }
+            else
+            {
+                // Авто-перепроверка: неработающие остаются в отсеве до следующего прохода.
+                var remaining = RejectedNodeStore.Load();
+                var testedById = nodes.ToDictionary(node => node.Id, StringComparer.OrdinalIgnoreCase);
+                var changed = false;
+                foreach (var item in remaining)
+                {
+                    if (testedById.TryGetValue(item.Node.Id, out var tested))
+                    {
+                        item.Node = tested;
+                        item.RejectedAtUtc = DateTime.UtcNow;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    RejectedNodeStore.Save(remaining);
                 }
             }
 
-            RejectedNodeStore.Save(remaining);
             ReloadRejected();
+            var recoveredNames = ShortNames(recovered.Select(node => node.Name));
+            var failedNames = ShortNames(failed.Select(node => node.Name));
+            var resultText = removeFailed
+                ? $"Проверено {total} серверов: в рабочие {recovered.Count}" +
+                  (recovered.Count > 0 ? $" ({recoveredNames})" : string.Empty) +
+                  $" · удалено из отсева {failed.Count}" +
+                  (failed.Count > 0 ? $" ({failedNames})" : string.Empty)
+                : $"Авто-перепроверка: проверено {total}, в рабочие {recovered.Count}, " +
+                  $"осталось в отсеве {failed.Count}";
+            SetRejectedProgress(resultText);
             SetStatus("Перепроверка отсева",
-                $"Рабочих: {recovered.Count} из {rows.Count}, доменов: {summary.BestDomains}. " +
-                $"Возвращено в рабочие: {recovered.Count}.");
-            AppendLog($"Отсев: перепроверено {rows.Count}, рабочих {recovered.Count}, " +
-                      $"возвращено в рабочие {recovered.Count}");
+                $"Проверено {total}: в рабочие {recovered.Count}, " +
+                (removeFailed ? $"удалено из отсева {failed.Count}" : $"осталось в отсеве {failed.Count}") +
+                $", доменов: {summary.BestDomains}.");
+            var logLine = $"Отсев: перепроверено {total}, в рабочие {recovered.Count}" +
+                          (recovered.Count > 0 ? $" ({string.Join(", ", recovered.Select(node => node.Name))})" : string.Empty) +
+                          (removeFailed
+                              ? $", удалено из отсева {failed.Count}" +
+                                (failed.Count > 0 ? $" ({string.Join(", ", failed.Select(node => node.Name))})" : string.Empty)
+                              : $", осталось в отсеве {failed.Count}");
+            AppendLog(logLine);
+            AppLog.Write("probe", logLine + (removeFailed ? " [вручную]" : " [авто]"));
         }
         catch (OperationCanceledException)
         {
             SetStatus("Перепроверка отсева отменена", string.Empty);
+            SetRejectedProgress($"Перепроверка отсева отменена: проверено {done} из {total}");
         }
         catch (Exception exception)
         {
             ReportError("Не удалось перепроверить отсев", exception);
+            SetRejectedProgress("Ошибка перепроверки отсева: " + exception.Message);
         }
         finally
         {

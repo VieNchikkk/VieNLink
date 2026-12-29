@@ -1381,6 +1381,8 @@
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock x:Name="RejectedSummaryText" Style="{StaticResource HintText}"
                                    TextWrapping="Wrap" Margin="0,0,0,4" />
+                        <TextBlock x:Name="RejectedProgressText" Style="{StaticResource HintText}"
+                                   TextWrapping="Wrap" Margin="0,0,0,6" />
                         <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,8"
                                    Text="Сюда попадают серверы, которые раньше работали, но перестали открывать сайты. Удачное подключение или успешная перепроверка возвращают их в рабочие." />
                         <WrapPanel Margin="0,0,0,6">
