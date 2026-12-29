@@ -225,6 +225,11 @@ internal static class ProbeScheduler
                 if (startupRecheck || now - _lastRecheckUtc >= recheckInterval)
                 {
                     _lastRecheckUtc = now;
+                    // Пока идут партии перепроверки рабочих, стартовое окно показа
+                    // кэша продлевается: иначе при 97 старых рабочих и партии 20
+                    // окно истекало после 3-й партии и оставшиеся выпадали из
+                    // счётчиков, хотя их ещё не успели проверить.
+                    NodeStore.ExtendStartupGrace();
                     var recheck = await ProbeClient
                         .RunBatchAsync(RecheckBatch, CancellationToken.None, workingOnly: true)
                         .ConfigureAwait(false);

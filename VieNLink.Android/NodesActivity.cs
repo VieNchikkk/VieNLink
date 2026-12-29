@@ -339,6 +339,9 @@ public sealed class NodesActivity : BaseActivity
         {
             // Несколько партий подряд по одному нажатию: 5 × 200 = до 1000 серверов.
             // Ручная проверка перепроверяет и рабочие серверы, иначе счётчики не менялись бы.
+            // На время ручной перепроверки продлеваем стартовое окно показа кэша:
+            // ранее рабочие серверы не должны выпадать из счётчиков до своей проверки.
+            NodeStore.ExtendStartupGrace();
             var (summary, _) = await ProbeClient.RunBatchesAsync(
                 ProbeClient.ManualBatches,
                 NodeTester.MaxBatch,
@@ -355,6 +358,7 @@ public sealed class NodesActivity : BaseActivity
                             ? $"Партия {batch} из {ProbeClient.ManualBatches}: {state.Stage}"
                             : $"Партия {batch} из {ProbeClient.ManualBatches}",
                     }));
+            NodeStore.EndStartupGraceIfNoStale();
             SetProgress(MainActivity.DescribeTestResult(summary));
             // Даём итогу побыть на экране: ActivityText от :probe («Проверено 200: рабочих 2»)
             // иначе перекрывает сводку по всем партиям уже на следующем такте (2 с).

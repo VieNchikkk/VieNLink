@@ -107,6 +107,19 @@ public partial class MainWindow : Window
     /// <summary>Снимает стартовое окно: дальше действует обычное правило 30 минут.</summary>
     private void EndStartupGrace() => _startupGraceActive = false;
 
+    /// <summary>
+    /// Продлевает стартовое окно на время перепроверки рабочих (как на Android):
+    /// пока партии идут, ранее рабочие не должны выпадать из счётчиков просто из-за
+    /// возраста проверки. Если окно снято, не включает его заново.
+    /// </summary>
+    private void ExtendStartupGrace()
+    {
+        if (_startupGraceActive)
+        {
+            _startupGraceUntilUtc = DateTime.UtcNow.Add(StartupGraceLimit);
+        }
+    }
+
     /// <summary>Правило показа счётчиков и списка «Рабочие» с учётом стартового окна.</summary>
     private bool IsCountableForDisplay(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
         NodeAvailability.IsCountableForDisplay(node, onlyMine, nowUtc, InStartupGrace);

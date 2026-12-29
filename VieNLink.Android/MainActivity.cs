@@ -395,6 +395,7 @@ public sealed partial class MainActivity : BaseActivity
             }
 
             // workingOnly: только серверы, которые уже были рабочими и чья проверка истекла.
+            NodeStore.ExtendStartupGrace();
             var summary = await ProbeClient
                 .RunBatchAsync(20, token, workingOnly: true)
                 .ConfigureAwait(false);
@@ -1788,6 +1789,10 @@ public sealed partial class MainActivity : BaseActivity
         // Явное действие пользователя снимает прежнюю остановку.
         ProbeClient.Resume();
         _finding = true;
+        // Ручная проверка перепроверяет и ранее рабочие: на время прогона показываем
+        // их в счётчиках (окно продлевается перед каждой партией ниже), чтобы они
+        // не выпадали из шапки просто из-за возраста проверки, пока идёт очередь.
+        NodeStore.ExtendStartupGrace();
         UpdateProbeBadge();
         // Запоминаем, сколько рабочих было до прогона: в итоговой строке покажем
         // суммарное изменение за прогон.
@@ -1860,10 +1865,12 @@ public sealed partial class MainActivity : BaseActivity
                             : "Проверяю рабочие серверы…";
                     RefreshHeader();
                 }));
+                NodeStore.ExtendStartupGrace();
                 var recheck = await ProbeClient.RunBatchAsync(
                     NodeTester.MaxBatch, cts.Token, workingProgress, workingOnly: true, manual: true);
                 recheckedWorking = recheck.Tested;
                 recheckedAlive = recheck.Working;
+                NodeStore.EndStartupGraceIfNoStale();
             }
 
             var live = NodeStore.HeaderSummary().Working;

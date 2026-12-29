@@ -155,6 +155,11 @@ internal static class Maintenance
                 {
                     try
                     {
+                        // Экран погашен, но перепроверка рабочих идёт: продлеваем
+                        // стартовое окно, чтобы после включения экрана (OnResume
+                        // снова включает окно) и во время проверки ранее рабочие
+                        // не выпадали из счётчиков до своей очереди.
+                        NodeStore.ExtendStartupGrace();
                         var recheck = await ProbeClient
                             .RunBatchAsync(ProbeProfile.RecheckBatch, cancellationToken, workingOnly: true)
                             .ConfigureAwait(false);

@@ -229,6 +229,9 @@ public partial class MainWindow
                 return;
             }
 
+            // Ручная проверка может идти дольше стартового окна — продлеваем его
+            // на время проверки, чтобы ранее рабочие не выпадали из счётчиков.
+            ExtendStartupGrace();
             await RunTestAsync(batch, "Проверка серверов");
         }
         catch (OperationCanceledException)
@@ -242,6 +245,13 @@ public partial class MainWindow
         finally
         {
             EndOperation();
+            // Проверка завершена: если устаревших рабочих больше нет, снимаем
+            // стартовое окно показа кэша — дальше действует обычное правило 30 минут.
+            if (_startupGraceActive && !HasStaleWorkingNodes())
+            {
+                EndStartupGrace();
+                UpdateSummary();
+            }
             UpdateConnectionUi();
         }
     }
@@ -276,6 +286,9 @@ public partial class MainWindow
             var before = NodeCount;
             var tested = 0;
             var newTotal = 0;
+            // Долгая ручная проверка всех серверов: продлеваем стартовое окно,
+            // чтобы ранее рабочие не выпадали из счётчиков до своей очереди.
+            ExtendStartupGrace();
             for (var index = 0; index < all.Count; index += batchSize)
             {
                 _operation!.Token.ThrowIfCancellationRequested();
@@ -312,6 +325,11 @@ public partial class MainWindow
         finally
         {
             EndOperation();
+            if (_startupGraceActive && !HasStaleWorkingNodes())
+            {
+                EndStartupGrace();
+                UpdateSummary();
+            }
             UpdateConnectionUi();
         }
     }
@@ -356,6 +374,7 @@ public partial class MainWindow
 
     private async Task RunTestAsync(IReadOnlyList<ProxyNode> nodes, string title)
     {
+        ExtendStartupGrace();
         var connected = _manager.IsConnected;
         var tunConnected = connected && _settings.TunnelMode == TunnelMode.Tun;
 
