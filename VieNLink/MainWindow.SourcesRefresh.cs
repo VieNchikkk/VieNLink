@@ -447,7 +447,7 @@ public partial class MainWindow
 
         // В нижней строке — общий счётчик доступных, как щит в шапке. Число рабочих
         // последней партии (например, 13) рядом со щитом (12) читалось как ошибка счёта.
-        var available = AllRows.Count(row => NodeAvailability.IsCountable(
+        var available = AllRows.Count(row => IsCountableForDisplay(
             row.Node, _settings.ConnectOnlyMine, DateTime.UtcNow));
         FooterText.Text = available > 0
             ? $"Доступных серверов: {available}. Подключение — 127.0.0.1:{_manager.ActiveMixedPort}"

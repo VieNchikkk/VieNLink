@@ -86,12 +86,57 @@ public partial class MainWindow : Window
     /// <summary>Сбой сервера пришёл во время другой операции: переключимся сразу после неё.</summary>
     private ProxyNode? _pendingFailoverNode;
 
+    /// <summary>Страховочное окно стартового показа ранее рабочих из кэша (как на Android):
+    /// обычно снимается после первой перепроверки рабочих, ограничено тремя минутами.</summary>
+    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromSeconds(180);
+    private DateTime _startupGraceUntilUtc;
+    private bool _startupGraceActive;
+    private bool InStartupGrace => _startupGraceActive && DateTime.UtcNow < _startupGraceUntilUtc;
+
+    /// <summary>
+    /// Включает стартовое окно показа кэша: после чтения кэша или возврата в окно после
+    /// простоя ранее рабочие серверы видны сразу, не дожидаясь перепроверки. Иначе после
+    /// включения ПК/выхода из сна счётчики показывают 0, пока фон не проверит партию.
+    /// </summary>
+    private void BeginStartupGrace()
+    {
+        _startupGraceUntilUtc = DateTime.UtcNow.Add(StartupGraceLimit);
+        _startupGraceActive = true;
+    }
+
+    /// <summary>Снимает стартовое окно: дальше действует обычное правило 30 минут.</summary>
+    private void EndStartupGrace() => _startupGraceActive = false;
+
+    /// <summary>Правило показа счётчиков и списка «Рабочие» с учётом стартового окна.</summary>
+    private bool IsCountableForDisplay(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
+        NodeAvailability.IsCountableForDisplay(node, onlyMine, nowUtc, InStartupGrace);
+
+    /// <summary>Есть ли в рабочих строках устаревшие записи (статус рабочий, без провала,
+    /// с успешной проверкой, но старше 30 минут), которые покажет стартовое окно.</summary>
+    private bool HasStaleWorkingNodes()
+    {
+        var now = DateTime.UtcNow;
+        return _workingRows.Any(row =>
+            NodeAvailability.IsWorkingResult(row.Node, onlyMine: false) &&
+            !NodeAvailability.IsCountable(row.Node, onlyMine: false, now));
+    }
+
     /// <summary>
     /// Возврат в окно после простоя: если свежих серверов нет, сразу запускаем
     /// короткую перепроверку, не дожидаясь минутного такта.
     /// </summary>
     private void EnsureCountersFresh()
     {
+        // Возврат в окно после простоя (сон/свёрнутое приложение): показываем ранее
+        // рабочие из кэша сразу, не дожидаясь перепроверки. Окно нужно только при
+        // включённой автоматике — именно она и перепроверит серверы.
+        if (!_closing && _initialLoad.IsCompleted && _settings.IdleTestEnabled &&
+            !_settings.AutomationPaused && HasStaleWorkingNodes())
+        {
+            BeginStartupGrace();
+            UpdateSummary();
+        }
+
         if (_closing || _busy || _idleTesting || !_settings.IdleTestEnabled ||
             _settings.AutomationPaused || _workingRows.Count == 0 ||
             FreshWorkingCount() >= NodeLimits.MinWorkingNodes)

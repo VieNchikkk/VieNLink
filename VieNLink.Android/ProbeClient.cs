@@ -220,6 +220,9 @@ internal static class ProbeClient
         _activityUntilUtc = DateTime.UtcNow.AddSeconds(Math.Max(1, holdSeconds));
     }
 
+    /// <summary>Партия ничего не проверяла: все серверы для неё уже свежие.</summary>
+    public const string NothingToCheckError = "Проверять нечего: все серверы проверены недавно";
+
     /// <summary>
     /// Проверяет накопившиеся/давно проверенные серверы небольшой партией.
     /// <paramref name="recheckWorking"/> — ручная проверка: перепроверяются и рабочие
@@ -358,7 +361,7 @@ internal static class ProbeClient
         {
             return new NodeTestSummary(0, 0, 0, NodeStore.Nodes.Count == 0
                 ? "Список серверов пуст: сначала обновите источники"
-                : "Проверять нечего: все серверы проверены недавно");
+                : NothingToCheckError);
         }
 
         return await RunAsync(candidates, cancellationToken, progress, fullDomains: !workingOnly)

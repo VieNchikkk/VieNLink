@@ -4516,6 +4516,54 @@ internal static class Program
                 onlyMine: false, now),
             "рабочий без даты проверки не показывается в счётчиках");
 
+        // 29.12.2026: стартовое окно показа кэша. После включения телефона/запуска ПК
+        // ранее рабочие серверы видны сразу, пока идёт первая перепроверка, — иначе
+        // счётчики показывают 0, и только потом прибавляются (жалоба владельца).
+        // Провал, отсутствие успеха, «только мои» и конец окна действуют как обычно.
+        var cacheWorking = new ProxyNode
+        {
+            Status = NodeStatus.Working,
+            DelayMs = 120,
+            CheckedAtUtc = now.AddHours(-8),
+            YoutubeOk = true,
+        };
+        Check(!NodeAvailability.IsCountable(cacheWorking, onlyMine: false, now),
+            "старый рабочий из кэша без стартового окна не показывается");
+        Check(NodeAvailability.IsCountableForDisplay(cacheWorking, onlyMine: false, now, startupGrace: true),
+            "в стартовом окне старый рабочий из кэша показывается, пока идёт перепроверка");
+        Check(!NodeAvailability.IsCountableForDisplay(cacheWorking, onlyMine: false, now, startupGrace: false),
+            "после стартового окна старый рабочий снова не показывается");
+        Check(!NodeAvailability.IsCountableForDisplay(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    CheckedAtUtc = now.AddHours(-8),
+                    FailCount = 1,
+                },
+                onlyMine: false, now, startupGrace: true),
+            "подтверждённый провал не показывается и в стартовом окне");
+        Check(!NodeAvailability.IsCountableForDisplay(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    CheckedAtUtc = now.AddHours(-8),
+                },
+                onlyMine: false, now, startupGrace: true),
+            "запись без успешной проверки не показывается и в стартовом окне");
+        Check(NodeAvailability.IsCountableForDisplay(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    CheckedAtUtc = now.AddHours(-8),
+                    IsMine = true,
+                },
+                onlyMine: true, now, startupGrace: true),
+            "личный старый рабочий показывается в окне при «Только мои»");
+        Check(!NodeAvailability.IsCountableForDisplay(cacheWorking, onlyMine: true, now, startupGrace: true),
+            "чужой старый рабочий не показывается при «Только мои»");
+
         // Android меряет задержку только по Cloudflare: узел, открывший лишь YouTube,
         // обязан остаться доступным для кнопки YouTube.
         var youtubeOnly = new ProxyNode

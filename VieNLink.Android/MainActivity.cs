@@ -274,6 +274,12 @@ public sealed partial class MainActivity : BaseActivity
         // чтобы счётчики появились сразу, как только файл прочитан.
         NodeStore.EarlySnapshotPublished -= OnEarlySnapshotPublished;
         NodeStore.EarlySnapshotPublished += OnEarlySnapshotPublished;
+        // Включили экран/вернулись в приложение после простоя: ранее рабочие серверы из
+        // кэша показываем сразу, не дожидаясь перепроверки (жалоба 29.12.2026: после
+        // включения телефона было 50+ рабочих, а приложение показывало 0, пока фон не
+        // проверит партию). Окно снимется после первой перепроверки или через
+        // StartupGraceLimit; подтверждённый провал и «только мои» действуют как обычно.
+        NodeStore.BeginStartupGrace();
         RefreshHeader();
         EnsureTrafficMonitor();
 
@@ -394,6 +400,7 @@ public sealed partial class MainActivity : BaseActivity
                 .ConfigureAwait(false);
             if (summary.Tested > 0 && !token.IsCancellationRequested)
             {
+                NodeStore.EndStartupGraceIfNoStale();
                 RunOnUiThread(RefreshHeader);
             }
         }

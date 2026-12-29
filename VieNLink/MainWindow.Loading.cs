@@ -273,6 +273,18 @@ public partial class MainWindow
             _sourceRows.Add(new SourceRow(source));
         }
 
+        // После запуска/выхода из сна ранее рабочие серверы из кэша показываем сразу,
+        // не дожидаясь перепроверки: иначе счётчики висят на нулях, пока фоновая партия
+        // не обновит CheckedAtUtc (жалоба 29.12.2026: «было 50+ рабочих, куда делись»).
+        // Окно снимется после первой перепроверки рабочих или через StartupGraceLimit.
+        var startupNow = DateTime.UtcNow;
+        if (snapshot.Nodes.Any(node =>
+                NodeAvailability.IsWorkingResult(node, onlyMine: false) &&
+                !NodeAvailability.IsCountable(node, onlyMine: false, startupNow)))
+        {
+            BeginStartupGrace();
+        }
+
         ReplaceNodes(snapshot.Nodes);
         // Рабочий сервер не может одновременно лежать в отсеве: такие «фантомы»
         // оставлял старый откат партии проверки.
@@ -508,7 +520,7 @@ public partial class MainWindow
                 continue;
             }
 
-            if (!NodeAvailability.IsCountable(node, onlyMine: false, now))
+            if (!IsCountableForDisplay(node, onlyMine: false, now))
             {
                 staleWorking++;
                 continue;
@@ -614,10 +626,11 @@ public partial class MainWindow
         // Количество серверов показываем прямо в заголовках подвкладок.
         // IsEmpty дешевле полного перебора 30 000 строк с фильтром при каждой проверке.
         var hasVisible = _view is null ? _rows.Count > 0 : !_view.IsEmpty;
-        // В «Рабочих» — только действительно рабочие (IsCountable): без подтверждённого
-        // провала и с проверкой не старше WorkingDeadAfterMinutes (30 минут).
+        // В «Рабочих» — только действительно рабочие (IsCountable, а в стартовом окне
+        // показа кэша — ранее рабочие из кэша): без подтверждённого провала и с проверкой
+        // не старше WorkingDeadAfterMinutes (30 минут).
         var workingNow = _workingRows.Count(row =>
-            NodeAvailability.IsCountable(row.Node, onlyMine: false, DateTime.UtcNow));
+            IsCountableForDisplay(row.Node, onlyMine: false, DateTime.UtcNow));
         NodesUntestedTab.Header = $"Непроверенные ({_rows.Count})";
         NodesWorkingTab.Header = $"Рабочие ({workingNow})";
         UpdateMaskedCount();

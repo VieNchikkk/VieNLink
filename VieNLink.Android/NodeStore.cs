@@ -40,10 +40,12 @@ internal static class NodeStore
     /// <summary>
     /// Страховочное окно стартового показа ранее рабочих серверов. Обычно снимается
     /// после первой фоновой перепроверки рабочих (<see cref="EndStartupGrace"/>),
-    /// ограничено двумя минутами. Нужно, чтобы после простоя на входе в приложение
-    /// были видны результаты последней проверки, даже если им больше часа.
+    /// ограничено тремя минутами (партия 60 серверов в :probe занимает 1–2 минуты).
+    /// Нужно, чтобы после включения телефона/простоя на входе в приложение сразу были
+    /// видны результаты последней проверки из кэша, а не 0 до конца перепроверки.
+    /// Подтверждённый провал и фильтр «только мои» действуют и в окне.
     /// </summary>
-    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromSeconds(180);
     private static long _startupGraceUntilTicks;
     private static int _startupGraceActive;
 
@@ -51,8 +53,42 @@ internal static class NodeStore
         Volatile.Read(ref _startupGraceActive) == 1 &&
         DateTime.UtcNow.Ticks < Volatile.Read(ref _startupGraceUntilTicks);
 
+    /// <summary>Идёт ли стартовое окно показа кэша (см. <see cref="BeginStartupGrace"/>).</summary>
+    public static bool StartupGraceActive => InStartupGrace;
+
     /// <summary>Снимает стартовое окно: дальше действует обычное правило свежести.</summary>
-    public static void EndStartupGrace() => Volatile.Write(ref _startupGraceActive, 0);
+    public static void EndStartupGrace()
+    {
+        Volatile.Write(ref _startupGraceActive, 0);
+        InvalidateCounts();
+    }
+
+    /// <summary>
+    /// Снимает стартовое окно, только когда в снимке не осталось ранее рабочих серверов
+    /// старше 30 минут (все перепроверены или получили провал). Иначе окно остаётся до
+    /// следующей партии: если старых рабочих больше одной партии, счётчики не должны
+    /// обрываться с полного числа до проверенной части, пока идёт перепроверка.
+    /// </summary>
+    public static void EndStartupGraceIfNoStale()
+    {
+        if (!InStartupGrace)
+        {
+            return;
+        }
+
+        var snapshot = _snapshot;
+        var now = DateTime.UtcNow;
+        foreach (var node in snapshot)
+        {
+            if (NodeAvailability.IsWorkingResult(node, onlyMine: false) &&
+                !NodeAvailability.IsCountable(node, onlyMine: false, now))
+            {
+                return;
+            }
+        }
+
+        EndStartupGrace();
+    }
 
     private static void ArmStartupGrace()
     {
@@ -61,14 +97,51 @@ internal static class NodeStore
     }
 
     /// <summary>
-    /// Рабочий ли сервер для счётчиков, квот и кнопок: то же правило, что у шапки —
+    /// Включает стартовое окно показа кэша: после чтения рабочего кэша (<see cref="EnsureLoaded"/>)
+    /// или возврата в приложение с включённым экраном (MainActivity.OnResume). Окно
+    /// включается только если в снимке есть ранее рабочие серверы, которые по строгому
+    /// правилу (30 минут) уже не показываются: их перепроверит фон, и до конца проверки
+    /// счётчики не падают в ноль. Если таких нет, окно не трогаем.
+    /// </summary>
+    public static void BeginStartupGrace()
+    {
+        var snapshot = _snapshot;
+        if (snapshot.Length == 0)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var hasStale = false;
+        foreach (var node in snapshot)
+        {
+            if (NodeAvailability.IsWorkingResult(node, onlyMine: false) &&
+                !NodeAvailability.IsCountable(node, onlyMine: false, now))
+            {
+                hasStale = true;
+                break;
+            }
+        }
+
+        if (!hasStale)
+        {
+            return;
+        }
+
+        ArmStartupGrace();
+        InvalidateCounts();
+    }
+
+    /// <summary>
+    /// Рабочий ли сервер для счётчиков, квот и кнопок: строгое правило
     /// <see cref="NodeAvailability.IsCountable"/> (без подтверждённого провала и с
-    /// проверкой не старше WorkingDeadAfterMinutes, 30 минут). Стартовое окно больше
-    /// не игнорирует возраст: записи из старого кэша не показываются как рабочие,
-    /// пока фон их не перепроверит.
+    /// проверкой не старше WorkingDeadAfterMinutes, 30 минут) плюс стартовое окно
+    /// показа кэша (<see cref="NodeAvailability.IsCountableForDisplay"/>): пока после
+    /// входа в приложение идёт первая перепроверка рабочих, ранее рабочие серверы из
+    /// кэша показываются сразу, а не 0.
     /// </summary>
     private static bool IsCountableNow(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
-        NodeAvailability.IsCountable(node, onlyMine, nowUtc);
+        NodeAvailability.IsCountableForDisplay(node, onlyMine, nowUtc, InStartupGrace);
 
     public static List<SourceDefinition> Sources { get; } = new();
     public static List<ProxyNode> Nodes { get; } = new();
@@ -149,8 +222,7 @@ internal static class NodeStore
             if (working.Count > 0)
             {
                 _snapshot = working.ToArray();
-                InvalidateCounts();
-                ArmStartupGrace();
+                BeginStartupGrace();
                 EarlySnapshotPublished?.Invoke();
             }
 
@@ -567,7 +639,7 @@ internal static class NodeStore
                 continue;
             }
 
-            if (!NodeAvailability.IsCountable(node, onlyMine: false, now))
+            if (!IsCountableNow(node, onlyMine: false, now))
             {
                 stale++;
                 continue;
@@ -1806,16 +1878,17 @@ internal static class NodeStore
         _ => null,
     };
 
-    /// <summary>Любой действительно рабочий сервер с доступом к сервису (по правилу
-    /// счётчиков — <see cref="NodeAvailability.IsCountable"/>: без провала и с проверкой
-    /// не старше 30 минут): нужен, когда счётчик сервиса показывает серверы, а проверка
-    /// занята — кнопка должна подключаться, а не отвечать «не проверенные».</summary>
+    /// <summary>Любой рабочий сервер с доступом к сервису по правилу счётчиков (включая
+    /// стартовое окно показа кэша — <see cref="IsCountableNow"/>): нужен, когда счётчик
+    /// сервиса показывает серверы, а проверка занята — кнопка должна подключаться, а не
+    /// отвечать «не проверенные». Перед подключением такой сервер всё равно проверяется
+    /// скрытым ядром (PickVerifiedAsync) или health-check через туннель.</summary>
     public static ProxyNode? PickAnyForService(QuickService service, string? avoidId = null)
     {
         var serviceKey = ServiceKey(service);
         var now = DateTime.UtcNow;
         return _snapshot
-            .Where(node => NodeAvailability.IsCountable(node, Settings.ConnectOnlyMine, now) &&
+            .Where(node => IsCountableNow(node, Settings.ConnectOnlyMine, now) &&
                            OpenedFor(node, service) &&
                            (avoidId is null || !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, serviceKey))

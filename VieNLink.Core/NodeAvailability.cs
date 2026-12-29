@@ -77,17 +77,41 @@ internal static class NodeAvailability
     /// (<c>FailCount &gt; 0</c>), без успешной проверки или без даты проверки, а также
     /// не подтверждавшийся дольше <see cref="NodeLimits.WorkingDeadAfterMinutes"/>
     /// (30 минут по требованию владельца 29.12.2026) рабочим не считается и не
-    /// показывается — ни в счётчиках, ни в списке «Рабочие».
+    /// показывается — ни в счётчиках, ни в списке «Рабочие», кроме стартового окна
+    /// показа кэша (<see cref="IsCountableForDisplay"/>), пока идёт первая перепроверка
+    /// после входа в приложение.
     /// Подключение по-прежнему предпочитает <see cref="IsUsable"/>; если свежих нет,
     /// кнопка проверяет этих же серверов скрытым ядром на месте.
     /// </summary>
     public static bool IsCountable(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
+        IsWorkingResult(node, onlyMine) &&
+        node.CheckedAtUtc is { } checkedAt &&
+        nowUtc - checkedAt < TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes);
+
+    /// <summary>
+    /// Рабочий сервер без учёта возраста проверки: статус «рабочий», есть подтверждённый
+    /// успех (задержка или отметка сервиса), нет подтверждённого провала и соблюдён фильтр
+    /// «только мои». Само по себе это ещё не «действительно рабочий» — возраст проверки
+    /// проверяет <see cref="IsCountable"/>. Нужно для стартового показа кэша, пока после
+    /// входа в приложение идёт первая перепроверка рабочих.
+    /// </summary>
+    public static bool IsWorkingResult(ProxyNode node, bool onlyMine) =>
         node.Status == NodeStatus.Working &&
         HasSuccess(node) &&
         (!onlyMine || node.IsMine) &&
-        node.FailCount <= 0 &&
-        node.CheckedAtUtc is { } checkedAt &&
-        nowUtc - checkedAt < TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes);
+        node.FailCount <= 0;
+
+    /// <summary>
+    /// Правило показа счётчиков и списка «Рабочие» с учётом стартового окна: пока
+    /// <paramref name="startupGrace"/> активно (первая перепроверка рабочих после входа
+    /// в приложение, не дольше StartupGraceLimit), ранее рабочие серверы из кэша видны
+    /// сразу, не дожидаясь обновления CheckedAtUtc. Без окна — строго
+    /// <see cref="IsCountable"/> (без провала и проверка не старше
+    /// WorkingDeadAfterMinutes). Подтверждённый провал не показывается и в окне.
+    /// </summary>
+    public static bool IsCountableForDisplay(ProxyNode node, bool onlyMine, DateTime nowUtc, bool startupGrace) =>
+        IsCountable(node, onlyMine, nowUtc) ||
+        (startupGrace && IsWorkingResult(node, onlyMine));
 
     /// <summary>
     /// Набор для счётчиков: только быстрые серверы, а если их меньше квоты — все рабочие.

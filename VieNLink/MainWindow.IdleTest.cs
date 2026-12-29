@@ -78,7 +78,11 @@ public partial class MainWindow
             return;
         }
 
-        await RunIdleTestAsync(userIdle, searchNew: searchDue);
+        // Пока открыто стартовое окно показа кэша, приоритет — перепроверка ранее
+        // рабочих серверов, а не поиск новых (как на Android): окно не должно истечь,
+        // пока фон занят поиском.
+        var startupRecheck = InStartupGrace && recheckDue;
+        await RunIdleTestAsync(userIdle, searchNew: searchDue && !startupRecheck);
         }
         catch (Exception exception)
         {
@@ -452,6 +456,21 @@ public partial class MainWindow
             _idleTesting = false;
             _idleCts?.Dispose();
             _idleCts = null;
+            if (!searchNew && _startupGraceActive && !HasStaleWorkingNodes())
+            {
+                // Стартовая/фоновая перепроверка рабочих завершилась и старых записей
+                // в рабочих больше нет: стартовое окно показа кэша больше не нужно,
+                // дальше действует правило 30 минут.
+                EndStartupGrace();
+                if (Dispatcher.CheckAccess())
+                {
+                    UpdateSummary();
+                }
+                else
+                {
+                    Dispatcher.BeginInvoke(UpdateSummary);
+                }
+            }
         }
     }
 
@@ -656,12 +675,13 @@ public partial class MainWindow
     /// Сколько серверов показывает щит в шапке — только действительно рабочие
     /// (<see cref="NodeAvailability.IsCountable"/>: статус Working, есть успех, нет
     /// подтверждённого провала, проверка не старше WorkingDeadAfterMinutes), по тому же
-    /// правилу, что <see cref="UpdateNodesSummary"/> и список «Рабочие».
+    /// правилу, что <see cref="UpdateNodesSummary"/> и список «Рабочие». В стартовом окне
+    /// показа кэша учитываются ранее рабочие из кэша (см. <see cref="IsCountableForDisplay"/>).
     /// </summary>
     private int HeaderWorkingCount()
     {
         var now = DateTime.UtcNow;
-        return AllRows.Count(row => NodeAvailability.IsCountable(row.Node, onlyMine: false, now));
+        return AllRows.Count(row => IsCountableForDisplay(row.Node, onlyMine: false, now));
     }
 
     private static bool ServiceOpened(ProxyNode node, string service) => service switch

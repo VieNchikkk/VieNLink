@@ -350,7 +350,7 @@ public partial class MainWindow
                 // продолжают показывать, поэтому кнопка не должна отвечать «нет серверов»:
                 // берём лучшего из них и пробуем подключиться (health-check переключит).
                 return candidates
-                           .Where(node => NodeAvailability.IsCountable(node, _settings.ConnectOnlyMine, DateTime.UtcNow))
+                           .Where(node => IsCountableForDisplay(node, _settings.ConnectOnlyMine, DateTime.UtcNow))
                            .OrderBy(node => node.DelayMs ?? int.MaxValue)
                            .FirstOrDefault()
                        ?? candidates

@@ -188,16 +188,23 @@ internal static class ProbeScheduler
 
             interval += _searchBackoff;
             var firstSearch = _lastSearchUtc == DateTime.MinValue;
+            // После входа в приложение (или включения экрана) серверы из кэша уже
+            // показаны в стартовом окне — первым делом перепроверяем их, а не ищем
+            // новые. Иначе при нехватке квоты (или малом числе старых рабочих) такт
+            // целиком уходит на поиск, окно истекает, и счётчики падают в ноль.
+            var startupRecheck = NodeStore.StartupGraceActive && interactive && !vpnActive;
             // Атомарно забираем запрос: RequestSearchNow из Maintenance между чтением
-            // и сбросом не должен теряться. При погашенном экране поиск новых не
-            // запускаем и запрос не забираем — он выполнится при включении экрана.
-            var requested = interactive && Interlocked.Exchange(ref _searchNow, 0) == 1;
+            // и сбросом не должен теряться. При погашенном экране и на стартовой
+            // перепроверке поиск новых не запускаем и запрос не забираем — он
+            // выполнится следующим тактом.
+            var requested = interactive && !startupRecheck &&
+                            Interlocked.Exchange(ref _searchNow, 0) == 1;
             if (requested)
             {
                 _searchBackoff = TimeSpan.Zero;
             }
 
-            var searchDue = interactive &&
+            var searchDue = interactive && !startupRecheck &&
                             (requested ||
                              (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval));
             if (!searchDue)
@@ -215,7 +222,7 @@ internal static class ProbeScheduler
                 var recheckInterval = interactive && !vpnActive
                     ? ProbeProfile.RecheckInterval
                     : ProbeProfile.RecheckIntervalIdle;
-                if (now - _lastRecheckUtc >= recheckInterval)
+                if (startupRecheck || now - _lastRecheckUtc >= recheckInterval)
                 {
                     _lastRecheckUtc = now;
                     var recheck = await ProbeClient
@@ -223,16 +230,32 @@ internal static class ProbeScheduler
                         .ConfigureAwait(false);
                     if (recheck.Tested > 0)
                     {
-                        NodeStore.EndStartupGrace();
+                        // Снимаем стартовое окно, когда все старые рабочие перепроверены
+                        // (или получили провал), а не после первой же партии: если их
+                        // больше партии, счётчики не должны обрываться до проверенной части.
+                        NodeStore.EndStartupGraceIfNoStale();
                         AppLog.Write("probe",
                             $"Перепроверка рабочих ({(interactive ? "экран включён" : "фон")}" +
                             $"{(vpnActive ? ", VPN" : string.Empty)}): " +
                             $"{recheck.Tested}, живых {recheck.Working}");
                     }
-                    else if (recheck.Error is not null && recheck.Error != ProbeClient.BusyError &&
-                             recheck.Error != "Проверять нечего: все серверы проверены недавно")
+                    else if (recheck.Error == ProbeClient.NothingToCheckError)
+                    {
+                        // Перепроверять нечего: все рабочие уже свежие — окно показа
+                        // старого кэша больше не нужно, дальше обычное правило 30 минут.
+                        NodeStore.EndStartupGrace();
+                    }
+                    else if (recheck.Error is not null && recheck.Error != ProbeClient.BusyError)
                     {
                         AppLog.Write("probe", "Перепроверка рабочих не удалась: " + recheck.Error);
+                    }
+
+                    if (recheck.Tested == 0 && recheck.Error is not null &&
+                        recheck.Error != ProbeClient.NothingToCheckError)
+                    {
+                        // :probe занят/ошибка сети: не ждём 5 минут до следующей попытки,
+                        // иначе стартовое окно истечёт раньше, чем рабочие перепроверятся.
+                        _lastRecheckUtc = DateTime.MinValue;
                     }
 
                     // Скрытые серверы (не прошли первую проверку): в рабочий список не

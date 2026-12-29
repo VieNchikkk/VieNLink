@@ -1115,7 +1115,7 @@ public partial class MainWindow
         var nodes = _workingRows
             .Select(row => row.Node)
             .Where(node => node.DelayMs is not null &&
-                           NodeAvailability.IsCountable(node, onlyMine: false, now))
+                           IsCountableForDisplay(node, onlyMine: false, now))
             .OrderByDescending(node => node.IsMine)
             .ThenByDescending(node => node.SpeedMbps ?? -1)
             .ThenBy(node => node.DelayMs)
