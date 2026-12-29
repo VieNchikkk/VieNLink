@@ -2876,10 +2876,9 @@ public sealed partial class MainActivity : BaseActivity
         List<ProxyNode> nodes;
         try
         {
+            var now = DateTime.UtcNow;
             nodes = NodeStore.Snapshot()
-                .Where(node => node.Status == NodeStatus.Working &&
-                               node.FailCount <= 0 &&
-                               NodeAvailability.HasSuccess(node) &&
+                .Where(node => NodeAvailability.IsCountable(node, onlyMine: false, now) &&
                                !string.IsNullOrWhiteSpace(node.RawLink))
                 .OrderByDescending(node => node.OpenDomains)
                 .ThenBy(node => node.DelayMs ?? int.MaxValue)

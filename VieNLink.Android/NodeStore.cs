@@ -61,17 +61,14 @@ internal static class NodeStore
     }
 
     /// <summary>
-    /// Рабочий ли сервер для счётчиков: в стартовом окне возраст последней проверки
-    /// не учитывается (серверы из рабочего кэша показываются сразу, пока идёт обычная
-    /// фоновая перепроверка), подтверждённый провал и «только мои» действуют как обычно.
+    /// Рабочий ли сервер для счётчиков, квот и кнопок: то же правило, что у шапки —
+    /// <see cref="NodeAvailability.IsCountable"/> (без подтверждённого провала и с
+    /// проверкой не старше WorkingDeadAfterMinutes, 30 минут). Стартовое окно больше
+    /// не игнорирует возраст: записи из старого кэша не показываются как рабочие,
+    /// пока фон их не перепроверит.
     /// </summary>
     private static bool IsCountableNow(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
-        NodeAvailability.IsCountable(node, onlyMine, nowUtc) ||
-        (InStartupGrace &&
-         node.Status == NodeStatus.Working &&
-         NodeAvailability.HasSuccess(node) &&
-         (!onlyMine || node.IsMine) &&
-         node.FailCount <= 0);
+        NodeAvailability.IsCountable(node, onlyMine, nowUtc);
 
     public static List<SourceDefinition> Sources { get; } = new();
     public static List<ProxyNode> Nodes { get; } = new();
@@ -350,9 +347,10 @@ internal static class NodeStore
     }
 
     /// <summary>
-    /// Сколько серверов лежит в списке рабочих — ровно то, что сохраняется
-    /// в <c>nodes-working.json</c>. Значок «рабочих серверов» читает именно это число,
-    /// а не пересчёт по всем найденным.
+    /// Сколько серверов лежит в рабочем кэше (<c>nodes-working.json</c>) со статусом
+    /// «рабочий» — включая провалившиеся и устаревшие, которых ещё нужно перепроверить.
+    /// Для показа в шапке и на экране «Серверы» используется <see cref="HeaderSummary"/>
+    /// (только действительно рабочие по <see cref="NodeAvailability.IsCountable"/>).
     /// </summary>
     public static int WorkingCount
     {
@@ -515,12 +513,13 @@ internal static class NodeStore
         return result;
     }
 
-    /// <summary>Счётчики для шапки и экрана «Серверы»: «Working» — все рабочие серверы
-    /// в списке (статус «рабочий»; число стабильно и не скачет от перепроверки),
-    /// значки сервисов — сколько РАБОЧИХ серверов открывают сервис (каждый значок
-    /// самостоятельный). «Confirmed» — справочно: рабочие без подтверждённого провала,
-    /// успешно перепроверенные за окно свежести (<see cref="NetworkProfile.WorkingRecheckMinutes"/>:
-    /// 5 мин Wi-Fi / 10 мин мобильная).</summary>
+    /// <summary>Счётчики для шапки и экрана «Серверы»: «Working» — действительно рабочие
+    /// серверы (<see cref="NodeAvailability.IsCountable"/>: статус «рабочий», есть успешная
+    /// проверка, нет подтверждённого провала, проверка не старше WorkingDeadAfterMinutes —
+    /// 30 минут). Серверы с провалом и устаревшие в счётчиках и «Рабочих» не показываются;
+    /// значки сервисов — сколько таких рабочих открывают сервис (каждый значок
+    /// самостоятельный). «Confirmed» — справочно: из них перепроверенные за окно свежести
+    /// (<see cref="NetworkProfile.WorkingRecheckMinutes"/>: 5 мин Wi-Fi / 10 мин мобильная).</summary>
     public readonly record struct HeaderCounts(
         int Total,
         int Working,
@@ -562,13 +561,21 @@ internal static class NodeStore
                 continue;
             }
 
-            working++;
             if (node.FailCount > 0)
             {
                 failed++;
+                continue;
             }
 
-            // Значки сервисов — по всем рабочим серверам (число стабильно).
+            if (!NodeAvailability.IsCountable(node, onlyMine: false, now))
+            {
+                stale++;
+                continue;
+            }
+
+            working++;
+
+            // Значки сервисов — по действительно рабочим серверам.
             if (NodeAvailability.OpenedFor(node, "universal"))
             {
                 universal++;
@@ -589,14 +596,8 @@ internal static class NodeStore
                 discord++;
             }
 
-            if (node.FailCount > 0)
-            {
-                continue;
-            }
-
             if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
             {
-                stale++;
                 continue;
             }
 
@@ -1805,17 +1806,18 @@ internal static class NodeStore
         _ => null,
     };
 
-    /// <summary>Любой рабочий сервер с доступом к сервису (без требования свежести):
-    /// нужен, когда счётчик сервиса показывает серверы, а проверка занята — кнопка
-    /// должна подключаться, а не отвечать «не проверенные».</summary>
+    /// <summary>Любой действительно рабочий сервер с доступом к сервису (по правилу
+    /// счётчиков — <see cref="NodeAvailability.IsCountable"/>: без провала и с проверкой
+    /// не старше 30 минут): нужен, когда счётчик сервиса показывает серверы, а проверка
+    /// занята — кнопка должна подключаться, а не отвечать «не проверенные».</summary>
     public static ProxyNode? PickAnyForService(QuickService service, string? avoidId = null)
     {
         var serviceKey = ServiceKey(service);
+        var now = DateTime.UtcNow;
         return _snapshot
-            .Where(node => node.Status == NodeStatus.Working &&
+            .Where(node => NodeAvailability.IsCountable(node, Settings.ConnectOnlyMine, now) &&
                            OpenedFor(node, service) &&
-                           (avoidId is null || !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)) &&
-                           (!Settings.ConnectOnlyMine || node.IsMine))
+                           (avoidId is null || !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, serviceKey))
             .ThenBy(node => node.DelayMs ?? int.MaxValue)
             .ThenByDescending(node => node.OpenDomains)

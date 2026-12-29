@@ -184,10 +184,9 @@ internal static class LanSyncHost
 
     private static IReadOnlyList<LanSharedNode> GetSharedNodes()
     {
+        var now = DateTime.UtcNow;
         return NodeStore.Snapshot()
-            .Where(node => node.Status == NodeStatus.Working &&
-                           node.FailCount <= 0 &&
-                           NodeAvailability.HasSuccess(node) &&
+            .Where(node => NodeAvailability.IsCountable(node, onlyMine: false, now) &&
                            !string.IsNullOrWhiteSpace(node.RawLink))
             .OrderByDescending(node => node.OpenDomains)
             .ThenBy(node => node.DelayMs ?? int.MaxValue)

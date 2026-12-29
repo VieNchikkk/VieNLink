@@ -132,14 +132,14 @@
     "IsMine": false
   },
   {
-    "Name": "NiREvil/vless \u00B7 sub/clash-meta.yml",
-    "Url": "https://raw.githubusercontent.com/NiREvil/vless/main/sub/clash-meta.yml",
+    "Name": "node.freeclashnode.com \u00B7 0-20261227.yaml",
+    "Url": "https://node.freeclashnode.com/uploads/2026/12/0-20261227.yaml",
     "Kind": 1,
     "IsMine": false
   },
   {
-    "Name": "node.freeclashnode.com \u00B7 2-20261224.txt",
-    "Url": "https://node.freeclashnode.com/uploads/2026/12/2-20261224.txt",
+    "Name": "node.freeclashnode.com \u00B7 0-20261229.yaml",
+    "Url": "https://node.freeclashnode.com/uploads/2026/12/0-20261229.yaml",
     "Kind": 1,
     "IsMine": false
   },
@@ -152,6 +152,12 @@
   {
     "Name": "R3ZARAHIMI/tg-v2ray-configs-every2h \u00B7 conf-week-history.json",
     "Url": "https://raw.githubusercontent.com/R3ZARAHIMI/tg-v2ray-configs-every2h/main/conf-week-history.json",
+    "Kind": 1,
+    "IsMine": false
+  },
+  {
+    "Name": "ramin00542/v2ray-configs \u00B7 output/temporary/subscr\u2026",
+    "Url": "https://raw.githubusercontent.com/ramin00542/v2ray-configs/main/output/temporary/subscription/protocols/vless.txt",
     "Kind": 1,
     "IsMine": false
   },
@@ -224,12 +230,6 @@
   {
     "Name": "v2rayNG-Config (GitHub)",
     "Url": "https://raw.githubusercontent.com/ALIILAPRO/v2rayNG-Config/main/server.txt",
-    "Kind": 1,
-    "IsMine": false
-  },
-  {
-    "Name": "zxcursedzxc vless",
-    "Url": "https://raw.githubusercontent.com/zxcursedzxc0721/vless-subscriptions/main/all/vless.txt",
     "Kind": 1,
     "IsMine": false
   }

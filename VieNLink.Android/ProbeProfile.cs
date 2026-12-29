@@ -18,9 +18,10 @@ internal static class ProbeProfile
     public static int MinWorkingPerService =>
         DeviceProfile.IsTelevision ? NodeLimits.TvMinWorkingPerService : NodeLimits.MinWorkingPerService;
 
-    /// <summary>Партия фоновой перепроверки рабочих серверов (20 → 40, 23.12.2026:
-    /// реже перезапускаем :probe и реже будим сеть в фоне).</summary>
-    public static int RecheckBatch => 40;
+    /// <summary>Партия фоновой перепроверки рабочих серверов (40 → 60, 29.12.2026:
+    /// окно действительно рабочего сервера теперь 30 минут, и фон должен успевать
+    /// перепроверять всех рабочих — с погашенным экраном две партии по 60 за полчаса).</summary>
+    public static int RecheckBatch => 60;
 
     /// <summary>
     /// Партия поиска новых серверов в такте фоновой проверки — 200, но реже (раз в

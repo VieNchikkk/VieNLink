@@ -1111,9 +1111,11 @@ public partial class MainWindow
             return;
         }
 
+        var now = DateTime.UtcNow;
         var nodes = _workingRows
             .Select(row => row.Node)
-            .Where(node => node.DelayMs is not null)
+            .Where(node => node.DelayMs is not null &&
+                           NodeAvailability.IsCountable(node, onlyMine: false, now))
             .OrderByDescending(node => node.IsMine)
             .ThenByDescending(node => node.SpeedMbps ?? -1)
             .ThenBy(node => node.DelayMs)

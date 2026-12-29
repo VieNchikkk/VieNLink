@@ -472,6 +472,7 @@ public partial class MainWindow
 
         var now = DateTime.UtcNow;
         var recheckMinutes = NodeLimits.WorkingRecheckMinutes;
+        var deadMinutes = NodeLimits.WorkingDeadAfterMinutes;
         var total = 0;
         var working = 0;
         var confirmed = 0;
@@ -485,9 +486,13 @@ public partial class MainWindow
         var discord = 0;
         var bestDomains = 0;
 
-        // Один проход без копии списка. Щит и значки сервисов — ВСЕ рабочие серверы
-        // (статус «рабочий»), они не «тают» от перепроверки. «Подтверждено за N мин» —
-        // справочно: рабочие без провала, успешно перепроверенные за окно свежести.
+        // Один проход без копии списка. Щит, список «Рабочие» и значки сервисов —
+        // только действительно рабочие серверы (NodeAvailability.IsCountable): статус
+        // Working, есть успешная проверка, нет подтверждённого провала (FailCount == 0)
+        // и проверка не старше WorkingDeadAfterMinutes (30 минут). Серверы с провалом
+        // и устаревшие в рабочих не показываются — они остаются в кэше для фоновой
+        // перепроверки. «Подтверждено за N мин» — справочно: из этих рабочих те, что
+        // перепроверены за окно немедленного выбора (5/10 мин).
         foreach (var row in AllRows)
         {
             var node = row.Node;
@@ -497,18 +502,25 @@ public partial class MainWindow
                 continue;
             }
 
-            working++;
             if (node.FailCount > 0)
             {
                 failedWorking++;
+                continue;
             }
 
+            if (!NodeAvailability.IsCountable(node, onlyMine: false, now))
+            {
+                staleWorking++;
+                continue;
+            }
+
+            working++;
             if (node.OpenDomains > bestDomains)
             {
                 bestDomains = node.OpenDomains;
             }
 
-            // Значки сервисов — число РАБОЧИХ серверов с доступом к сервису
+            // Значки сервисов — число рабочих серверов с доступом к сервису
             // (каждый значок самостоятельный: один сервер может открывать несколько
             // сервисов, значки не складываются).
             if (NodeAvailability.OpenedFor(node, "universal"))
@@ -531,14 +543,8 @@ public partial class MainWindow
                 discord++;
             }
 
-            if (node.FailCount > 0)
-            {
-                continue;
-            }
-
             if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
             {
-                staleWorking++;
                 continue;
             }
 
@@ -561,7 +567,7 @@ public partial class MainWindow
         NodesSummaryText.Text = $"В списке: {total} серверов · рабочих: {working} · " +
                                 $"подтверждено за {recheckMinutes} мин: {confirmed} " +
                                 $"(быстрых {confirmedFast}, медленных {confirmedSlow}) · " +
-                                $"с провалом: {failedWorking} · не проверялись за {recheckMinutes} мин: {staleWorking}";
+                                $"с провалом: {failedWorking} · не проверялись за {deadMinutes} мин: {staleWorking}";
         if (NodesAccessText is not null)
         {
             NodesAccessText.Text = $"Рабочие с доступом: универс. {universal}, YouTube {youtube} " +
@@ -608,15 +614,19 @@ public partial class MainWindow
         // Количество серверов показываем прямо в заголовках подвкладок.
         // IsEmpty дешевле полного перебора 30 000 строк с фильтром при каждой проверке.
         var hasVisible = _view is null ? _rows.Count > 0 : !_view.IsEmpty;
+        // В «Рабочих» — только действительно рабочие (IsCountable): без подтверждённого
+        // провала и с проверкой не старше WorkingDeadAfterMinutes (30 минут).
+        var workingNow = _workingRows.Count(row =>
+            NodeAvailability.IsCountable(row.Node, onlyMine: false, DateTime.UtcNow));
         NodesUntestedTab.Header = $"Непроверенные ({_rows.Count})";
-        NodesWorkingTab.Header = $"Рабочие ({_workingRows.Count})";
+        NodesWorkingTab.Header = $"Рабочие ({workingNow})";
         UpdateMaskedCount();
         UpdateCacheSummary();
         UpdateNodesSummary();
 
         if (WorkingEmpty is not null)
         {
-            WorkingEmpty.Visibility = _workingRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            WorkingEmpty.Visibility = workingNow == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         if (EmptyHint is null)
@@ -627,7 +637,7 @@ public partial class MainWindow
         EmptyHint.Visibility = hasVisible ? Visibility.Collapsed : Visibility.Visible;
         if (_rows.Count == 0)
         {
-            if (_workingRows.Count > 0)
+            if (workingNow > 0)
             {
                 EmptyTitle.Text = "Непроверенных серверов нет";
                 EmptyText.Text = "Проверенные серверы — на подвкладке «Рабочие». Обновите списки, чтобы добавить новые.";

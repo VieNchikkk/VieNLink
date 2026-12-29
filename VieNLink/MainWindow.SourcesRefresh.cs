@@ -293,14 +293,13 @@ public partial class MainWindow
                 var removedSoFar = Math.Max(0, before - NodeCount);
                 SetStatus("Проверка серверов",
                     $"Идёт проверка: {tested} из {all.Count} · новых рабочих {newTotal} · " +
-                    $"удалено {removedSoFar} · рабочих в списке {_workingRows.Count} " +
-                    $"(доступно {HeaderWorkingCount()})");
+                    $"удалено {removedSoFar} · рабочих {HeaderWorkingCount()}");
             }
 
             var removed = Math.Max(0, before - NodeCount);
             SetStatus("Проверка завершена",
                 $"Проверено {tested} из {all.Count} серверов · новых рабочих {newTotal} · удалено {removed} · " +
-                $"рабочих в списке {_workingRows.Count} (доступно {HeaderWorkingCount()})");
+                $"рабочих {HeaderWorkingCount()}");
         }
         catch (OperationCanceledException)
         {

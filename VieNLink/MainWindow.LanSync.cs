@@ -70,11 +70,10 @@ public partial class MainWindow
             return Array.Empty<LanSharedNode>();
         }
 
+        var now = DateTime.UtcNow;
         return _workingRows
             .Select(row => row.Node)
-            .Where(node => node.Status == NodeStatus.Working &&
-                           node.FailCount <= 0 &&
-                           NodeAvailability.HasSuccess(node) &&
+            .Where(node => NodeAvailability.IsCountable(node, onlyMine: false, now) &&
                            !string.IsNullOrWhiteSpace(node.RawLink))
             .OrderByDescending(node => node.OpenDomains)
             .ThenBy(node => node.DelayMs ?? int.MaxValue)

@@ -3378,8 +3378,12 @@ internal static class Program
     {
         var working = NodeSourceService.LoadCache(
             out _, out _, DateTime.UtcNow.AddDays(-2), AppPaths.WorkingNodesPath);
+        // В стартовый набор — только действительно рабочие (IsCountable: без провала
+        // и с проверкой не старше WorkingDeadAfterMinutes, 30 минут): серверы с провалом
+        // и устаревшие не должны попадать в seed новых установок как рабочие.
+        var seedNow = DateTime.UtcNow;
         var seeds = working
-            .Where(node => node.Status == NodeStatus.Working &&
+            .Where(node => NodeAvailability.IsCountable(node, onlyMine: false, seedNow) &&
                            node.DelayMs is not null &&
                            !string.IsNullOrWhiteSpace(node.RawLink) &&
                            // RawLink у части серверов из JSON/Clash-списков — сам outbound
@@ -4040,7 +4044,7 @@ internal static class Program
         flaky.CheckedAtUtc = DateTime.UtcNow.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5);
         NodeHealth.RegisterFailure(flaky);
         Check(flaky.Status == NodeStatus.Dead,
-            "после часа без успеха и повторных провалов сервер удаляется");
+            "после 30 минут без успеха и повторных провалов сервер удаляется");
 
         // Проверка через поднятый прокси: Cloudflare первым и сервис, который сервер
         // уже открывал. Только YouTube браковал рабочий сервер на провайдере, где
@@ -4097,7 +4101,7 @@ internal static class Program
             checkedAt: nowForRank.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5));
         expiredRecent.FailCount = 0;
         Check(NodeFailover.RankCountable(new[] { expiredRecent }, "universal", nowForRank, onlyMine: false).Count == 0,
-            "переключение по счётчикам: старше часа без подтверждения не берём");
+            "переключение по счётчикам: старше 30 минут без подтверждения не берём");
 
         var youtubeRank = NodeFailover.Rank(rankPool, "youtube", nowForRank, onlyMine: false);
         Check(youtubeRank[0].Tag == "youtube-fast", "переключение: YouTube первым для YouTube");
@@ -4247,12 +4251,12 @@ internal static class Program
 
         Check(failing.Status == NodeStatus.Working &&
               failing.FailCount == NodeLimits.RemoveAfterFailures,
-            $"провал: {NodeLimits.RemoveAfterFailures} провалов за час не отправляют " +
+            $"провал: {NodeLimits.RemoveAfterFailures} провалов за 30 минут не отправляют " +
             "недавно работавший сервер в мёртвые");
         failing.CheckedAtUtc = DateTime.UtcNow.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5);
         NodeHealth.RegisterFailure(failing);
         Check(failing.Status == NodeStatus.Dead,
-            "провал: после часа без успеха сервер помечается мёртвым");
+            "провал: после 30 минут без успеха сервер помечается мёртвым");
         var unproven = new ProxyNode { Status = NodeStatus.Unknown };
         NodeHealth.RegisterFailure(unproven);
         Check(unproven.Status != NodeStatus.Dead,
@@ -4479,7 +4483,38 @@ internal static class Program
                     CheckedAtUtc = now.AddHours(-2),
                 },
                 onlyMine: false, now),
-            "результат старше часа не показывается в счётчиках");
+            "результат старше 30 минут не показывается в счётчиках");
+        // 29.12.2026: окно действительно рабочего сервера — 30 минут (проверка раз в
+        // 30 минут), а сервер без даты проверки рабочим не считается.
+        Check(NodeAvailability.IsCountable(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    CheckedAtUtc = now.AddMinutes(-29),
+                    YoutubeOk = true,
+                },
+                onlyMine: false, now),
+            "счётчик видит рабочего с проверкой 29 минут назад");
+        Check(!NodeAvailability.IsCountable(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    CheckedAtUtc = now.AddMinutes(-31),
+                    YoutubeOk = true,
+                },
+                onlyMine: false, now),
+            "результат старше 30 минут не показывается в счётчиках");
+        Check(!NodeAvailability.IsCountable(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    YoutubeOk = true,
+                },
+                onlyMine: false, now),
+            "рабочий без даты проверки не показывается в счётчиках");
 
         // Android меряет задержку только по Cloudflare: узел, открывший лишь YouTube,
         // обязан остаться доступным для кнопки YouTube.

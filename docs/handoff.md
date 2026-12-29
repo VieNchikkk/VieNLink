@@ -1,7 +1,41 @@
 # Передача контекста (handoff)
 
-Обновлено: 27.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
+Обновлено: 29.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
+
+- **1.4.73 (29.12.2026): «Рабочие серверы» — только действительно рабочие; окно 30 минут.**
+  Жалоба владельца: на ПК 1.4.72 в шапке 131 «рабочих» из 152 серверов (по `IsCountable`
+  было 78: 27 с провалом и 47 старше 60 минут), на телефоне RMX5120 — 107 «рабочих»
+  (LAN-список без провала — 66, из них только 34 проверены за час). Причина: после 1.3.85
+  щит/`HeaderSummary` считали все записи `Status == Working`, игнорируя `FailCount > 0`
+  и возраст проверки, хотя `SelfTest`/`AGENTS.md` требуют `NodeAvailability.IsCountable`.
+  Что изменено:
+  - `NodeLimits.WorkingDeadAfterMinutes` 60 → 30 (требование владельца «проверка должна
+    быть раз в 30 минут»); `IsCountable` требует наличие даты проверки (`CheckedAtUtc`).
+  - ПК: `UpdateNodesSummary` (щит, значки сервисов, строка сводки), `UpdateSummary`
+    (`Рабочие (N)`), `HeaderWorkingCount`, трей (`UpdateTrayNodes`) и LAN-раздача
+    (`BuildLanSharedNodes`) — по `IsCountable`; в сводке «не проверялись за 30 мин».
+  - Android: `NodeStore.HeaderSummary`/`DetailedSummary`/`PickAnyForService`,
+    `LanSyncHost.GetSharedNodes`, `ShareWorkingServers` — по `IsCountable`;
+    `IsCountableNow` = `IsCountable` (стартовое окно 2 мин больше не игнорирует возраст);
+    `ProbeProfile.RecheckBatch` 40 → 60 (фон успевает перепроверять всех за 30 минут);
+    в сводке экрана «Серверы» — «не проверялись за 30 мин».
+  - `SelfTest exportseed` берёт только `IsCountable`: `seed.txt` — 82 сервера (было 136).
+  - `SelfTest statuslogic`: новые проверки 29/31 минуты и отсутствия даты, тексты про
+    30 минут — «ИТОГ: всё в порядке».
+  Сборки (подпись Windows `CN=VieN`, Android-ключ `bde48b2f…`):
+  `VieNLink-1.4.73-setup.exe` (97 000 744 Б, SHA-256 `A2892B5B…`),
+  `VieNLink-1.4.73-win-x64.zip` (104 939 189 Б, `A3B4F978…`),
+  `VieNLink-1.4.73-phone.apk` (45 483 751 Б, `61F68BA3…`, AOT, versionCode 10518),
+  `VieNLink-1.4.73-tv-arm32.apk` (40 432 583 Б, `7DE8409A…`, `-NoAot -Abi armeabi-v7a`).
+  Установлено: ПК — 1.4.73.0 в `H:\VieNLink` (`installerExit=0`, запущен `--minimized`
+  через WMI, процесс 25300 жив); телефон RMX5120 — `adb install -r` (versionCode 10518,
+  данные сохранены). Проверено: на ПК шапка — 82 «рабочих из 351 серверов» = `IsCountable`
+  в `nodes-working.json` = LAN-раздача (82; yt 46, tg 62, univ 57, dc 45); на телефоне
+  в шапке 43 «рабочих серверов» = LAN-раздача (43; yt 27, tg 26, univ 36, dc 9), значки
+  совпадают; через минуту фоновая перепроверка подняла телефон до 47. Серверы с провалом
+  и старше 30 минут в шапке, «Рабочих» и LAN-раздаче больше не показываются.
+  Публикация: <заполняется после gh release>.
 
 - **1.4.72 (27.12.2026): TUN-обход — задержка ~4 с при переключении видео YouTube
   не устранена; улучшения QUIC-релея и LAN `RequestReply`; выпущены сборки.**

@@ -652,13 +652,15 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Сколько серверов показывает щит в шапке — все рабочие серверы в списке
-    /// (статус «рабочий»), по тому же правилу, что <see cref="UpdateNodesSummary"/>.
-    /// Число стабильно и не скачет от фоновой перепроверки.
+    /// Сколько серверов показывает щит в шапке — только действительно рабочие
+    /// (<see cref="NodeAvailability.IsCountable"/>: статус Working, есть успех, нет
+    /// подтверждённого провала, проверка не старше WorkingDeadAfterMinutes), по тому же
+    /// правилу, что <see cref="UpdateNodesSummary"/> и список «Рабочие».
     /// </summary>
     private int HeaderWorkingCount()
     {
-        return AllRows.Count(row => row.Node.Status == NodeStatus.Working);
+        var now = DateTime.UtcNow;
+        return AllRows.Count(row => NodeAvailability.IsCountable(row.Node, onlyMine: false, now));
     }
 
     private static bool ServiceOpened(ProxyNode node, string service) => service switch
