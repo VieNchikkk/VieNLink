@@ -1789,13 +1789,31 @@ internal static class NodeStore
         // сначала сервер, открывающий его, и только потом общий «лучший».
         if (preferService is { } wanted)
         {
+            var now = DateTime.UtcNow;
+            var serviceKey = ServiceKey(wanted);
             var preferred = NodeFailover.Rank(
                     _snapshot,
-                    ServiceKey(wanted),
-                    DateTime.UtcNow,
+                    serviceKey,
+                    now,
                     Settings.ConnectOnlyMine,
                     filter: filter)
                 .FirstOrDefault(node => OpenedFor(node, wanted));
+            if (preferred is null)
+            {
+                // Свежих нет — берём лучший ранее рабочий для сервиса по правилу
+                // счётчиков (в том числе из стартового окна показа кэша): живость
+                // подтвердит health-check через сам туннель.
+                preferred = _snapshot
+                    .Where(node => OpenedFor(node, wanted) &&
+                                   IsCountableNow(node, Settings.ConnectOnlyMine, now) &&
+                                   (filter is null || filter(node)))
+                    .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, serviceKey))
+                    .ThenBy(node => node.DelayMs ?? int.MaxValue)
+                    .ThenByDescending(node => node.OpenDomains)
+                    .ThenByDescending(node => node.IsMine)
+                    .FirstOrDefault();
+            }
+
             if (preferred is not null)
             {
                 return preferred;
@@ -1890,6 +1908,15 @@ internal static class NodeStore
         _ => null,
     };
 
+    /// <summary>Разбирает сохранённый ключ сервиса; неизвестное значение — «Универсальный».</summary>
+    public static QuickService ParseService(string? key) => key?.Trim().ToLowerInvariant() switch
+    {
+        "youtube" => QuickService.YouTube,
+        "telegram" => QuickService.Telegram,
+        "discord" => QuickService.Discord,
+        _ => QuickService.Universal,
+    };
+
     /// <summary>Любой рабочий сервер с доступом к сервису по правилу счётчиков (включая
     /// стартовое окно показа кэша — <see cref="IsCountableNow"/>): нужен, когда счётчик
     /// сервиса показывает серверы, а проверка занята — кнопка должна подключаться, а не
@@ -1930,19 +1957,19 @@ internal static class NodeStore
     {
         await Task.Run(() => EnsureLoaded(), cancellationToken);
 
-        // Свежий рабочий сервер (проверен только что) не гоняем через :probe перед
-        // подключением: проверка добавляла 5–10 секунд к каждому нажатию кнопки сервиса.
-        // Живость всё равно подтверждается через туннель сразу после запуска
-        // (TunnelService.HealthTickAsync), и мёртвый сервер переключается за секунды,
-        // а не через три провала по 90 секунд.
+        // Лучший сервер для сервиса по правилу счётчиков (свежий, а если свежих нет —
+        // ранее рабочий из стартового окна/за 30 минут) не гоняем через :probe перед
+        // подключением: проверка добавляла 5–10 секунд к каждому нажатию кнопки сервиса
+        // и к автоподключению при открытии. Живость всё равно подтверждается через
+        // туннель сразу после запуска (TunnelService.HealthTickAsync), и мёртвый сервер
+        // переключается за секунды, а не через три провала по 90 секунд.
         if (service is { } wantedFast)
         {
             var fresh = PickForService(wantedFast, avoidId);
-            if (fresh is not null && NodeAvailability.IsUsable(
-                    fresh, NetworkProfile.WorkingRecheckMinutes, Settings.ConnectOnlyMine, DateTime.UtcNow))
+            if (fresh is not null)
             {
                 Select(fresh);
-                progress?.Report($"Свежий сервер · {fresh.DisplayDelay}");
+                progress?.Report($"Сервер для сервиса · {fresh.DisplayDelay}");
                 return fresh;
             }
         }

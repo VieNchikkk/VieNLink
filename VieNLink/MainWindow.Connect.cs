@@ -52,6 +52,7 @@ public partial class MainWindow
         }
 
         _failedForSession.Clear();
+        _activeService = null;
         var stopped = new List<string>();
         try
         {
@@ -131,7 +132,7 @@ public partial class MainWindow
         var avoidId = _activeService is { } active && active != service
             ? _manager.CurrentNode?.Id
             : null;
-        var node = PickNodeForService(service, avoidId);
+        var node = PickNodeForService(service, avoidId) ?? PickCachedForService(service, avoidId);
         if (node is null)
         {
             // Свежих серверов нет: проверяем тех, кто раньше открывал этот сервис.
@@ -169,7 +170,7 @@ public partial class MainWindow
         await ConnectAsync(node, probeUrls: ProbeUrlsForService(service), service: service);
         if (_manager.IsConnected)
         {
-            _activeService = service;
+            RememberService(service);
             // Карточка в шапке показывает качество выбранного сервиса (YouTube/Telegram/Discord).
             UpdateHeaderConnectionInfo();
         }
@@ -270,7 +271,8 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Сервер для сервиса: только свежая проверка, сначала самый быстрый (по пингу).
+    /// Сервер для сервиса: только свежая проверка, сначала лучшие по качеству сервиса
+    /// (скорость и открытые домены/трафик), затем самый быстрый по пингу.
     /// Правило то же, что у счётчиков в шапке: число на значке и результат кнопки
     /// не должны расходиться.
     /// </summary>
@@ -285,10 +287,109 @@ public partial class MainWindow
                            NodeAvailability.OpenedFor(node, service))
             // Сначала лучшие по качеству выбранного сервиса, затем самые быстрые из них.
             .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, service))
-            .ThenBy(node => node.DelayMs)
+            .ThenBy(node => node.DelayMs ?? int.MaxValue)
             .ThenByDescending(node => node.OpenDomains)
             .ThenByDescending(node => node.IsMine)
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Лучший ранее рабочий сервер для сервиса, который показывают счётчики (в том числе
+    /// в стартовом окне показа кэша после открытия приложения). Живость подтвердит
+    /// проверка через прокси при подключении, а не ожидание скрытой партии.
+    /// </summary>
+    private ProxyNode? PickCachedForService(string service, string? avoidId = null)
+    {
+        var now = DateTime.UtcNow;
+        return _workingRows
+            .Select(row => row.Node)
+            .Where(node => (avoidId is null || node.Id != avoidId) &&
+                           IsCountableForDisplay(node, _settings.ConnectOnlyMine, now) &&
+                           NodeAvailability.OpenedFor(node, service) &&
+                           (!_settings.ConnectOnlyVerified || node.DelayMs is not null))
+            .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, service))
+            .ThenBy(node => node.DelayMs ?? int.MaxValue)
+            .ThenByDescending(node => node.OpenDomains)
+            .ThenByDescending(node => node.IsMine)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Запоминает сервис, к которому подключились: при следующем открытии приложение
+    /// само подключится к лучшему серверу именно для него.
+    /// </summary>
+    private void RememberService(string service)
+    {
+        _activeService = service;
+        var normalized = AppSettings.NormalizeService(service);
+        if (!string.Equals(_settings.AutoConnectService, normalized, StringComparison.Ordinal))
+        {
+            _settings.AutoConnectService = normalized;
+            SaveSettings();
+        }
+    }
+
+    /// <summary>
+    /// Автоподключение при открытии приложения (и по --tunnel): сразу выбирает лучший
+    /// сервер для сервиса, который пользователь выбирал последним, по кэшу и скрытой
+    /// проверке — не дожидаясь полного сбора и перепроверки всех серверов.
+    /// </summary>
+    private async Task ConnectForSavedServiceAsync()
+    {
+        if (_closing || _busy || _manager.IsConnected)
+        {
+            return;
+        }
+
+        var service = AppSettings.NormalizeService(_settings.AutoConnectService);
+        ApplyRoutingSettingsFromUi();
+        EnsureServiceRouting(service);
+        SaveSettings();
+
+        if (_settings.TunnelMode == TunnelMode.Tun && !IsAdministrator())
+        {
+            AppendLog("Автоподключение пропущено: TUN-режим требует запуска от администратора");
+            SetStatus("Автоподключение пропущено", "Для TUN-режима запустите программу от администратора");
+            return;
+        }
+
+        // Сначала свежие, затем ранее рабочие, которые показывают счётчики (стартовое
+        // окно после открытия), и только потом скрытая проверка устаревших записей.
+        var node = PickNodeForService(service) ?? PickCachedForService(service);
+        if (node is null)
+        {
+            SetStatus("Ищу сервер", "Автоподключение: " + ServiceDisplayName(service));
+            node = await FindNodeForServiceAsync(service);
+        }
+
+        if (node is null)
+        {
+            node = _workingRows
+                .Select(row => row.Node)
+                .Where(n => IsCountableForDisplay(n, _settings.ConnectOnlyMine, DateTime.UtcNow) &&
+                            NodeAvailability.OpenedFor(n, service) &&
+                            (!_settings.ConnectOnlyVerified || n.DelayMs is not null))
+                .OrderByDescending(n => NodeRanking.ServiceQualityStars(n, service))
+                .ThenBy(n => n.DelayMs ?? int.MaxValue)
+                .ThenByDescending(n => n.OpenDomains)
+                .ThenByDescending(n => n.IsMine)
+                .FirstOrDefault();
+        }
+
+        if (node is null)
+        {
+            AppendLog($"Автоподключение: нет серверов с доступом ({ServiceDisplayName(service)})");
+            SetStatus("Автоподключение не удалось", "Нет проверенных серверов: " + ServiceDisplayName(service));
+            return;
+        }
+
+        AppendLog($"Автоподключение: {ServiceDisplayName(service)} → {node.Name}");
+        await ConnectAsync(node, automatic: true, probeUrls: ProbeUrlsForService(service), service: service);
+        if (_manager.IsConnected)
+        {
+            RememberService(service);
+            UpdateHeaderConnectionInfo();
+        }
     }
 
     /// <summary>Название сервиса для сообщений.</summary>
@@ -473,13 +574,17 @@ public partial class MainWindow
             var candidates = new List<ProxyNode> { node };
             candidates.AddRange(_workingRows
                 .Select(r => r.Node)
-                // Только свежая проверка: старый рабочий сервер с маленьким пингом
-                // из кэша мог умереть, и не надо тратить на него попытки подключения.
+                // Только свежая проверка (для автоподключения и кнопок сервиса — ещё и
+                // ранее рабочие из стартового окна): старый рабочий сервер с маленьким
+                // пингом из кэша мог умереть, и не надо тратить на него попытки подключения.
                 .Where(n => n.Id != node.Id &&
-                            NodeAvailability.IsUsable(
-                                n, NetworkProfile.WorkingRecheckMinutes, _settings.ConnectOnlyMine, nowUtc) &&
                             (service is null || NodeAvailability.OpenedFor(n, service)) &&
-                            !(automatic && _failedForSession.Contains(n.Id)))
+                            !(automatic && _failedForSession.Contains(n.Id)) &&
+                            (NodeAvailability.IsUsable(
+                                 n, NetworkProfile.WorkingRecheckMinutes, _settings.ConnectOnlyMine, nowUtc) ||
+                             ((automatic || service is not null) &&
+                              IsCountableForDisplay(n, _settings.ConnectOnlyMine, nowUtc) &&
+                              (!_settings.ConnectOnlyVerified || n.DelayMs is not null))))
                 .OrderBy(n => NodeRanking.Family(n) == firstFamily ? 1 : 0)
                 .ThenByDescending(n => telegramNeeded && n.TelegramOk == true)
                 .ThenByDescending(n => NodeRanking.ServiceQualityStars(n, service))
@@ -519,6 +624,11 @@ public partial class MainWindow
                         }
                         _tray?.ShowBalloon("Прокси включён", candidate.Name + Environment.NewLine + "127.0.0.1:" + _manager.ActiveMixedPort);
                         _headerConnectingNode = null;
+                        if (service is not null)
+                        {
+                            RememberService(service);
+                        }
+
                         UpdateConnectionUi();
                         _ = RefreshExitInfoAsync();
 

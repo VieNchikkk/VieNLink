@@ -815,8 +815,10 @@ internal static class SchemaVersions
     /// 5 — список серверов ограничен 1000 (и ПК, и Android): старые вытесняются,
     ///     при следующей загрузке берутся более свежие.
     /// 6 — список серверов ограничен 400 (и ПК, и Android): меньше пачка — свежее данные.
+    /// 7 — свежесть источников 12 часов.
+    /// 8 — автоподключение при открытии к лучшему серверу последнего выбранного сервиса.
     /// </summary>
-    public const int Settings = 7;
+    public const int Settings = 8;
 
 
     /// <summary>
@@ -859,6 +861,27 @@ internal sealed class AppSettings
     /// автоматически, отдельной галочки в интерфейсе больше нет.
     /// </summary>
     public bool AutoSelectBest { get; set; } = true;
+
+    /// <summary>
+    /// Автоматически подключаться к лучшему серверу при открытии приложения:
+    /// приложение должно быть готово к работе сразу после запуска, без ручного нажатия.
+    /// </summary>
+    public bool AutoConnectOnStartup { get; set; } = true;
+
+    /// <summary>
+    /// Сервис, к которому подключались последний раз (youtube/telegram/discord/universal).
+    /// Автоподключение при открытии выбирает лучший сервер именно для него.
+    /// </summary>
+    public string AutoConnectService { get; set; } = "universal";
+
+    /// <summary>Нормализует ключ сервиса к одному из значений кнопок «Подключение».</summary>
+    public static string NormalizeService(string? service) => service?.Trim().ToLowerInvariant() switch
+    {
+        "youtube" => "youtube",
+        "telegram" => "telegram",
+        "discord" => "discord",
+        _ => "universal",
+    };
 
     /// <summary>При сбое сервера автоматически переключаться на запасной другого камуфляжа.</summary>
     public bool AutoFailover { get; set; } = true;

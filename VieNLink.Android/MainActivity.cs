@@ -89,6 +89,8 @@ public sealed partial class MainActivity : BaseActivity
     private bool _exitBusy;
     private bool _speedMeasured;
     private string? _pendingConfig;
+    private NodeStore.QuickService? _pendingAutoService;
+    private bool _startupAutoConnectPending;
     private CancellationTokenSource? _trafficCts;
     private long _downBytes;
     private long _upBytes;
@@ -104,6 +106,11 @@ public sealed partial class MainActivity : BaseActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+
+        // Автоподключение при открытии — один раз на новый запуск экрана (не при повороте
+        // и не при возврате из фона). Переход «следующий сервер» не дублируем.
+        _startupAutoConnectPending = savedInstanceState is null &&
+            Intent?.GetBooleanExtra("nextNode", false) != true;
 
         BuildShell();
 
@@ -282,6 +289,12 @@ public sealed partial class MainActivity : BaseActivity
         NodeStore.BeginStartupGrace();
         RefreshHeader();
         EnsureTrafficMonitor();
+
+        if (_startupAutoConnectPending)
+        {
+            _startupAutoConnectPending = false;
+            TryAutoConnectOnOpen();
+        }
 
         // Счётчики после возврата из фона обновляем в фоне и не в первом кадре.
         // Раньше работа стартовала прямо из OnResume: снимок тысяч серверов и запуск
@@ -2132,15 +2145,53 @@ public sealed partial class MainActivity : BaseActivity
         }
     }
 
-    private async void StartForService(NodeStore.QuickService service)
+    /// <summary>
+    /// Автоподключение при открытии приложения: к лучшему серверу сервиса, выбранного
+    /// последним (он сохраняется в настройках). Не трогает уже работающий VPN, режим
+    /// TUN-обхода, адресный запуск и паузу автоматики. Разрешение VPN при необходимости
+    /// запрашивается один раз, продолжение — в OnActivityResult.
+    /// </summary>
+    private void TryAutoConnectOnOpen()
     {
-        if (_connecting)
+        if (_connecting || TunnelService.State != TunnelState.Stopped || CoreRuntime.IsRunning)
         {
-            Ui.Toast(this, "Подключение уже идёт");
             return;
         }
 
-        if (RejectedCheckService.IsRunning || NodeTester.IsRunning)
+        if (SettingsStore.Current.AutomationPaused ||
+            AndroidSettingsStore.Current.LastRunWasBypass ||
+            Intent?.GetBooleanExtra("autoConnect", false) == true)
+        {
+            return;
+        }
+
+        var service = TunnelService.SavedService;
+        var request = VpnStarter.PrepareRequest(this);
+        if (request is not null)
+        {
+            // Разрешение VPN ещё не выдано: запросим и продолжим после ответа.
+            _pendingAutoService = service;
+            StartActivityForResult(request, VpnRequestCode);
+            return;
+        }
+
+        AppLog.Write("android",
+            $"Автоподключение при открытии: {ServiceName(service)}");
+        StartForService(service, automatic: true);
+    }
+
+    private async void StartForService(NodeStore.QuickService service, bool automatic = false)
+    {
+        if (_connecting)
+        {
+            if (!automatic)
+            {
+                Ui.Toast(this, "Подключение уже идёт");
+            }
+            return;
+        }
+
+        if (!automatic && (RejectedCheckService.IsRunning || NodeTester.IsRunning))
         {
             Ui.Toast(this, "Дождитесь окончания перепроверки отсева");
             return;
@@ -2176,8 +2227,14 @@ public sealed partial class MainActivity : BaseActivity
             if (node is null)
             {
                 // Готового сервера нет: проверяем непроверенные серверы партиями, пока не найдётся
-                // рабочий именно с доступом к выбранному сервису.
-                node = await FindNodeForServiceAsync(service, name, cts.Token);
+                // рабочий именно с доступом к выбранному сервису. Автоподключение при открытии
+                // не держит экран минутами: одна-две партии, дальше поиск идёт в фоне.
+                node = await FindNodeForServiceAsync(
+                    service,
+                    name,
+                    cts.Token,
+                    automatic ? 2 : FindForServiceBatches,
+                    automatic ? 25 : 90);
             }
 
             if (node is null)
@@ -2189,6 +2246,15 @@ public sealed partial class MainActivity : BaseActivity
 
             if (node is null)
             {
+                if (automatic)
+                {
+                    ReportConnect(cts.IsCancellationRequested
+                        ? "Поиск сервера отменён"
+                        : $"Автоподключение: сервер для «{name}» не нашёлся");
+                    AppLog.Write("android", $"Автоподключение при открытии: сервер для «{name}» не найден");
+                    return;
+                }
+
                 ReportConnect(cts.IsCancellationRequested
                     ? "Поиск сервера отменён"
                     : $"Рабочий сервер для «{name}» не нашёлся");
@@ -2270,15 +2336,18 @@ public sealed partial class MainActivity : BaseActivity
     private async Task<ProxyNode?> FindNodeForServiceAsync(
         NodeStore.QuickService service,
         string name,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int maxBatches = FindForServiceBatches,
+        int deadlineSeconds = 90)
     {
         var batches = 0;
-        // Не держим кнопку «зависшей»: ищем не дольше 90 секунд, дальше поиск
+        maxBatches = Math.Max(1, maxBatches);
+        // Не держим кнопку «зависшей»: ищем не дольше отведённого времени, дальше поиск
         // продолжается в фоне, а пользователь получает понятный ответ.
-        var deadline = DateTime.UtcNow.AddSeconds(90);
-        for (var attempt = 0; batches < FindForServiceBatches && DateTime.UtcNow < deadline; attempt++)
+        var deadline = DateTime.UtcNow.AddSeconds(Math.Max(5, deadlineSeconds));
+        for (var attempt = 0; batches < maxBatches && DateTime.UtcNow < deadline; attempt++)
         {
-            if (attempt > FindForServiceBatches * 12)
+            if (attempt > maxBatches * 12)
             {
                 return null;
             }
@@ -2298,7 +2367,7 @@ public sealed partial class MainActivity : BaseActivity
                 continue;
             }
 
-            ReportConnect($"Нет готового сервера для «{name}»: проверяю серверы, партия {batches + 1} из {FindForServiceBatches}…");
+            ReportConnect($"Нет готового сервера для «{name}»: проверяю серверы, партия {batches + 1} из {maxBatches}…");
             var progress = new Progress<ProbeProgress>(state =>
                 ReportConnect($"Ищу сервер для «{name}» — {state.Describe()}"));
             var batchStarted = DateTime.UtcNow;
@@ -3028,6 +3097,19 @@ public sealed partial class MainActivity : BaseActivity
             _pendingConfig = null;
             return;
         }
+
+        if (resultCode == Result.Ok && _pendingAutoService is { } autoService)
+        {
+            // Разрешение VPN выдано для автоподключения при открытии.
+            _pendingAutoService = null;
+            _pendingConfig = null;
+            _pendingBypass = null;
+            AppLog.Write("android",
+                $"Автоподключение при открытии: разрешение VPN выдано — {ServiceName(autoService)}");
+            StartForService(autoService, automatic: true);
+            return;
+        }
+        _pendingAutoService = null;
 
         if (resultCode == Result.Ok && _pendingConfig is not null)
         {

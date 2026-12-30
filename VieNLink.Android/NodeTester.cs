@@ -281,6 +281,11 @@ internal static class NodeTester
             var telegram = 0;
             var discord = 0;
             var done = 0;
+            // Отдельно считаем именно ранее рабочие серверы: если в партии ни один
+            // из них не открылся, это почти наверняка сбой проверки, а не смерть всех.
+            var workingTested = 0;
+            var workingSucceeded = 0;
+            var failedWorking = new List<ProxyNode>();
 
             using var limiter = new SemaphoreSlim(Concurrency);
             var tasks = candidates.Select(async node =>
@@ -288,78 +293,163 @@ internal static class NodeTester
                 await limiter.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    // Все адреса проверяем параллельно: у мёртвого сервера это одна
-                    // задержка по таймауту, а не шесть подряд.
-                    var results = await Task.WhenAll(ProbeUrls.Select(async probe =>
+                    // Жёсткий предел на один сервер: зависший запрос не должен держать
+                    // слот партии. Рабочему серверу времени больше: две попытки и подсчёт
+                    // доменов не должны обрезать результат.
+                    var wasWorking = node.Status == NodeStatus.Working;
+                    if (wasWorking)
                     {
-                        var delay = await api.TestDelayAsync(node.Tag, TimeoutMs, cancellationToken, probe.Url)
-                            .ConfigureAwait(false);
-                        return (probe.Service, delay);
-                    })).ConfigureAwait(false);
+                        Interlocked.Increment(ref workingTested);
+                    }
+
+                    using var nodeLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    nodeLimit.CancelAfter(TimeSpan.FromSeconds(wasWorking ? 50 : 25));
+                    var nodeToken = nodeLimit.Token;
+                    var probeTimeout = wasWorking ? Math.Max(TimeoutMs, WorkingTimeoutMs) : TimeoutMs;
+
+                    // Рабочему серверу незачем заново перебирать службы, которых у него
+                    // и не было: подтверждаем универсальный доступ и уже отмеченные
+                    // службы. Это в разы ускоряет стартовую перепроверку.
+                    var probes = wasWorking
+                        ? ProbeUrls.Where(probe =>
+                            probe.Service == "Cloudflare" ||
+                            (probe.Service == "YouTube" && node.YoutubeOk != false) ||
+                            (probe.Service == "Telegram" && node.TelegramOk != false) ||
+                            (probe.Service == "Discord" && node.DiscordOk != false)).ToArray()
+                        : ProbeUrls;
+                    if (probes.Length == 0)
+                    {
+                        probes = ProbeUrls;
+                    }
+
+                    async Task<(string Service, int? delay)[]> ProbeOnceAsync(int timeout) =>
+                        await Task.WhenAll(probes.Select(async probe =>
+                        {
+                            var delay = await api.TestDelayAsync(node.Tag, timeout, nodeToken, probe.Url)
+                                .ConfigureAwait(false);
+                            return (probe.Service, delay);
+                        })).ConfigureAwait(false);
+
+                    (string Service, int? delay)[] results;
+                    try
+                    {
+                        results = await ProbeOnceAsync(probeTimeout).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        // Индивидуальный предел на сервер истёк, но партию не отменяли.
+                        results = Array.Empty<(string Service, int? delay)>();
+                    }
 
                     var anyOpened = results.Any(result => result.delay is not null);
-
-                    // Задержка — по YouTube: видео — главный признак «хорошего» сервера,
-                    // поэтому «Универсальный» и YouTube сортируются по скорости YouTube.
-                    // Если YouTube не открылся, берём Cloudflare.
                     var universalDelay = BestDelay(results, "Cloudflare");
-                    var youtubeDelay = BestDelay(results, "YouTube");
 
                     // Повторная попытка при полном провале — для любого сервера, а не только
                     // ранее рабочего: один таймаут на загруженном канале не должен делать
                     // рабочий сервер мёртвым или отправлять его в отсев.
-                    if (!anyOpened && !cancellationToken.IsCancellationRequested)
+                    if (!anyOpened && !nodeToken.IsCancellationRequested)
                     {
                         try
                         {
-                            await Task.Delay(600, cancellationToken).ConfigureAwait(false);
+                            await Task.Delay(600, nodeToken).ConfigureAwait(false);
                         }
                         catch (OperationCanceledException)
                         {
-                            // Партию отменили во время паузы.
+                            // Партию отменили или предел сервера истёк во время паузы.
                         }
 
-                        if (!cancellationToken.IsCancellationRequested)
+                        if (!nodeToken.IsCancellationRequested)
                         {
-                            var retryTimeout = Math.Max(WorkingTimeoutMs, 5000);
-                            results = await Task.WhenAll(ProbeUrls.Select(async probe =>
+                            try
                             {
-                                var delay = await api.TestDelayAsync(
-                                        node.Tag, retryTimeout, cancellationToken, probe.Url)
-                                    .ConfigureAwait(false);
-                                return (probe.Service, delay);
-                            })).ConfigureAwait(false);
+                                results = await ProbeOnceAsync(Math.Max(probeTimeout, 5000)).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                            {
+                                results = Array.Empty<(string Service, int? delay)>();
+                            }
+
                             anyOpened = results.Any(result => result.delay is not null);
                             universalDelay = BestDelay(results, "Cloudflare");
-                            youtubeDelay = BestDelay(results, "YouTube");
                         }
                     }
 
-                    var wasWorking = node.Status == NodeStatus.Working;
                     node.TriedAtUtc = DateTime.UtcNow;
 
                     if (anyOpened)
                     {
                         node.CheckedAtUtc = DateTime.UtcNow;
-                        node.DelayMs = youtubeDelay ?? universalDelay;
+                        // Задержка — по YouTube: «Универсальный» и YouTube сортируются
+                        // по скорости YouTube. Если YouTube не открылся, берём Cloudflare.
+                        node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay;
                         node.UniversalOk = universalDelay is not null;
-                        node.YoutubeOk = Opened(results, "YouTube");
-                        node.TelegramOk = Opened(results, "Telegram");
-                        node.DiscordOk = Opened(results, "Discord");
-                        node.YoutubeDelayMs = youtubeDelay;
-                        node.TelegramDelayMs = BestDelay(results, "Telegram");
-                        node.DiscordDelayMs = BestDelay(results, "Discord");
+                        // Обновляем только проверенные службы: непроверенную не сбрасываем.
+                        var hasYoutubeProbe = probes.Any(probe => probe.Service == "YouTube");
+                        var hasTelegramProbe = probes.Any(probe => probe.Service == "Telegram");
+                        var hasDiscordProbe = probes.Any(probe => probe.Service == "Discord");
+                        node.YoutubeOk = hasYoutubeProbe
+                            ? Opened(results, "YouTube")
+                            : node.YoutubeOk;
+                        if (hasYoutubeProbe)
+                        {
+                            node.YoutubeDelayMs = BestDelay(results, "YouTube");
+                        }
+
+                        node.TelegramOk = hasTelegramProbe
+                            ? Opened(results, "Telegram")
+                            : node.TelegramOk;
+                        if (hasTelegramProbe)
+                        {
+                            node.TelegramDelayMs = BestDelay(results, "Telegram");
+                        }
+
+                        node.DiscordOk = hasDiscordProbe
+                            ? Opened(results, "Discord")
+                            : node.DiscordOk;
+                        if (hasDiscordProbe)
+                        {
+                            node.DiscordDelayMs = BestDelay(results, "Discord");
+                        }
 
                         // Сколько всего заблокированных доменов открывается: главный показатель
                         // качества сервера. Считаем только у живых, иначе это 18 таймаутов впустую.
                         // На ТВ полный список доменов не гоняем — это минуты на партию
                         // (проверяются только Zona и YouTube, см. BuildProbeUrls).
-                        node.OpenDomains = DeviceProfile.IsTelevision
-                            ? 0
-                            : await CountOpenDomainsAsync(api, node.Tag, cancellationToken)
-                                .ConfigureAwait(false);
+                        // Рабочему серверу с уже посчитанными меньше 30 минут назад доменами
+                        // пересчёт не нужен — это главный источник долгой стартовой перепроверки.
+                        if (!DeviceProfile.IsTelevision)
+                        {
+                            var previousChecked = snapshot[node].CheckedAtUtc;
+                            var recount = !wasWorking || node.OpenDomains <= 0 ||
+                                          previousChecked is null ||
+                                          DateTime.UtcNow - previousChecked.Value > TimeSpan.FromMinutes(30);
+                            if (recount)
+                            {
+                                try
+                                {
+                                    node.OpenDomains = await CountOpenDomainsAsync(
+                                            api, node.Tag, nodeToken, probeTimeout)
+                                        .ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                                {
+                                    // Индивидуальный предел сервера истёк уже после успешного
+                                    // открытия: сохраняем прежний подсчёт доменов рабочего.
+                                    node.OpenDomains = wasWorking ? snapshot[node].OpenDomains : 0;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            node.OpenDomains = 0;
+                        }
 
                         NodeHealth.RegisterSuccess(node);
+                        if (wasWorking)
+                        {
+                            Interlocked.Increment(ref workingSucceeded);
+                        }
+
                         Interlocked.Increment(ref working);
                         if (universalDelay is not null)
                         {
@@ -383,11 +473,14 @@ internal static class NodeTester
                     }
                     else if (wasWorking)
                     {
-                        // Рабочий сервер провалил проверку: результат последней удачной
-                        // проверки сохраняем. Раньше флаги обнулялись до RegisterFailure,
-                        // сервер терял HasSuccess и удалялся вместо отсева.
-                        NodeHealth.RegisterFailure(node);
-                        ProtectActiveNode(node);
+                        // Рабочий сервер провалил партию: провал пока не засчитываем.
+                        // После партии проверим его отдельно, без нагрузки: на мобильном
+                        // канале общая партия даёт ложные провалы, и живой сервер уходил
+                        // в отсев после нескольких таких партий.
+                        lock (failedWorking)
+                        {
+                            failedWorking.Add(node);
+                        }
                     }
                     else
                     {
@@ -422,38 +515,101 @@ internal static class NodeTester
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
 
-            var workingBefore = snapshot.Count(pair => pair.Value.Status == NodeStatus.Working);
-            if (working == 0 && workingBefore >= 3 &&
-                await HasDirectInternetAsync(cancellationToken).ConfigureAwait(false))
+            // Рабочие серверы, не открывшие адреса в общей партии, проверяем ещё раз
+            // поодиночке, без нагрузки: провал засчитывается только после этой проверки.
+            List<ProxyNode> failed;
+            lock (failedWorking)
             {
-                RestoreWorkingFromSnapshot(snapshot);
+                failed = failedWorking.Distinct().ToList();
             }
 
-            if (working == 0 && candidates.Count >= 20)
+            if (failed.Count > 0)
             {
-                foreach (var (node, state) in snapshot)
+                var (recovered, stillFailed) = await ConfirmFailedWorkingAsync(
+                    api, failed, cancellationToken, progress).ConfigureAwait(false);
+
+                foreach (var node in recovered)
                 {
-                    node.Status = state.Status;
-                    node.DelayMs = state.DelayMs;
-                    node.CheckedAtUtc = state.CheckedAtUtc;
-                    node.YoutubeOk = state.YoutubeOk;
-                    node.TelegramOk = state.TelegramOk;
-                    node.UniversalOk = state.UniversalOk;
-                    node.DiscordOk = state.DiscordOk;
-                    node.YoutubeDelayMs = state.YoutubeDelayMs;
-                    node.TelegramDelayMs = state.TelegramDelayMs;
-                    node.DiscordDelayMs = state.DiscordDelayMs;
-                    node.GooglevideoOk = state.GooglevideoOk;
-                    node.GooglevideoDelayMs = state.GooglevideoDelayMs;
-                    node.OpenDomains = state.OpenDomains;
-                    node.FailCount = state.FailCount;
+                    Interlocked.Increment(ref working);
+                    Interlocked.Increment(ref workingSucceeded);
+                    if (node.UniversalOk == true)
+                    {
+                        Interlocked.Increment(ref universal);
+                    }
+
+                    if (node.YoutubeOk == true)
+                    {
+                        Interlocked.Increment(ref youtube);
+                    }
+
+                    if (node.TelegramOk == true)
+                    {
+                        Interlocked.Increment(ref telegram);
+                    }
+
+                    if (node.DiscordOk == true)
+                    {
+                        Interlocked.Increment(ref discord);
+                    }
                 }
 
-                MarkTried(candidates);
-                NodeStore.SaveNodes();
-                AppLog.Write("test", $"Откат проверки: ни один из {candidates.Count} серверов не открылся");
-                return new NodeTestSummary(candidates.Count, 0, 0,
-                    "Ни один сервер не открылся — проверьте сеть. Статусы серверов не изменены.");
+                // Если проверка шла через работающий туннель, его активный сервер
+                // не считаем мёртвым из-за скрытой проверки (как и раньше).
+                foreach (var node in stillFailed)
+                {
+                    ProtectActiveNode(node);
+                }
+
+                lock (failedWorking)
+                {
+                    failedWorking.Clear();
+                    failedWorking.AddRange(stillFailed);
+                }
+            }
+
+            // После подтверждения в failedWorking остались только подтверждённые провалы.
+            // Откатываем их лишь тогда, когда не работает сама проверка (нет сети или
+            // пробное ядро не выходит в сеть), а не просто потому, что разом не открылись
+            // выбранные серверы.
+            List<ProxyNode> confirmedFailed;
+            lock (failedWorking)
+            {
+                confirmedFailed = failedWorking.ToList();
+            }
+
+            var allFailed = working == 0 && candidates.Count > 0;
+            var internet = await HasDirectInternetAsync(cancellationToken).ConfigureAwait(false);
+            if (!internet)
+            {
+                lock (failedWorking)
+                {
+                    RestoreWorkingFromSnapshot(snapshot, confirmedFailed);
+                }
+
+                if (allFailed)
+                {
+                    RestoreWorkingFromSnapshot(snapshot, includeNonWorking: true);
+                    MarkTried(candidates);
+                    NodeStore.SaveNodes();
+                    AppLog.Write("test", "Нет сети: статусы серверов не изменены");
+                    var aliveAfterRollback = snapshot.Values.Count(state => state.Status == NodeStatus.Working);
+                    return new NodeTestSummary(candidates.Count, aliveAfterRollback, 0,
+                        "Нет сети: статусы серверов не изменены.");
+                }
+            }
+            else if (allFailed)
+            {
+                if (!await ProbeCoreWorksAsync(api, cancellationToken).ConfigureAwait(false))
+                {
+                    RestoreWorkingFromSnapshot(snapshot, includeNonWorking: true);
+                    MarkTried(candidates);
+                    NodeStore.SaveNodes();
+                    AppLog.Write("test",
+                        "Пробное ядро не вышло в сеть напрямую — статусы серверов не изменены");
+                    var aliveAfterCoreRollback = snapshot.Values.Count(state => state.Status == NodeStatus.Working);
+                    return new NodeTestSummary(candidates.Count, aliveAfterCoreRollback, 0,
+                        "Пробное ядро не отвечает — статусы не изменены.");
+                }
             }
 
             var removed = NodeStore.DropDeadNodes(candidates);
@@ -830,9 +986,6 @@ internal static class NodeTester
             }
         }
 
-        var testedWorking = Volatile.Read(ref workingTested);
-        var succeededWorking = Volatile.Read(ref workingSucceeded);
-        var massRollback = false;
         var restoredWorking = 0;
 
         // После подтверждения в failedWorking остались только подтверждённые провалы:
@@ -892,12 +1045,6 @@ internal static class NodeTester
                        $"Telegram {telegram}, Discord {discord}";
         var bestDomains = candidates.Max(node => node.OpenDomains);
         var alive = working + restoredWorking;
-        if (massRollback)
-        {
-            return new NodeTestSummary(candidates.Count, alive, 0,
-                "Рабочие серверы не открылись — провалы не засчитаны",
-                universal, youtube, telegram, discord, bestDomains, newWorking);
-        }
 
         progress?.Report($"Готово: рабочих {alive} из {candidates.Count} ({services}), " +
                          $"лучший открывает доменов {bestDomains}");
@@ -1032,17 +1179,17 @@ internal static class NodeTester
     {
         var recovered = new List<ProxyNode>();
         var failed = new List<ProxyNode>();
-        var timeoutMs = Math.Max(WorkingTimeoutMs, 6000);
+        var timeoutMs = Math.Max(TimeoutMs, 4000);
         var completed = 0;
         var startedAt = DateTime.UtcNow;
 
         progress?.Report($"Подтверждаю провал {nodes.Count} рабочих серверов…");
         AppLog.Write("test", $"Подтверждаю провал {nodes.Count} рабочих серверов");
 
-        // Подтверждение идёт последовательно по адресам и может занять до минуты
-        // на сервер: раз в 15 с отмечаем ход, иначе watchdog :probe (75 с) и
-        // основной процесс (100 с) решат, что проверка зависла, и результаты
-        // подтверждения пропадут вместе с процессом.
+        // Адреса одной попытки проверяются параллельно, но две попытки с паузой
+        // всё равно могут занять время: раз в 15 с отмечаем ход, иначе watchdog
+        // :probe (75 с) и основной процесс (100 с) решат, что проверка зависла,
+        // и результаты подтверждения пропадут вместе с процессом.
         using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var heartbeat = Task.Run(async () =>
         {
@@ -1064,7 +1211,7 @@ internal static class NodeTester
             }
         });
 
-        using var limiter = new SemaphoreSlim(10);
+        using var limiter = new SemaphoreSlim(16);
         var tasks = nodes.Select(async node =>
         {
             await limiter.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -1072,7 +1219,8 @@ internal static class NodeTester
             {
                 // Подтверждение — последняя защита: у рабочего сервера разовая заминка
                 // сети или занятость не должны засчитываться как провал. Поэтому даём
-                // две попытки по одному адресу за раз, без общей нагрузки партии.
+                // две попытки, а адреса внутри попытки проверяем параллельно: иначе
+                // последовательный перебор пяти адресов занимал до ~30 с на сервер.
                 var hit = await ConfirmOnceAsync(api, node.Tag, timeoutMs, cancellationToken)
                     .ConfigureAwait(false);
                 if (hit is null && !cancellationToken.IsCancellationRequested)
@@ -1179,11 +1327,10 @@ internal static class NodeTester
 
     /// <summary>
     /// Один раунд подтверждения: открылся ли у сервера Cloudflare, YouTube, Telegram
-    /// или Discord. Адреса идут по одному: нагруженный канал и параллельные рукопожатия
-    /// дают ложные провалы, поэтому здесь всё последовательно. Список тот же, что и в
-    /// партии (и как на ПК): рабочий сервер, который после партии открыл только
-    /// Telegram/Discord, не должен считаться мёртвым из-за того, что Cloudflare/YouTube
-    /// в этот момент не ответили.
+    /// или Discord. Адреса проверяются параллельно, как и в основной партии: один
+    /// таймаут на попытку, а не пять подряд. Список тот же, что и в партии (и как на ПК):
+    /// рабочий сервер, который после партии открыл только Telegram/Discord, не должен
+    /// считаться мёртвым из-за того, что Cloudflare/YouTube в этот момент не ответили.
     /// </summary>
     private static async Task<(string Service, int? Delay)?> ConfirmOnceAsync(
         ClashApiClient api,
@@ -1191,24 +1338,37 @@ internal static class NodeTester
         int timeoutMs,
         CancellationToken cancellationToken)
     {
-        var urls = new (string Service, string Url)[]
-        {
-            ("Cloudflare", "https://cp.cloudflare.com/generate_204"),
-            ("YouTube", "https://www.youtube.com/"),
-            ("Telegram", "https://t.me/"),
-            ("Telegram", "https://web.telegram.org/"),
-            ("Discord", "https://discord.com/"),
-        };
+        var cloudflareTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://cp.cloudflare.com/generate_204");
+        var youtubeTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://www.youtube.com/");
+        var telegramSiteTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://t.me/");
+        var telegramWebTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://web.telegram.org/");
+        var discordTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://discord.com/");
 
-        foreach (var probe in urls)
+        await Task.WhenAll(cloudflareTask, youtubeTask, telegramSiteTask, telegramWebTask, discordTask)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (await cloudflareTask.ConfigureAwait(false) is { } cloudflare)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var delay = await api.TestDelayAsync(tag, timeoutMs, cancellationToken, probe.Url)
-                .ConfigureAwait(false);
-            if (delay is not null)
-            {
-                return (probe.Service, delay);
-            }
+            return ("Cloudflare", cloudflare);
+        }
+
+        if (await youtubeTask.ConfigureAwait(false) is { } youtube)
+        {
+            return ("YouTube", youtube);
+        }
+
+        var telegramDelays = new[] { telegramSiteTask.Result, telegramWebTask.Result }
+            .Where(delay => delay is not null)
+            .ToList();
+        if (telegramDelays.Count > 0)
+        {
+            return ("Telegram", telegramDelays.Min());
+        }
+
+        if (await discordTask.ConfigureAwait(false) is { } discord)
+        {
+            return ("Discord", discord);
         }
 
         return null;

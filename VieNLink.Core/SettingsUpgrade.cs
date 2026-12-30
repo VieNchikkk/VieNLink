@@ -96,6 +96,17 @@ internal static class SettingsUpgrade
             changed = true;
         }
 
+        if (settings.SchemaVersion < 8)
+        {
+            // Автоподключение при открытии к лучшему серверу последнего выбранного
+            // сервиса: приложение должно быть готово к работе сразу после запуска.
+            // Старые версии поля не имели — включаем автоподключение.
+            settings.AutoConnectOnStartup = true;
+            settings.AutoConnectService = AppSettings.NormalizeService(settings.AutoConnectService);
+            settings.SchemaVersion = 8;
+            changed = true;
+        }
+
         if (settings.SchemaVersion > SchemaVersions.Settings)
         {
             AppLog.Write("settings",
@@ -106,6 +117,13 @@ internal static class SettingsUpgrade
         if (settings.SourceFreshnessHours < 1)
         {
             settings.SourceFreshnessHours = 12;
+            changed = true;
+        }
+
+        var normalizedService = AppSettings.NormalizeService(settings.AutoConnectService);
+        if (!string.Equals(settings.AutoConnectService, normalizedService, StringComparison.Ordinal))
+        {
+            settings.AutoConnectService = normalizedService;
             changed = true;
         }
 

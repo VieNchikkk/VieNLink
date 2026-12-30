@@ -158,6 +158,15 @@ public partial class MainWindow
             return;
         }
 
+        // Один проход за раз: повторный вызов во время идущей партии (клик по «Проверить
+        // серверы», возврат в окно, LAN-событие) раньше запускал второй проход, тот видел
+        // пустую сводку Summary.Total==0, писал «Квота ещё не набрана» и в finally сбрасывал
+        // _idleTesting/_idleCts первого, обрывая его токен и портя отметки времени.
+        if (_idleTesting)
+        {
+            return;
+        }
+
         var connected = _manager.IsConnected;
 
         // TUN-обход перехватывает весь трафик, включая скрытое ядро, — в этом режиме
@@ -227,8 +236,9 @@ public partial class MainWindow
         }
 
         _idleTesting = true;
-        _idleCts = new CancellationTokenSource();
-        var token = _idleCts.Token;
+        var cts = new CancellationTokenSource();
+        _idleCts = cts;
+        var token = cts.Token;
         var roundStartedUtc = DateTime.UtcNow;
         const int roundBudgetMinutes = 6;
         try
@@ -441,10 +451,15 @@ public partial class MainWindow
                                       " — поиск продолжится в фоне");
             }
 
-            _lastRecheckUtc = DateTime.UtcNow;
-            if (searchNew)
+            // Отметки времени принадлежат этому проходу: если нас отменили и запустили
+            // новый (после выключения/включения автоматики), не перетираем его значения.
+            if (ReferenceEquals(_idleCts, cts))
             {
-                _lastIdleTestUtc = DateTime.UtcNow;
+                _lastRecheckUtc = DateTime.UtcNow;
+                if (searchNew)
+                {
+                    _lastIdleTestUtc = DateTime.UtcNow;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -460,10 +475,15 @@ public partial class MainWindow
         }
         finally
         {
-            _idleTesting = false;
-            _idleCts?.Dispose();
-            _idleCts = null;
-            if (!searchNew && _startupGraceActive && !HasStaleWorkingNodes())
+            var mine = ReferenceEquals(_idleCts, cts);
+            if (mine)
+            {
+                _idleTesting = false;
+                _idleCts = null;
+            }
+
+            cts.Dispose();
+            if (mine && !searchNew && _startupGraceActive && !HasStaleWorkingNodes())
             {
                 // Стартовая/фоновая перепроверка рабочих завершилась и старых записей
                 // в рабочих больше нет: стартовое окно показа кэша больше не нужно,
@@ -475,7 +495,7 @@ public partial class MainWindow
                 }
                 else
                 {
-                    Dispatcher.BeginInvoke(UpdateSummary);
+                    _ = Dispatcher.BeginInvoke(UpdateSummary);
                 }
             }
         }

@@ -3,6 +3,78 @@
 Обновлено: 30.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.77 (30.12.2026): автоподключение при открытии к лучшему серверу нужного сервиса
+  и ускорение проверки.** Жалоба владельца: при запуске приложение очень долго проверяет
+  серверы (~5 минут), не находит рабочих и не подключается; при открытии сразу нужны рабочие
+  и подключение — к лучшему (самому быстрому и хорошо работающему по трафику) серверу именно
+  для выбранного сервиса (не просто универсальному). Причины: гонка `RunIdleTestAsync`
+  (повторный вызов видел `Summary.Total == 0`, писал «Квота ещё не набрана» и в `finally`
+  сбрасывал чужой `_idleTesting`/`_idleCts`), избыточная перепроверка служб/доменов у ранее
+  рабочих, отсутствие автоподключения при открытии и хранение сервиса только в памяти.
+  Что изменено:
+  - Core (`Models.cs`, `SettingsUpgrade.cs`): схема настроек 8; `AutoConnectOnStartup=true`,
+    `AutoConnectService="universal"`, `AppSettings.NormalizeService`; миграция <8 включает
+    автоподключение и нормализует сервис.
+  - ПК (`MainWindow.IdleTest.cs`): guard `if (_idleTesting) return;` в начале
+    `RunIdleTestAsync`, локальный `cts`, `_idleCts = cts`; в `finally` сброс
+    `_idleTesting`/`_idleCts`/отметок и закрытие стартового окна только при
+    `ReferenceEquals(_idleCts, cts)`, затем `cts.Dispose()`.
+  - ПК (`ProxyManager.cs`): `TestWithApiAsync` для ранее рабочих не проверяет службы с
+    ранее `false` и сохраняет флаги, `ProbeBlockedDomainsAsync` — не чаще раза в 30 мин
+    (если домены уже есть); `ConfirmFailedWorkingAsync`/`ConfirmOnceAsync` — параллельная
+    проверка адресов одной попытки, таймаут 4000 мс, 2 попытки с паузой 800 мс, limiter 16,
+    в подтверждении добавлен Discord.
+  - ПК (`MainWindow.xaml.cs`, `MainWindow.Connect.cs`, `MainWindow.Zapret.cs`):
+    `ConnectForSavedServiceAsync` запускается после `_initialLoad`/LAN и до
+    `AutoRefreshIfStaleAsync`: свежий лучший (`PickNodeForService`) → ранее рабочий из
+    стартового окна (`PickCachedForService`) → `FindNodeForServiceAsync` (скрытая проверка
+    до 40) → любой рабочий с доступом; выбор по `ServiceQualityStars` (задержка сервиса +
+    скорость трафика) → пинг → домены → «мои». `ConnectAsync(..., automatic, probeUrls,
+    service)` запоминает сервис (`RememberService`) при успехе, для `automatic`/сервиса
+    добавляет запасных из `_workingRows` (свежие или стартовое окно, до 3); `--tunnel`
+    вызывает `ConnectForSavedServiceAsync`; `DisconnectEverythingAsync` сбрасывает
+    `_activeService`; `OnQuickServiceClick`/`WidgetConnectServiceAsync` используют
+    `PickCachedForService` и `RememberService`. Автоподключение пропускается при
+    `AutomationPaused`, `--widget`, обходах (`--zapret/--desync/--tun-bypass/--store-loopback`),
+    `--tunnel` (его ветка ниже) и TUN без администратора.
+  - Android (`AndroidSettings.cs`, `TunnelService.cs`, `NodeStore.cs`, `MainActivity.cs`):
+    `LastService` в `android-settings.json` (нормализуется при чтении);
+    `TunnelService.ActiveService` — свойство с backing field: при установке не-null
+    сохраняет `LastService`, сброс в null сохранённый сервис не стирает;
+    `SavedService`/`PreferredService`; `ActionAuto`, `RestoreAfterSystemRestart` и
+    health-check (`BuildTunnelConfig(..., preferService: PreferredService)`), а также
+    `SwitchToLoadedNodeAsync` и `preferYouTube` используют `PreferredService`;
+    `NodeStore.ParseService`; `PickAutoNode` при `preferService` и отсутствии свежих
+    берёт лучший ранее рабочий по `IsCountableNow` с `OpenedFor(wanted)` (по
+    `ServiceQualityStars`/пингу/доменам). `PickVerifiedAsync` для сервиса сразу возвращает
+    `PickForService` (свежий или ранее рабочий по правилу счётчиков) без `:probe` —
+    живость подтверждает health-check через туннель. `MainActivity`: в `OnCreate`
+    `_startupAutoConnectPending = savedInstanceState is null && nextNode != true`; в
+    `OnResume` один раз вызывается `TryAutoConnectOnOpen` (пропуск при работающем
+    VPN/ядре, `AutomationPaused`, `LastRunWasBypass`, `autoConnect`; при необходимости
+    запрашивает разрешение VPN и продолжает в `OnActivityResult`); `StartForService` получил
+    `automatic` (без тостов об ошибке и без блокировки на `RejectedCheckService`,
+    `FindNodeForServiceAsync` для automatic — 2 партии/25 с). На ТВ работает так же.
+  - Android (`NodeTester.cs`): `TestAsync` приведён к `TestBatchAsync` (gating `wasWorking`,
+    лимиты 50/25 с, пересчёт доменов раз в 30 мин, подтверждение провалов рабочих после
+    партии, откат через `HasDirectInternetAsync`/`ProbeCoreWorksAsync`/`MarkTried`);
+    `ConfirmFailedWorkingAsync`/`ConfirmOnceAsync` — параллельные адреса, таймаут от
+    4000 мс, limiter 16, heartbeat 15 с; удалена мёртвая ветка `massRollback`.
+  - Проверки: `SelfTest autoconnect` (новый режим) — «ИТОГ: всё в порядке»;
+    `statuslogic`, `parsers`, `checkconfigs` — «ИТОГ: всё в порядке»; `dotnet build`
+    Windows (Release) и Android (Debug) — 0 ошибок.
+  Сборки: `VieNLink-1.4.77-setup.exe` (97 008 768 Б, SHA-256 `E90390B1…`),
+  `VieNLink-1.4.77-win-x64.zip` (104 949 385 Б, `2E68DAFE…`),
+  `VieNLink-1.4.77-phone.apk` (45 455 079 Б, `81AF551B…`, AOT, versionCode 10522),
+  `VieNLink-1.4.77-tv-arm32.apk` (40 432 583 Б, `A80D7066…`, `-NoAot -Abi armeabi-v7a`).
+  Установлено: ПК — 1.4.77.0 в `%LOCALAPPDATA%\Programs\VieNLink` (`installerExit=0`,
+  запущен с `--minimized`); телефон RMX5120 — `adb install -r` (versionCode 10522, данные
+  сохранены). Проверено вживую:
+  - ПК: через ~1 с после запуска «Ядро готово» → «Системный прокси включён» →
+    «Подключено: 🇺🇸US_1989|3.7MB/s|A004-260618» (shadowsocks) — без ручного нажатия.
+  - Телефон: после запуска «Автоподключение при открытии: универсальный», health-check
+    переключил неответившие серверы (`none → avecenturio.com → none`) и подтвердил живой
+    (`Подключение подтверждено: 🇺🇸 SS-US`).
 - **1.4.76 (30.12.2026): ранее рабочие не выпадают из счётчиков, пока их перепроверяют.**
   Жалоба владельца: «Так надо их проверять, а не удалять просто так» — на телефоне
   после 1.4.75 было 97 рабочих, потом 65 с дельтой «−32», хотя шла ручная проверка

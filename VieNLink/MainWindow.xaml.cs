@@ -275,6 +275,27 @@ public partial class MainWindow : Window
                 _ = RunIdleTestAsync(userIdle: false, searchNew: false);
             }
 
+            // Автоподключение при открытии: сразу подключаемся к лучшему серверу для
+            // сервиса, выбранного последним, по кэшу и скрытой проверке — не дожидаясь
+            // сбора источников и полной перепроверки. При запуске обходов, виджета,
+            // --tunnel или на паузе автоматики не вмешиваемся.
+            var bypassRequested = arguments.Any(arg =>
+                arg.Equals("--store-loopback", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--tun-bypass", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--tun-bypass-tune", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--desync", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--desync-tune", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--zapret", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--zapret-tune", StringComparison.OrdinalIgnoreCase));
+            var tunnelRequested = arguments.Any(arg =>
+                arg.Equals("--tunnel", StringComparison.OrdinalIgnoreCase));
+            if (_settings.AutoConnectOnStartup && !_settings.AutomationPaused &&
+                !widgetRequested && !bypassRequested && !tunnelRequested &&
+                !_manager.IsConnected)
+            {
+                _ = ConnectForSavedServiceAsync();
+            }
+
             await AutoRefreshIfStaleAsync();
             await AutoTickAsync();
 
@@ -313,18 +334,11 @@ public partial class MainWindow : Window
             {
                 await StartZapretAsync(false);
             }
-            else if (arguments.Any(arg => arg.Equals("--tunnel", StringComparison.OrdinalIgnoreCase)) &&
-                     !_manager.IsConnected)
+            else if (tunnelRequested && !_manager.IsConnected)
             {
-                var node = PickBestNode();
-                if (node is null)
-                {
-                    SetStatus("Нет серверов для TUN", "Обновите списки и проверьте серверы");
-                }
-                else
-                {
-                    await ConnectAsync(node);
-                }
+                // --tunnel подключает лучший сервер для сохранённого сервиса той же
+                // логикой, что и автоподключение при открытии.
+                await ConnectForSavedServiceAsync();
             }
 
             // Ядро sing-box проверяется и обновляется само при каждом запуске.

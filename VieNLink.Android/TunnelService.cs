@@ -132,12 +132,43 @@ public sealed class TunnelService : VpnService
     /// </summary>
     public static TunnelService? Active { get; private set; }
 
+    private static NodeStore.QuickService? _activeService;
+
     /// <summary>
     /// Сервис, выбранный кнопкой на главном экране. Хранится в службе, а не в Activity:
     /// переживает пересоздание экрана и задаёт приоритет при переключении серверов.
     /// null — подключались к конкретному серверу, приоритета сервиса нет.
+    /// Выбор сервиса сохраняется в настройках для автоподключения при следующем открытии;
+    /// сброс в null (отключение/конкретный сервер) сохранённый сервис не стирает.
     /// </summary>
-    internal static NodeStore.QuickService? ActiveService { get; set; }
+    internal static NodeStore.QuickService? ActiveService
+    {
+        get => _activeService;
+        set
+        {
+            _activeService = value;
+            if (value is { } selected)
+            {
+                var key = NodeStore.ServiceKey(selected) ?? "universal";
+                var settings = AndroidSettingsStore.Current;
+                if (!string.Equals(settings.LastService, key, StringComparison.Ordinal))
+                {
+                    settings.LastService = key;
+                    AndroidSettingsStore.Save();
+                }
+            }
+        }
+    }
+
+    /// <summary>Сервис, к которому подключались последним (переживает перезапуск приложения).</summary>
+    internal static NodeStore.QuickService SavedService =>
+        NodeStore.ParseService(AndroidSettingsStore.Current.LastService);
+
+    /// <summary>
+    /// Приоритетный сервис для автоподключения и переключений: выбранный в текущей
+    /// сессии или сохранённый с прошлого раза.
+    /// </summary>
+    internal static NodeStore.QuickService PreferredService => ActiveService ?? SavedService;
 
     private ParcelFileDescriptor? _tunDescriptor;
     private bool _tunDenied;
@@ -326,7 +357,10 @@ public sealed class TunnelService : VpnService
             // После загрузки человека нет: нельзя поднимать туннель на сервере, который
             // умер, пока телефон был выключен. BuildTunnelConfig выберет рабочий.
             ClearTried();
-            var autoConfig = NodeStore.BuildTunnelConfig(out var autoError, preferWorking: true);
+            // Автоподключение (плитка/после перезагрузки/открытие): лучший сервер
+            // для сохранённого сервиса (YouTube/Telegram/Discord/Универсальный).
+            var autoConfig = NodeStore.BuildTunnelConfig(
+                out var autoError, preferWorking: true, preferService: PreferredService);
             if (autoConfig is null)
             {
                 AppLog.Write("android", "Автоподключение невозможно: " + autoError);
@@ -378,7 +412,8 @@ public sealed class TunnelService : VpnService
             settings.LastRunWasBypass = false;
             AndroidSettingsStore.Save();
 
-            var config = NodeStore.BuildTunnelConfig(out var error, preferWorking: true);
+            var config = NodeStore.BuildTunnelConfig(
+                out var error, preferWorking: true, preferService: PreferredService);
             if (config is null)
             {
                 AppLog.Write("android", "Служба перезапущена системой, но подключать нечего: " + error);
@@ -1013,7 +1048,7 @@ public sealed class TunnelService : VpnService
                 // фоновой проверки (или долгого Wi-Fi) туннель навсегда оставался
                 // на старом сервере, которого уже нет в выбранных.
                 var rebuilt = NodeStore.BuildTunnelConfig(
-                    out var error, preferWorking: false, preferService: ActiveService);
+                    out var error, preferWorking: false, preferService: PreferredService);
                 if (rebuilt is null)
                 {
                     AppLog.Write("health",
@@ -1072,7 +1107,7 @@ public sealed class TunnelService : VpnService
             if (delay is not null && State == TunnelState.Running && !_testTunnel && CoreRuntime.IsRunning)
             {
                 var preferYouTube = string.Equals(
-                    NodeStore.ServiceKey(ActiveService), "youtube", StringComparison.Ordinal);
+                    NodeStore.ServiceKey(PreferredService), "youtube", StringComparison.Ordinal);
                 var preferred = route.SiteRouteMode == SiteRouteMode.OnlyListed ? probeUrl : null;
                 if (!await NetworkProbe.HasRealTrafficAsync(
                         CancellationToken.None, preferYouTube, preferred).ConfigureAwait(false))
@@ -1159,7 +1194,7 @@ public sealed class TunnelService : VpnService
             var replacement = NodeFailover.Rank(
                     NodeStore.Snapshot().Where(node =>
                         node.Id != selected.Id && loaded.Contains(node.Tag)),
-                    NodeStore.ServiceKey(ActiveService),
+                    NodeStore.ServiceKey(PreferredService),
                     DateTime.UtcNow,
                     NodeStore.Settings.ConnectOnlyMine,
                     family,
@@ -1170,7 +1205,7 @@ public sealed class TunnelService : VpnService
                 // Запасного сервера в текущем конфиге нет: пересобираем конфиг по тем же
                 // правилам, что и при обычном подключении, сохраняя выбранный сервис.
                 var rebuilt = NodeStore.BuildTunnelConfig(
-                    out var error, preferWorking: true, preferService: ActiveService,
+                    out var error, preferWorking: true, preferService: PreferredService,
                     filter: node => !tried.Contains(node.Tag));
                 if (rebuilt is null)
                 {
@@ -1236,7 +1271,7 @@ public sealed class TunnelService : VpnService
         var loaded = CoreRuntime.LoadedTags;
         var candidate = NodeFailover.Rank(
                 NodeStore.Snapshot().Where(node => loaded.Contains(node.Tag)),
-                NodeStore.ServiceKey(ActiveService),
+                NodeStore.ServiceKey(PreferredService),
                 DateTime.UtcNow,
                 NodeStore.Settings.ConnectOnlyMine,
                 filter: node => (avoid is null || node.Id != avoid.Id) && !IsTried(node.Tag))

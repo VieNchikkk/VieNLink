@@ -152,6 +152,9 @@ internal static class Program
             case "statuslogic":
                 await RunStatusLogicAsync();
                 break;
+            case "autoconnect":
+                RunAutoConnectTests();
+                break;
             case "blacklist":
                 RunBlacklistTests();
                 break;
@@ -5963,6 +5966,147 @@ internal static class Program
         var config = SingBoxConfigBuilder.Build(outcome.Nodes, outcome.Nodes.FirstOrDefault()?.Tag, 21700, 21701, "test", new AppSettings());
         Check(config.Contains("\"proxies\"", StringComparison.Ordinal) == false && config.Contains("\"outbounds\"", StringComparison.Ordinal),
             "конфиг из узлов подписки собирается");
+    }
+
+    /// <summary>
+    /// Автоподключение при открытии и выбор лучшего сервера для нужного сервиса:
+    /// настройки/миграция схемы, стартовое окно показа кэша, приоритет сервиса,
+    /// скорость и качество трафика. Запуск: autoconnect
+    /// </summary>
+    private static void RunAutoConnectTests()
+    {
+        Console.WriteLine("Автоподключение и выбор сервера для сервиса:");
+
+        // 1. Настройки по умолчанию и нормализация ключа сервиса.
+        var defaults = new AppSettings();
+        Check(defaults.AutoConnectOnStartup, "по умолчанию автоподключение при открытии включено");
+        Check(defaults.AutoConnectService == "universal", "по умолчанию сервис — универсальный");
+        Check(AppSettings.NormalizeService("YouTube") == "youtube" &&
+              AppSettings.NormalizeService(" telegram ") == "telegram" &&
+              AppSettings.NormalizeService("DISCORD") == "discord",
+            "ключ сервиса нормализуется");
+        Check(AppSettings.NormalizeService(null) == "universal" &&
+              AppSettings.NormalizeService("unknown") == "universal",
+            "неизвестный сервис сводится к универсальному");
+
+        // 2. Миграция старого файла настроек: автоподключение включается, сервис чинится.
+        var legacy = new AppSettings
+        {
+            SchemaVersion = 7,
+            AutoConnectOnStartup = false,
+            AutoConnectService = " YouTube ",
+        };
+        var changed = SettingsUpgrade.Apply(legacy);
+        Check(changed && legacy.SchemaVersion == SchemaVersions.Settings,
+            "миграция схемы 7 → 8 выполнена");
+        Check(legacy.AutoConnectOnStartup, "миграция включает автоподключение при открытии");
+        Check(legacy.AutoConnectService == "youtube", "миграция нормализует сохранённый сервис");
+        var legacyJunk = new AppSettings { SchemaVersion = 7, AutoConnectService = "something" };
+        SettingsUpgrade.Apply(legacyJunk);
+        Check(legacyJunk.AutoConnectService == "universal", "неизвестный сервис в старом файле → универсальный");
+
+        // 3. Стартовое окно: устаревший ранее рабочий виден в счётчиках, но не «свежий».
+        var now = DateTime.UtcNow;
+        ProxyNode Node(string id, int? delay, DateTime? checkedAtUtc, int failCount = 0) => new()
+        {
+            Identity = id,
+            Name = id,
+            Protocol = "vless",
+            Server = id + ".example",
+            Port = 443,
+            Tag = id,
+            Status = NodeStatus.Working,
+            DelayMs = delay,
+            CheckedAtUtc = checkedAtUtc,
+            FailCount = failCount,
+            UniversalOk = delay is not null,
+            IsMine = true,
+        };
+
+        var stale = Node("stale", 120, now.AddHours(-2));
+        Check(!NodeAvailability.IsUsable(stale, NodeLimits.WorkingRecheckMinutes, false, now),
+            "устаревший ранее рабочий не считается свежим для обычного выбора");
+        Check(!NodeAvailability.IsCountable(stale, false, now),
+            "устаревший ранее рабочий не входит в обычные счётчики (30 мин)");
+        Check(NodeAvailability.IsCountableForDisplay(stale, false, now, startupGrace: true),
+            "в стартовом окне ранее рабочий из кэша показывается и доступен автоподключению");
+        Check(!NodeAvailability.IsCountableForDisplay(stale, false, now, startupGrace: false),
+            "без стартового окна устаревший скрыт");
+        var failed = Node("failed", 50, now.AddMinutes(-1), failCount: 1);
+        Check(!NodeAvailability.IsUsable(failed, NodeLimits.WorkingRecheckMinutes, false, now) &&
+              !NodeAvailability.IsCountableForDisplay(failed, false, now, startupGrace: true),
+            "подтверждённый провал не выбирается даже в стартовом окне");
+        var fresh = Node("fresh", 80, now.AddMinutes(-1));
+        Check(NodeAvailability.IsUsable(fresh, NodeLimits.WorkingRecheckMinutes, false, now),
+            "свежий рабочий доступен для подключения");
+
+        // 4. Лучший сервер именно для нужного сервиса: задержка сервиса и качество
+        // трафика важнее общей задержки Cloudflare.
+        var youtubeFast = new ProxyNode
+        {
+            Identity = "yt-fast", Name = "yt-fast", Status = NodeStatus.Working, DelayMs = 180, CheckedAtUtc = now.AddMinutes(-1),
+            YoutubeOk = true, YoutubeDelayMs = 50, UniversalOk = true,
+            OpenDomains = 3, SpeedMbps = 20, IsMine = true,
+        };
+        var youtubeGeneric = new ProxyNode
+        {
+            Identity = "yt-generic", Name = "yt-generic", Status = NodeStatus.Working, DelayMs = 40, CheckedAtUtc = now.AddMinutes(-1),
+            YoutubeOk = true, YoutubeDelayMs = 450, UniversalOk = true,
+            OpenDomains = 1, SpeedMbps = 20, IsMine = true,
+        };
+        var telegramOnly = new ProxyNode
+        {
+            Identity = "tg-only", Name = "tg-only", Status = NodeStatus.Working, DelayMs = 30, CheckedAtUtc = now.AddMinutes(-1),
+            TelegramOk = true, TelegramDelayMs = 40, UniversalOk = false,
+            OpenDomains = 2, SpeedMbps = 20, IsMine = true,
+        };
+        var slowYouTube = new ProxyNode
+        {
+            Identity = "yt-slow", Name = "yt-slow", Status = NodeStatus.Working, DelayMs = 20, CheckedAtUtc = now.AddMinutes(-1),
+            YoutubeOk = true, YoutubeDelayMs = 120, UniversalOk = false,
+            OpenDomains = 2, SpeedMbps = 2, IsMine = true,
+        };
+        var servicePool = new[] { youtubeFast, youtubeGeneric, telegramOnly, slowYouTube };
+
+        var rankedYouTube = NodeFailover.Rank(servicePool, "youtube", now, onlyMine: false);
+        Check(rankedYouTube.Count > 0 && rankedYouTube[0].Id == "yt-fast",
+            "для YouTube выбран лучший по качеству YouTube, а не просто быстрый по Cloudflare");
+        var youtubeOpened = rankedYouTube.Count(node => NodeAvailability.OpenedFor(node, "youtube"));
+        Check(youtubeOpened > 0 &&
+              rankedYouTube.Take(youtubeOpened).All(node => NodeAvailability.OpenedFor(node, "youtube")),
+            "серверы, открывающие сервис, идут раньше остальных");
+        Check(NodeAvailability.OpenedFor(youtubeFast, "youtube") &&
+              !NodeAvailability.OpenedFor(telegramOnly, "youtube") &&
+              NodeAvailability.OpenedFor(telegramOnly, "telegram"),
+            "доступ к сервису учитывается по отметкам сервера");
+        Check(NodeRanking.ServiceQualityStars(youtubeFast, "youtube") >
+              NodeRanking.ServiceQualityStars(youtubeGeneric, "youtube"),
+            "задержка YouTube важнее общей задержки при оценке сервиса");
+        Check(NodeRanking.ServiceQualityStars(youtubeFast, "youtube") >
+              NodeRanking.ServiceQualityStars(slowYouTube, "youtube"),
+            "низкая измеренная скорость трафика снижает оценку сервиса");
+
+        var rankedTelegram = NodeFailover.Rank(servicePool, "telegram", now, onlyMine: false);
+        Check(rankedTelegram.Count > 0 && rankedTelegram[0].Id == "tg-only",
+            "для Telegram выбран сервер, открывающий Telegram");
+        var rankedUniversal = NodeFailover.Rank(servicePool, "universal", now, onlyMine: false);
+        var universalOpened = rankedUniversal.Count(node => NodeAvailability.OpenedFor(node, "universal"));
+        Check(rankedUniversal.Count > 0 && rankedUniversal[0].Id == "yt-fast" &&
+              rankedUniversal.Take(universalOpened).All(node => NodeAvailability.OpenedFor(node, "universal")),
+            "универсальный выбирает лучший из открывающих доступ, а не быстрый сервер без доступа");
+
+        // 5. Ранжирование «лучший для сервиса» при равных прочих: сначала открывающие
+        // сервис, затем звёзды сервиса, затем скорость, затем домены/личные.
+        var onlyYoutube = rankedYouTube.Where(node => NodeAvailability.OpenedFor(node, "youtube")).ToList();
+        Check(onlyYoutube.Count >= 2 &&
+              NodeRanking.ServiceQualityStars(onlyYoutube[0], "youtube") >=
+              NodeRanking.ServiceQualityStars(onlyYoutube[1], "youtube"),
+            "серверы, открывающие сервис, отсортированы по качеству сервиса");
+
+        // 6. Фильтр скорости.
+        Check(NodeSpeedPolicy.IsFast(new ProxyNode { DelayMs = NodeSpeedPolicy.SlowDelayMs }) &&
+              !NodeSpeedPolicy.IsFast(new ProxyNode { DelayMs = NodeSpeedPolicy.SlowDelayMs + 1 }),
+            "порог быстрого сервера");
     }
 
     private static string DescribeSystemProxy()

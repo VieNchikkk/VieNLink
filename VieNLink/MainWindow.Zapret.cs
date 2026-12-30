@@ -374,7 +374,7 @@ public partial class MainWindow
         await ConnectAsync(node, probeUrls: ProbeUrlsForService(service), service: service);
         if (_manager.IsConnected)
         {
-            _activeService = service;
+            RememberService(service);
             UpdateHeaderConnectionInfo();
         }
     }

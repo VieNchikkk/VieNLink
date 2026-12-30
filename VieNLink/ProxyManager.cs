@@ -275,6 +275,7 @@ internal sealed class ProxyManager : IAsyncDisposable
                 // Статус до проверки: рабочему серверу даём вторую попытку, чтобы одна
                 // ошибка сети (или занятость бесплатного сервера) не убирала его из счётчиков.
                 var wasWorking = node.Status == NodeStatus.Working;
+                var previousCheckedAt = node.CheckedAtUtc;
                 if (wasWorking)
                 {
                     Interlocked.Increment(ref workingTested);
@@ -288,12 +289,23 @@ internal sealed class ProxyManager : IAsyncDisposable
                 // а под нагрузкой сети ответ приходит медленнее.
                 var probeTimeout = wasWorking ? Math.Max(timeoutMs, 4500) : timeoutMs;
 
+                // Рабочему серверу незачем заново перебирать службы, которых у него и не было:
+                // подтверждаем универсальный доступ и только те службы, что уже отмечены
+                // (YouTube/Telegram со сброшенным false пропускаем и сохраняем их прежние
+                // значения). Это ускоряет фоновую перепроверку в разы.
+                var checkYoutube = !wasWorking || node.YoutubeOk != false;
+                var checkTelegram = !wasWorking || node.TelegramOk != false;
+
                 // Три направления проверяем параллельно: универсальный Cloudflare — главный
                 // признак годности, YouTube и Telegram — отметки сервисов. Telegram пробуем
                 // по нескольким доменам — хватает первого ответившего.
                 var universalTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, UniversalTestUrl);
-                var youtubeTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, youtubeTarget);
-                var telegramTask = TestAnyDelayAsync(api, node.Tag, telegramTargets, probeTimeout, cancellationToken);
+                var youtubeTask = checkYoutube
+                    ? api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, youtubeTarget)
+                    : Task.FromResult<int?>(null);
+                var telegramTask = checkTelegram
+                    ? TestAnyDelayAsync(api, node.Tag, telegramTargets, probeTimeout, cancellationToken)
+                    : Task.FromResult<int?>(null);
                 await Task.WhenAll(universalTask, youtubeTask, telegramTask);
                 var universalDelay = await universalTask;
                 var youtubeDelay = await youtubeTask;
@@ -317,8 +329,12 @@ internal sealed class ProxyManager : IAsyncDisposable
                     {
                         var retryTimeout = Math.Max(probeTimeout, 5000);
                         universalTask = api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, UniversalTestUrl);
-                        youtubeTask = api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, youtubeTarget);
-                        telegramTask = TestAnyDelayAsync(api, node.Tag, telegramTargets, retryTimeout, cancellationToken);
+                        youtubeTask = checkYoutube
+                            ? api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, youtubeTarget)
+                            : Task.FromResult<int?>(null);
+                        telegramTask = checkTelegram
+                            ? TestAnyDelayAsync(api, node.Tag, telegramTargets, retryTimeout, cancellationToken)
+                            : Task.FromResult<int?>(null);
                         await Task.WhenAll(universalTask, youtubeTask, telegramTask);
                         universalDelay = await universalTask;
                         youtubeDelay = await youtubeTask;
@@ -362,11 +378,21 @@ internal sealed class ProxyManager : IAsyncDisposable
                 }
                 else
                 {
-                    node.YoutubeOk = youtubeDelay is not null;
-                    node.TelegramOk = telegramDelay is not null;
+                    // Обновляем только фактически проверенные службы: пропущенная
+                    // (ранее false) сохраняет свой флаг и задержку.
                     node.UniversalOk = universalDelay is not null;
-                    node.YoutubeDelayMs = youtubeDelay;
-                    node.TelegramDelayMs = telegramDelay;
+                    if (checkYoutube)
+                    {
+                        node.YoutubeOk = youtubeDelay is not null;
+                        node.YoutubeDelayMs = youtubeDelay;
+                    }
+
+                    if (checkTelegram)
+                    {
+                        node.TelegramOk = telegramDelay is not null;
+                        node.TelegramDelayMs = telegramDelay;
+                    }
+
                     node.CheckedAtUtc = DateTime.UtcNow;
 
                     // Задержка — по YouTube: видео — главный признак «хорошего» сервера,
@@ -378,17 +404,25 @@ internal sealed class ProxyManager : IAsyncDisposable
                     // сервера и только когда он нужен (поиск новых/кнопка): в фоновых
                     // перепроверках достаточно базовой проверки, чтобы не тратить
                     // таймауты на домены. Мёртвым это таймауты впустую.
+                    // Рабочему серверу 18 доменов повторяем редко: если домены уже
+                    // посчитаны меньше 30 минут назад, оставляем прежнее число.
                     if (fullDomains)
                     {
-                        var (openDomains, discordOk, discordDelay, googlevideoOk, googlevideoDelay) =
-                            await ProbeBlockedDomainsAsync(
-                                api, node.Tag, timeoutMs, cancellationToken).ConfigureAwait(false);
-                        node.OpenDomains = openDomains;
-                        node.DiscordOk = discordOk;
-                        node.DiscordDelayMs = discordDelay;
-                        node.GooglevideoOk = googlevideoOk;
-                        node.GooglevideoDelayMs = googlevideoDelay;
-                        RaiseMax(ref bestDomains, openDomains);
+                        var recount = !wasWorking || node.OpenDomains <= 0 ||
+                                      previousCheckedAt is null ||
+                                      DateTime.UtcNow - previousCheckedAt.Value > TimeSpan.FromMinutes(30);
+                        if (recount)
+                        {
+                            var (openDomains, discordOk, discordDelay, googlevideoOk, googlevideoDelay) =
+                                await ProbeBlockedDomainsAsync(
+                                    api, node.Tag, timeoutMs, cancellationToken).ConfigureAwait(false);
+                            node.OpenDomains = openDomains;
+                            node.DiscordOk = discordOk;
+                            node.DiscordDelayMs = discordDelay;
+                            node.GooglevideoOk = googlevideoOk;
+                            node.GooglevideoDelayMs = googlevideoDelay;
+                            RaiseMax(ref bestDomains, openDomains);
+                        }
                     }
 
                     NodeHealth.RegisterSuccess(node);
@@ -613,7 +647,11 @@ internal sealed class ProxyManager : IAsyncDisposable
         var failed = new List<ProxyNode>();
 
         AppLog.Write("test", $"Подтверждаю провал {nodes.Count} рабочих серверов");
-        using var limiter = new SemaphoreSlim(10);
+        // Подтверждение — единственная проверка после общей партии. Раньше адреса
+        // перебирались по одному с таймаутом 8 с: мёртвый сервер занимал до ~40 с,
+        // и подтверждение партии растягивалось на минуты. Теперь адреса одной
+        // попытки идут параллельно, с таймаутом 4 с, а одновременно проверяется 16 серверов.
+        using var limiter = new SemaphoreSlim(16);
         var tasks = nodes.Select(async node =>
         {
             await limiter.WaitAsync(cancellationToken);
@@ -653,10 +691,15 @@ internal sealed class ProxyManager : IAsyncDisposable
                         node.YoutubeOk = true;
                         node.YoutubeDelayMs = confirmed.Delay;
                     }
-                    else
+                    else if (confirmed.Service == "Telegram")
                     {
                         node.TelegramOk = true;
                         node.TelegramDelayMs = confirmed.Delay;
+                    }
+                    else if (confirmed.Service == "Discord")
+                    {
+                        node.DiscordOk = true;
+                        node.DiscordDelayMs = confirmed.Delay;
                     }
 
                     NodeHealth.RegisterSuccess(node);
@@ -702,35 +745,45 @@ internal sealed class ProxyManager : IAsyncDisposable
     }
 
     /// <summary>
-    /// Один раунд подтверждения: открылся ли у сервера Cloudflare, YouTube или Telegram.
-    /// Адреса идут по одному — нагруженный канал даёт ложные провалы, поэтому всё последовательно.
+    /// Один раунд подтверждения: открылся ли у сервера Cloudflare, YouTube, Telegram
+    /// или Discord. Адреса проверяются параллельно (как в основной партии), иначе
+    /// мёртвый сервер на последовательном переборе занимал до ~40 с.
+    /// Порядок приоритета результата: Cloudflare, YouTube, Telegram, Discord.
     /// </summary>
     private static async Task<(string Service, int? Delay)?> ConfirmOnceAsync(
         ClashApiClient api,
         string tag,
         CancellationToken cancellationToken)
     {
-        const int timeoutMs = 8000;
+        const int timeoutMs = 4000;
+        var telegramTasks = TelegramTestUrls.Select(target =>
+            api.TestDelayAsync(tag, timeoutMs, cancellationToken, target)).ToArray();
+        var universalTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, UniversalTestUrl);
+        var youtubeTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, YoutubeTestUrl);
+        var discordTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, DiscordTestUrl);
 
-        var delay = await api.TestDelayAsync(tag, timeoutMs, cancellationToken, UniversalTestUrl);
-        if (delay is not null)
+        await Task.WhenAll(telegramTasks.Append(universalTask).Append(youtubeTask).Append(discordTask));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (await universalTask is { } universal)
         {
-            return ("Cloudflare", delay);
+            return ("Cloudflare", universal);
         }
 
-        delay = await api.TestDelayAsync(tag, timeoutMs, cancellationToken, YoutubeTestUrl);
-        if (delay is not null)
+        if (await youtubeTask is { } youtube)
         {
-            return ("YouTube", delay);
+            return ("YouTube", youtube);
         }
 
-        foreach (var target in TelegramTestUrls)
+        var telegramDelays = telegramTasks.Select(task => task.Result).Where(delay => delay is not null).ToList();
+        if (telegramDelays.Count > 0)
         {
-            delay = await api.TestDelayAsync(tag, timeoutMs, cancellationToken, target);
-            if (delay is not null)
-            {
-                return ("Telegram", delay);
-            }
+            return ("Telegram", telegramDelays.Min());
+        }
+
+        if (await discordTask is { } discord)
+        {
+            return ("Discord", discord);
         }
 
         return null;

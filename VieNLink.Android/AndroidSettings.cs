@@ -9,6 +9,13 @@ internal sealed class AndroidSettings
     /// <summary>Поднимать туннель после загрузки устройства (нужно разрешение VPN).</summary>
     public bool AutoConnectOnBoot { get; set; }
 
+    /// <summary>
+    /// Сервис, к которому подключались последним (youtube/telegram/discord/universal).
+    /// Автоподключение при открытии приложения и после перезапуска службы выбирает
+    /// лучший сервер именно для него.
+    /// </summary>
+    public string LastService { get; set; } = "universal";
+
     /// <summary>Через туннель идут только выбранные приложения (устарело: см. <see cref="AppRouteMode"/>).</summary>
     public bool SplitTunnel { get; set; }
 
@@ -165,6 +172,13 @@ internal static class AndroidSettingsStore
                 if (loaded.AutoConnectOnBoot)
                 {
                     loaded.AutoConnectOnBoot = false;
+                    healed = true;
+                }
+
+                var normalizedService = AppSettings.NormalizeService(loaded.LastService);
+                if (!string.Equals(loaded.LastService, normalizedService, StringComparison.Ordinal))
+                {
+                    loaded.LastService = normalizedService;
                     healed = true;
                 }
 
