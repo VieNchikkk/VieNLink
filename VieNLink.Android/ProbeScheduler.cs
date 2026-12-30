@@ -188,30 +188,37 @@ internal static class ProbeScheduler
 
             interval += _searchBackoff;
             var firstSearch = _lastSearchUtc == DateTime.MinValue;
-            // После входа в приложение (или включения экрана) серверы из кэша уже
-            // показаны в стартовом окне — первым делом перепроверяем их, а не ищем
-            // новые. Иначе при нехватке квоты (или малом числе старых рабочих) такт
-            // целиком уходит на поиск, окно истекает, и счётчики падают в ноль.
-            var startupRecheck = NodeStore.StartupGraceActive && interactive && !vpnActive;
+            // Пока в кэше есть устаревшие (старше 30 минут) ранее рабочие серверы,
+            // первым делом перепроверяем их, а не ищем новые. Раньше здесь стояло
+            // ещё условие «!vpnActive»: при подключённом VPN (обычное состояние
+            // приложения) стартовая перепроверка не запускалась, такт уходил на
+            // поиск новых, стартовое окно истекало — и 50+ рабочих серверов разом
+            // пропадали из счётчиков (жалоба 30.12.2026: «рабочих серверов −56»).
+            // Проверка идёт в отдельном процессе :probe и VPN не трогает, поэтому
+            // приоритет устаревших рабочих действует и при активном VPN.
+            var staleRecheck = interactive && NodeStore.HasStaleWorking();
             // Атомарно забираем запрос: RequestSearchNow из Maintenance между чтением
-            // и сбросом не должен теряться. При погашенном экране и на стартовой
-            // перепроверке поиск новых не запускаем и запрос не забираем — он
+            // и сбросом не должен теряться. При погашенном экране и на перепроверке
+            // устаревших рабочих поиск новых не запускаем и запрос не забираем — он
             // выполнится следующим тактом.
-            var requested = interactive && !startupRecheck &&
+            var requested = interactive && !staleRecheck &&
                             Interlocked.Exchange(ref _searchNow, 0) == 1;
             if (requested)
             {
                 _searchBackoff = TimeSpan.Zero;
             }
 
-            var searchDue = interactive && !startupRecheck &&
+            var searchDue = interactive && !staleRecheck &&
                             (requested ||
                              (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval));
             if (!searchDue)
             {
-                if (firstSearch && interactive)
+                if (firstSearch && interactive && !staleRecheck)
                 {
                     // Квота набрана: обычный интервал отсчитываем от первого такта.
+                    // После отложенного из-за устаревших рабочих поиска первый такт
+                    // не засчитываем: поиск должен пойти сразу, как только они
+                    // перепроверены (если квоты всё ещё не хватает).
                     _lastSearchUtc = now;
                 }
 
@@ -222,7 +229,7 @@ internal static class ProbeScheduler
                 var recheckInterval = interactive && !vpnActive
                     ? ProbeProfile.RecheckInterval
                     : ProbeProfile.RecheckIntervalIdle;
-                if (startupRecheck || now - _lastRecheckUtc >= recheckInterval)
+                if (staleRecheck || now - _lastRecheckUtc >= recheckInterval)
                 {
                     _lastRecheckUtc = now;
                     // Пока идут партии перепроверки рабочих, стартовое окно показа
@@ -235,9 +242,11 @@ internal static class ProbeScheduler
                         .ConfigureAwait(false);
                     if (recheck.Tested > 0)
                     {
-                        // Снимаем стартовое окно, когда все старые рабочие перепроверены
-                        // (или получили провал), а не после первой же партии: если их
-                        // больше партии, счётчики не должны обрываться до проверенной части.
+                        // Продлеваем окно после партии (она может занять 2–3 минуты),
+                        // пока остались устаревшие рабочие, и снимаем его, только когда
+                        // все они перепроверены или получили провал: счётчики не должны
+                        // обрываться до проверенной части.
+                        NodeStore.ExtendStartupGrace();
                         NodeStore.EndStartupGraceIfNoStale();
                         AppLog.Write("probe",
                             $"Перепроверка рабочих ({(interactive ? "экран включён" : "фон")}" +

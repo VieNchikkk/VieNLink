@@ -78,10 +78,17 @@ public partial class MainWindow
             return;
         }
 
-        // Пока открыто стартовое окно показа кэша, приоритет — перепроверка ранее
-        // рабочих серверов, а не поиск новых (как на Android): окно не должно истечь,
-        // пока фон занят поиском.
-        var startupRecheck = InStartupGrace && recheckDue;
+        // Пока в списке есть устаревшие (старше 30 минут) рабочие серверы, приоритет —
+        // их перепроверка, а не поиск новых (как на Android): иначе окно показа кэша
+        // истекает, пока фон занят поиском, и счётчики разом падают на число
+        // непроверенных (жалоба 30.12.2026: «рабочих серверов −56»).
+        var staleRecheck = HasStaleWorkingNodes();
+        if (staleRecheck && !recheckDue)
+        {
+            return;
+        }
+
+        var startupRecheck = staleRecheck && recheckDue;
         await RunIdleTestAsync(userIdle, searchNew: searchDue && !startupRecheck);
         }
         catch (Exception exception)
@@ -483,12 +490,17 @@ public partial class MainWindow
             }
 
             cts.Dispose();
-            if (mine && !searchNew && _startupGraceActive && !HasStaleWorkingNodes())
+            if (mine && !searchNew)
             {
-                // Стартовая/фоновая перепроверка рабочих завершилась и старых записей
-                // в рабочих больше нет: стартовое окно показа кэша больше не нужно,
-                // дальше действует правило 30 минут.
-                EndStartupGrace();
+                // Партия могла занять несколько минут: если старые рабочие ещё остались,
+                // продлеваем окно (оно не должно истечь до следующей партии), а если
+                // их больше нет — снимаем: дальше действует обычное правило 30 минут.
+                ExtendStartupGrace();
+                if (!HasStaleWorkingNodes())
+                {
+                    EndStartupGrace();
+                }
+
                 if (Dispatcher.CheckAccess())
                 {
                     UpdateSummary();

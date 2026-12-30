@@ -289,12 +289,12 @@ internal static class ProbeClient
                 ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                 : NodeSourceStats.BarrenSources(snapshot);
 
-            return NodeStore.OrderForConfig(snapshot)
+            var list = NodeStore.OrderForConfig(snapshot)
                 // Один сервер — одна проверка: одинаковые outbound'ы не попадают в партию дважды.
                 .DistinctBy(node => node.Tag, StringComparer.OrdinalIgnoreCase)
                 .Where(node => workingOnly
                     ? node.Status == NodeStatus.Working &&
-                      (allWorking || (node.CheckedAtUtc is not null && node.CheckedAtUtc < workingCutoff)) &&
+                      (allWorking || node.CheckedAtUtc is null || node.CheckedAtUtc < workingCutoff) &&
                       RetryAllowed(node)
                     : newOnly
                         // Такт поиска новых серверов: рабочих не берём — они
@@ -325,6 +325,12 @@ internal static class ProbeClient
                 .ThenBy(node => node.TriedAtUtc is null ? 0 : 1)
                 .ThenByDescending(node => node.LastSeenUtc)
                 .ToList();
+            // При перепроверке рабочих первыми берём самых старых по проверке:
+            // устаревшие (старше 30 минут) обязаны попасть в текущую партию, иначе
+            // их вытеснят недавние рабочие и счётчики успеют показать «−N».
+            return workingOnly
+                ? list.OrderBy(node => node.CheckedAtUtc ?? DateTime.MinValue).ToList()
+                : list;
         }, cancellationToken).ConfigureAwait(false);
 
         // Рабочие — первыми, новые перемешиваем по источникам: первый большой мёртвый

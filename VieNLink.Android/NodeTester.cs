@@ -380,8 +380,11 @@ internal static class NodeTester
                     {
                         node.CheckedAtUtc = DateTime.UtcNow;
                         // Задержка — по YouTube: «Универсальный» и YouTube сортируются
-                        // по скорости YouTube. Если YouTube не открылся, берём Cloudflare.
-                        node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay;
+                        // по скорости YouTube. Если YouTube не открылся, берём Cloudflare,
+                        // затем Telegram/Discord (как на ПК): иначе сервер, открывший
+                        // только Telegram, оставался с DelayMs=null.
+                        node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay ??
+                                       BestDelay(results, "Telegram") ?? BestDelay(results, "Discord");
                         node.UniversalOk = universalDelay is not null;
                         // Обновляем только проверенные службы: непроверенную не сбрасываем.
                         var hasYoutubeProbe = probes.Any(probe => probe.Service == "YouTube");
@@ -800,8 +803,10 @@ internal static class NodeTester
                 {
                     node.CheckedAtUtc = DateTime.UtcNow;
                     // Задержка — по YouTube: «Универсальный» и YouTube сортируются
-                    // по скорости YouTube. Если YouTube не открылся, берём Cloudflare.
-                    node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay;
+                    // по скорости YouTube. Если YouTube не открылся, берём Cloudflare,
+                    // затем Telegram/Discord (как на ПК).
+                    node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay ??
+                                   BestDelay(results, "Telegram") ?? BestDelay(results, "Discord");
                     node.UniversalOk = universalDelay is not null;
                     // Обновляем только проверенные службы: непроверенную не сбрасываем.
                     var hasYoutubeProbe = probes.Any(probe => probe.Service == "YouTube");

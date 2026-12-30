@@ -163,6 +163,14 @@ internal static class Maintenance
                         var recheck = await ProbeClient
                             .RunBatchAsync(ProbeProfile.RecheckBatch, cancellationToken, workingOnly: true)
                             .ConfigureAwait(false);
+                        if (recheck.Tested > 0)
+                        {
+                            // Пока остались устаревшие рабочие, окно показа кэша
+                            // продлеваем, иначе после партии оно истечёт до следующей.
+                            NodeStore.ExtendStartupGrace();
+                            NodeStore.EndStartupGraceIfNoStale();
+                        }
+
                         AppLog.Write("maintenance",
                             recheck.Tested > 0
                                 ? $"Экран погашен — перепроверка рабочих: {recheck.Tested}, живых {recheck.Working}"

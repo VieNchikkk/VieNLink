@@ -87,8 +87,9 @@ public partial class MainWindow : Window
     private ProxyNode? _pendingFailoverNode;
 
     /// <summary>Страховочное окно стартового показа ранее рабочих из кэша (как на Android):
-    /// обычно снимается после первой перепроверки рабочих, ограничено тремя минутами.</summary>
-    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromSeconds(180);
+    /// обычно снимается после перепроверки рабочих, ограничено пятью минутами (партия
+    /// 200 серверов со скрытым ядром может занять 2–3 минуты).</summary>
+    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromMinutes(5);
     private DateTime _startupGraceUntilUtc;
     private bool _startupGraceActive;
     private bool InStartupGrace => _startupGraceActive && DateTime.UtcNow < _startupGraceUntilUtc;
@@ -110,12 +111,15 @@ public partial class MainWindow : Window
     /// <summary>
     /// Продлевает стартовое окно на время перепроверки рабочих (как на Android):
     /// пока партии идут, ранее рабочие не должны выпадать из счётчиков просто из-за
-    /// возраста проверки. Если окно снято, не включает его заново.
+    /// возраста проверки. Если окно снято или истекло, но устаревшие рабочие ещё
+    /// есть, включает его заново — иначе партия после долгой проверки осталась бы
+    /// без окна и счётчики разом падали бы на число непроверенных.
     /// </summary>
     private void ExtendStartupGrace()
     {
-        if (_startupGraceActive)
+        if (HasStaleWorkingNodes())
         {
+            _startupGraceActive = true;
             _startupGraceUntilUtc = DateTime.UtcNow.Add(StartupGraceLimit);
         }
     }
@@ -152,7 +156,7 @@ public partial class MainWindow : Window
 
         if (_closing || _busy || _idleTesting || !_settings.IdleTestEnabled ||
             _settings.AutomationPaused || _workingRows.Count == 0 ||
-            FreshWorkingCount() >= NodeLimits.MinWorkingNodes)
+            (!HasStaleWorkingNodes() && FreshWorkingCount() >= NodeLimits.MinWorkingNodes))
         {
             return;
         }

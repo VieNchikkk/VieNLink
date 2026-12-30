@@ -64,6 +64,7 @@ public sealed partial class MainActivity : BaseActivity
 
     /// <summary>Последнее изменение числа рабочих: одна цифра рядом со значком.</summary>
     private int _workingChange;
+    private DateTime _workingChangeUntilUtc;
     private int _lastWorkingSeen = -1;
     private TextView? _discordCount;
     private TextView? _telegramCount;
@@ -1512,6 +1513,14 @@ public sealed partial class MainActivity : BaseActivity
                 {
                     _workingChange = workingServers - _lastWorkingSeen;
                     _lastWorkingSeen = workingServers;
+                    // Дельта — про последнее изменение, а не постоянная подпись:
+                    // через две минуты без новых изменений скрываем её, чтобы
+                    // «−56» не висело рядом с числом рабочих как текущее значение.
+                    _workingChangeUntilUtc = DateTime.UtcNow.AddMinutes(2);
+                }
+                else if (_workingChange != 0 && DateTime.UtcNow >= _workingChangeUntilUtc)
+                {
+                    _workingChange = 0;
                 }
 
                 UpdateServiceCounters(summary, workingServers);

@@ -40,16 +40,16 @@ internal static class NodeStore
     /// <summary>
     /// Страховочное окно стартового показа ранее рабочих серверов. Обычно снимается
     /// после фоновой перепроверки рабочих (<see cref="EndStartupGraceIfNoStale"/> / <see cref="EndStartupGrace"/>),
-    /// ограничено тремя минутами (партия 60 серверов в :probe занимает 1–2 минуты).
-    /// Перед каждой партией перепроверки рабочих окно продлевается
-    /// (<see cref="ExtendStartupGrace"/>), поэтому три минуты — максимальный разрыв
-    /// между партиями, а не общая длительность перепроверки: пока серверы проверяются,
-    /// они не выпадают из счётчиков просто из-за возраста проверки.
+    /// ограничено пятью минутами: партия 60 серверов в :probe с подтверждением провалов
+    /// может занять 2–3 минуты, и окно не должно истечь посреди неё. Перед каждой
+    /// партией и после неё окно продлевается (<see cref="ExtendStartupGrace"/>), пока
+    /// остаются устаревшие рабочие, поэтому это максимальный разрыв между партиями,
+    /// а не общая длительность перепроверки.
     /// Нужно, чтобы после включения телефона/простоя на входе в приложение сразу были
     /// видны результаты последней проверки из кэша, а не 0 до конца перепроверки.
     /// Подтверждённый провал и фильтр «только мои» действуют и в окне.
     /// </summary>
-    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromSeconds(180);
+    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromMinutes(5);
     private static long _startupGraceUntilTicks;
     private static int _startupGraceActive;
 
@@ -75,11 +75,23 @@ internal static class NodeStore
     /// </summary>
     public static void EndStartupGraceIfNoStale()
     {
-        if (!InStartupGrace)
+        if (!InStartupGrace || HasStaleWorking())
         {
             return;
         }
 
+        EndStartupGrace();
+    }
+
+    /// <summary>
+    /// Есть ли в снимке ранее рабочие серверы, которые по строгому правилу 30 минут
+    /// уже не считаются рабочими (статус «рабочий», без провала, с успехом, но
+    /// проверка старше <see cref="NodeLimits.WorkingDeadAfterMinutes"/>). Пока такие
+    /// есть, фон обязан перепроверять их в приоритете — даже при активном VPN и
+    /// нехватке квоты, иначе они выпадут из счётчиков после истечения стартового окна.
+    /// </summary>
+    public static bool HasStaleWorking()
+    {
         var snapshot = _snapshot;
         var now = DateTime.UtcNow;
         foreach (var node in snapshot)
@@ -87,11 +99,11 @@ internal static class NodeStore
             if (NodeAvailability.IsWorkingResult(node, onlyMine: false) &&
                 !NodeAvailability.IsCountable(node, onlyMine: false, now))
             {
-                return;
+                return true;
             }
         }
 
-        EndStartupGrace();
+        return false;
     }
 
     private static void ArmStartupGrace()
@@ -109,25 +121,7 @@ internal static class NodeStore
     /// </summary>
     public static void BeginStartupGrace()
     {
-        var snapshot = _snapshot;
-        if (snapshot.Length == 0)
-        {
-            return;
-        }
-
-        var now = DateTime.UtcNow;
-        var hasStale = false;
-        foreach (var node in snapshot)
-        {
-            if (NodeAvailability.IsWorkingResult(node, onlyMine: false) &&
-                !NodeAvailability.IsCountable(node, onlyMine: false, now))
-            {
-                hasStale = true;
-                break;
-            }
-        }
-
-        if (!hasStale)
+        if (!HasStaleWorking())
         {
             return;
         }
