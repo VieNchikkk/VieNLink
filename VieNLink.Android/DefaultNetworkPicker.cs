@@ -7,8 +7,8 @@ namespace VieNLink.Mobile;
 /// алгоритм реализован в <c>VieNLinkJavaBridge</c>).
 /// Берётся сеть по умолчанию системы, а при поднятом VPN — физическая сеть под нашим VPN
 /// (по типу транспорта), с предпочтением подтверждённой (VALIDATED). Перебор
-/// <c>GetAllNetworks()</c> без этого отдавал ядру первую попавшуюся сеть: Wi-Fi без
-/// интернета (wlan0) при работающей мобильной — и соединения падали с
+/// всех сетей без этого отдавал ядру первую попавшуюся сеть: Wi-Fi без интернета
+/// (wlan0) при работающей мобильной — и соединения падали с
 /// «no available network interface».
 /// </summary>
 internal static class DefaultNetworkPicker
@@ -36,7 +36,21 @@ internal static class DefaultNetworkPicker
             !activeCaps.HasTransport(TransportType.Vpn) &&
             activeCaps.HasCapability(NetCapability.Internet))
         {
-            return Describe(manager, active, activeCaps);
+            LinkProperties? activeLink = null;
+            try
+            {
+                activeLink = manager.GetLinkProperties(active);
+            }
+            catch (Exception)
+            {
+                // Сеть исчезла — ниже попробуем перебором.
+            }
+
+            var activeDescription = Describe(activeCaps, activeLink);
+            if (activeDescription is not null)
+            {
+                return activeDescription;
+            }
         }
 
         var activeIsVpn = activeCaps is not null && activeCaps.HasTransport(TransportType.Vpn);
@@ -44,18 +58,9 @@ internal static class DefaultNetworkPicker
         var bestScore = int.MinValue;
         try
         {
-            foreach (var network in NetworkCompat.AllNetworks(manager))
+            foreach (var state in NetworkRegistry.Snapshot())
             {
-                NetworkCapabilities? caps;
-                try
-                {
-                    caps = manager.GetNetworkCapabilities(network);
-                }
-                catch (Exception)
-                {
-                    continue;
-                }
-
+                var caps = state.Capabilities;
                 if (caps is null || !caps.HasCapability(NetCapability.Internet) ||
                     caps.HasTransport(TransportType.Vpn))
                 {
@@ -78,7 +83,7 @@ internal static class DefaultNetworkPicker
                     continue;
                 }
 
-                var description = Describe(manager, network, caps);
+                var description = Describe(caps, state.LinkProperties);
                 if (description is null)
                 {
                     continue;
@@ -102,19 +107,14 @@ internal static class DefaultNetworkPicker
         (left.HasTransport(TransportType.Ethernet) && right.HasTransport(TransportType.Ethernet));
 
     private static (string Name, int Index, bool Metered)? Describe(
-        ConnectivityManager manager, Network network, NetworkCapabilities caps)
+        NetworkCapabilities? caps, LinkProperties? link)
     {
-        LinkProperties? link;
-        try
-        {
-            link = manager.GetLinkProperties(network);
-        }
-        catch (Exception)
+        if (caps is null || link is null)
         {
             return null;
         }
 
-        var name = link?.InterfaceName;
+        var name = link.InterfaceName;
         if (string.IsNullOrEmpty(name))
         {
             return null;

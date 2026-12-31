@@ -12,7 +12,9 @@ import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import libbox.CommandServer;
 import libbox.InterfaceUpdateListener;
@@ -45,6 +47,10 @@ public final class VieNLinkJavaBridge {
     private static int lastInterfaceIndex = -1;
     private static boolean lastMetered;
     private static boolean hasLastInterface;
+    // Снимок всех сетей с интернетом для выбора физического интерфейса. Заполняется
+    // современным NetworkCallback (getAllNetworks помечен устаревшим в API 31).
+    private static final Object networkCacheLock = new Object();
+    private static final HashMap<Network, NetworkCapabilities> networkCache = new HashMap<>();
 
     // Маршрутизация по приложениям для TUN: 0 — все, 1 — только выбранные,
     // 2 — все, кроме выбранных (совпадает с AppRouteMode на стороне C#).
@@ -368,16 +374,19 @@ public final class VieNLinkJavaBridge {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
+                    rememberNetwork(network, null);
                     refreshDefaultInterface(getConnectivityManager());
                 }
 
                 @Override
                 public void onLost(Network network) {
+                    forgetNetwork(network);
                     refreshDefaultInterface(getConnectivityManager());
                 }
 
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    rememberNetwork(network, caps);
                     refreshDefaultInterface(getConnectivityManager());
                 }
 
@@ -417,13 +426,37 @@ public final class VieNLinkJavaBridge {
         }
         networkCallback = null;
         callbackManager = null;
+        synchronized (networkCacheLock) {
+            networkCache.clear();
+        }
+    }
+
+    private static void rememberNetwork(Network network, NetworkCapabilities caps) {
+        if (caps == null) {
+            ConnectivityManager cm = getConnectivityManager();
+            if (cm != null) {
+                try {
+                    caps = cm.getNetworkCapabilities(network);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        synchronized (networkCacheLock) {
+            networkCache.put(network, caps);
+        }
+    }
+
+    private static void forgetNetwork(Network network) {
+        synchronized (networkCacheLock) {
+            networkCache.remove(network);
+        }
     }
 
     /**
      * Выбирает физическую сеть: сеть по умолчанию системы, а при поднятом VPN —
      * физическую под нашим VPN (по типу транспорта), предпочитая подтверждённую (VALIDATED).
-     * Раньше бралась первая сеть из getAllNetworks(): при Wi-Fi без интернета ядру
-     * отдавался мёртвый wlan0, и все соединения падали с «no available network interface».
+     * Список сетей — снимок кэша NetworkCallback; перебор первой попавшейся сети давал
+     * мёртвый wlan0 при Wi-Fi без интернета и соединения падали с «no available network interface».
      */
     private static Network pickPhysicalNetwork(ConnectivityManager cm) {
         Network active = null;
@@ -446,8 +479,12 @@ public final class VieNLinkJavaBridge {
         Network best = null;
         int bestScore = Integer.MIN_VALUE;
         try {
-            for (Network network : cm.getAllNetworks()) {
-                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            HashMap<Network, NetworkCapabilities> snapshot;
+            synchronized (networkCacheLock) {
+                snapshot = new HashMap<>(networkCache);
+            }
+            for (Map.Entry<Network, NetworkCapabilities> entry : snapshot.entrySet()) {
+                NetworkCapabilities caps = entry.getValue();
                 if (caps == null
                         || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
@@ -462,7 +499,7 @@ public final class VieNLinkJavaBridge {
                     score += 50;
                 }
                 if (best == null || score > bestScore) {
-                    best = network;
+                    best = entry.getKey();
                     bestScore = score;
                 }
             }

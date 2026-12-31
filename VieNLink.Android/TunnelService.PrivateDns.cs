@@ -177,39 +177,15 @@ public sealed partial class TunnelService : VpnService
                 return null;
             }
 
-            if (Android.App.Application.Context.GetSystemService(Context.ConnectivityService)
-                is not ConnectivityManager manager)
+            foreach (var state in NetworkRegistry.Snapshot())
             {
-                return null;
-            }
-
-            foreach (var network in NetworkCompat.AllNetworks(manager))
-            {
-                NetworkCapabilities? capabilities;
-                try
-                {
-                    capabilities = manager.GetNetworkCapabilities(network);
-                }
-                catch (Exception)
-                {
-                    continue;
-                }
-
+                var capabilities = state.Capabilities;
                 if (capabilities is null || !capabilities.HasTransport(TransportType.Vpn))
                 {
                     continue;
                 }
 
-                LinkProperties? link;
-                try
-                {
-                    link = manager.GetLinkProperties(network);
-                }
-                catch (Exception)
-                {
-                    continue;
-                }
-
+                var link = state.LinkProperties;
                 if (link is null || !link.IsPrivateDnsActive)
                 {
                     continue;

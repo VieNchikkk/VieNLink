@@ -770,15 +770,9 @@ public sealed partial class TunnelService : VpnService
     {
         try
         {
-            var manager = _connectivity ??= (ConnectivityManager?)GetSystemService(ConnectivityService);
-            if (manager is null)
+            foreach (var state in NetworkRegistry.Snapshot())
             {
-                return true;
-            }
-
-            foreach (var network in NetworkCompat.AllNetworks(manager))
-            {
-                var capabilities = manager.GetNetworkCapabilities(network);
+                var capabilities = state.Capabilities;
                 if (capabilities is null)
                 {
                     continue;

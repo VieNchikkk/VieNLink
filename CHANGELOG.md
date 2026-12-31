@@ -1,5 +1,26 @@
 ﻿# История изменений
 
+## 1.4.91 — Windows и Android, 31.12.2026
+
+- **Android: перечисление сетей переведено на современный `RegisterNetworkCallback`;
+  `#pragma CA1422` и `NoWarn` в проекте больше нет.**
+  - `NetworkRegistry`: процессный реестр сетей на `ConnectivityManager.RegisterNetworkCallback`
+    (подстановочный запрос, отдельный `HandlerThread`, снимки с `NetworkCapabilities` и
+    `LinkProperties`, обновления по `onAvailable`/`onCapabilitiesChanged`/
+    `onLinkPropertiesChanged`/`onLost`, короткий прогрев при первом обращении, старт в
+    `VieNLinkApp.OnCreate`).
+  - На `NetworkRegistry.Snapshot()` переведены `DefaultNetworkPicker`, `NetworkPresets.Detect`,
+    SSID Wi-Fi, `HasUnderlyingNetwork`, `GetUpstreamDnsServers`, `FindStrictPrivateDns`,
+    `VpnStarter.IsOtherVpnActive`. `NetworkCompat.cs` удалён.
+  - `VieNLinkJavaBridge`: `pickPhysicalNetwork` больше не вызывает устаревший
+    `getAllNetworks()` — используется снимок кэша существующего `NetworkCallback`
+    (обновляется в `onAvailable`/`onCapabilitiesChanged`/`onLost`, очищается в
+    `stopInterfaceMonitor`).
+  - Windows-код не менялся (общая версия 1.4.91).
+  - Проверки: Android Debug/Release/TestBuild/TvBuild/JavaPlatform=false — 0 предупреждений /
+    0 ошибок; TestBuild 1.4.91 на RMX5120 (Android 17): `Тест реестра сетей: WIFI+VALIDATED`.
+  - `versionCode` 10536.
+
 ## 1.4.90 — Windows и Android, 31.12.2026
 
 - **Структурный рефакторинг Android-версии без изменения поведения: крупные классы

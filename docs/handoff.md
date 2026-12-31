@@ -3,6 +3,20 @@
 Обновлено: 31.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.91 (31.12.2026): Android — сети через `RegisterNetworkCallback`, без `#pragma`/`NoWarn`.**
+  `NetworkCompat.cs` удалён; добавлен `NetworkRegistry` (подстановочный
+  `RegisterNetworkCallback`, отдельный `HandlerThread`, снимки с `NetworkCapabilities` и
+  `LinkProperties`, onAvailable/onCapabilitiesChanged/onLinkPropertiesChanged/onLost,
+  короткий прогрев, старт в `VieNLinkApp.OnCreate`). На `NetworkRegistry.Snapshot()`
+  переведены `DefaultNetworkPicker`, `NetworkPresets.Detect`, SSID Wi-Fi, `HasUnderlyingNetwork`,
+  `GetUpstreamDnsServers`, `FindStrictPrivateDns`, `VpnStarter.IsOtherVpnActive`. В
+  `VieNLinkJavaBridge` `pickPhysicalNetwork` берёт снимок кэша существующего сетевого
+  `NetworkCallback` (кэш обновляется в его обратных вызовах, очищается в
+  `stopInterfaceMonitor`); `getAllNetworks()` больше нет ни в C#, ни в Java. В проекте нет
+  `#pragma` и `NoWarn`. Сборки Android Debug/Release/TestBuild/TvBuild/JavaPlatform=false —
+  0/0. TestBuild 1.4.91 установлен на RMX5120 (10536): в logcat
+  `Тест реестра сетей: WIFI+VALIDATED`. Версия `1.4.91` / `versionCode` 10536;
+  стабильная 1.4.89 по-прежнему защищена (`stable-1.4.89-protection`).
 - **1.4.90 (31.12.2026): структурный рефакторинг Android + чистая сборка + ядро
   libbox под 16-КБ страницы.** Четыре самых крупных класса разбиты на partial-файлы по
   ответственности: `MainActivity` (4011 строк) → `MainActivity.cs` + `.Navigation`,

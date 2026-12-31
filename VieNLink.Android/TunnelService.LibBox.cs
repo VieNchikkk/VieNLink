@@ -389,37 +389,34 @@ public sealed partial class TunnelService : VpnService
 
         try
         {
-            if (_connectivity is not null)
+            foreach (var state in NetworkRegistry.Snapshot())
             {
-                foreach (var network in NetworkCompat.AllNetworks(_connectivity))
+                var capabilities = state.Capabilities;
+                if (capabilities is null ||
+                    !capabilities.HasCapability(NetCapability.Internet) ||
+                    capabilities.HasTransport(TransportType.Vpn))
                 {
-                    var capabilities = _connectivity.GetNetworkCapabilities(network);
-                    if (capabilities is null ||
-                        !capabilities.HasCapability(NetCapability.Internet) ||
-                        capabilities.HasTransport(TransportType.Vpn))
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    var link = _connectivity.GetLinkProperties(network);
-                    if (link?.DnsServers is null)
-                    {
-                        continue;
-                    }
+                var link = state.LinkProperties;
+                if (link?.DnsServers is null)
+                {
+                    continue;
+                }
 
-                    foreach (var address in link.DnsServers)
+                foreach (var address in link.DnsServers)
+                {
+                    var host = address.HostAddress;
+                    if (!string.IsNullOrWhiteSpace(host) && host.Contains('.'))
                     {
-                        var host = address.HostAddress;
-                        if (!string.IsNullOrWhiteSpace(host) && host.Contains('.'))
-                        {
-                            result.Add(host);
-                        }
+                        result.Add(host);
                     }
+                }
 
-                    if (result.Count > 0)
-                    {
-                        break;
-                    }
+                if (result.Count > 0)
+                {
+                    break;
                 }
             }
         }

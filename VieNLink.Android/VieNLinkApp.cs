@@ -32,6 +32,16 @@ public sealed class VieNLinkApp : Application
         RedirectStandardError();
         RegisterSecretProtector();
         WarmNetworkAssemblies();
+        // Реестр сетей (NetworkCallback) нужен и основному процессу, и :probe; стартует
+        // заранее, чтобы к первому обращению уже был прогрет.
+        NetworkRegistry.EnsureStarted(this);
+#if TEST_BUILD
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1500).ConfigureAwait(false);
+            AppLog.Write("android", "Тест реестра сетей: " + NetworkRegistry.Describe());
+        });
+#endif
 
         // Журнал приложения дублируем в logcat: файл журнала на телефоне приватный,
         // и без этого зависания проверки нельзя разобрать через adb.

@@ -455,9 +455,9 @@ internal static class NetworkPresets
             var unvalidatedWifi = false;
             var unvalidatedCellular = false;
             bool? validated = null;
-            foreach (var network in NetworkCompat.AllNetworks(manager))
+            foreach (var state in NetworkRegistry.Snapshot())
             {
-                var capabilities = manager.GetNetworkCapabilities(network);
+                var capabilities = state.Capabilities;
                 if (capabilities is null)
                 {
                     continue;
@@ -579,15 +579,9 @@ internal static class NetworkPresets
             return null;
         }
 
-        var manager = (ConnectivityManager?)context.GetSystemService(Context.ConnectivityService);
-        if (manager is null)
+        foreach (var state in NetworkRegistry.Snapshot())
         {
-            return null;
-        }
-
-        foreach (var network in NetworkCompat.AllNetworks(manager))
-        {
-            var capabilities = manager.GetNetworkCapabilities(network);
+            var capabilities = state.Capabilities;
             if (capabilities?.HasTransport(TransportType.Wifi) == true &&
                 capabilities.TransportInfo is WifiInfo info)
             {

@@ -98,8 +98,8 @@ partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
 `ProbeScheduler`, `ProbeModels`, `NodeStore` (partial: `.Counts`, `.Sources`, `.Merge`,
 `.Selection`, `.Config`), `NodeTester`,
 `AndroidSettings`, `SettingsStore`, `Automation`, `UpdateCenter`/`AndroidUpdate`/`ApkInstaller`,
-`CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`, `NetworkCompat`
-(обход устаревшего `GetAllNetworks`), `NotificationActions`, `LanSyncHost` (LAN-обмен).
+`CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`, `NetworkRegistry`
+(реестр сетей на `RegisterNetworkCallback`), `NotificationActions`, `LanSyncHost` (LAN-обмен).
 Новый код этих классов добавлять в соответствующий partial-файл, а не в основной (основной —
 состояние и точка входа).
 
@@ -493,9 +493,11 @@ partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
   генератор привязок выдаёт BG8403. AAR пересобран под 16-КБ страницы Android 16
   (`-extldflags=-Wl,-z,max-page-size=16384`); `publish-android.ps1` выравнивает APK
   через `zipalign -P 16 -f 4`.
-- `ConnectivityManager.GetAllNetworks()` вызывать только через `NetworkCompat.AllNetworks`
-  (устарел в API 31, синхронной замены в Android нет; это единственное подавление CA1422 —
-  не дублировать его `#pragma` по коду).
+- `ConnectivityManager.GetAllNetworks()` не использовать: список сетей — через
+  `NetworkRegistry.Snapshot()` (современный `RegisterNetworkCallback`, подстановочный
+  запрос, отдельный `HandlerThread`; старт в `VieNLinkApp.OnCreate`). В Java-мосте
+  `pickPhysicalNetwork` берёт снимок кэша существующего `NetworkCallback`; `#pragma` и
+  `NoWarn` в Android-проекте отсутствуют — не возвращать их.
 - Если `sing-box check` падает, `ProxyManager.FilterBrokenNodesAsync` делит список пополам и
   выбрасывает несовместимые серверы.
 - `LinkParser.ApplyTransport` без `default`: неизвестный транспорт молча даёт «VLESS поверх TCP».

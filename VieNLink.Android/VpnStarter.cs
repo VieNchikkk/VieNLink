@@ -231,16 +231,9 @@ internal static class VpnStarter
 
         try
         {
-            var manager = (ConnectivityManager?)(context ?? Android.App.Application.Context)
-                .GetSystemService(Context.ConnectivityService);
-            if (manager is null)
+            foreach (var state in NetworkRegistry.Snapshot())
             {
-                return false;
-            }
-
-            foreach (var network in NetworkCompat.AllNetworks(manager))
-            {
-                var capabilities = manager.GetNetworkCapabilities(network);
+                var capabilities = state.Capabilities;
                 if (capabilities is null)
                 {
                     continue;
