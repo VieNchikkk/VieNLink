@@ -1425,8 +1425,11 @@ internal static class NodeTester
 
         if (WantsService("Discord", onlyService))
         {
+            // Тот же зонд, что и в основной партии (BuildProbeUrls): страница discord.com/
+            // тяжёлая и у части серверов ложно не проходит, из-за чего подтверждение
+            // засчитывало провал Discord у живого сервера.
             discordTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken,
-                "https://discord.com/");
+                "https://discord.com/api/v9/gateway");
             tasks.Add(discordTask);
         }
 

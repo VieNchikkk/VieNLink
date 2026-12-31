@@ -4042,10 +4042,15 @@ internal static class Program
             NodeHealth.RegisterFailure(flaky);
         }
 
-        Check(flaky.Status == NodeStatus.Working,
-            "моргающий сервер не уходит в мёртвые, пока недавно открывал сайт");
+        Check(flaky.Status == NodeStatus.Working &&
+              flaky.FailCount == NodeHealth.GraceFailures,
+            "свежий моргающий сервер не копит провалы выше одного и не уходит в мёртвые");
         flaky.CheckedAtUtc = DateTime.UtcNow.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5);
-        NodeHealth.RegisterFailure(flaky);
+        for (var attempt = flaky.FailCount; attempt < NodeLimits.RemoveAfterFailures; attempt++)
+        {
+            NodeHealth.RegisterFailure(flaky);
+        }
+
         Check(flaky.Status == NodeStatus.Dead,
             "после 30 минут без успеха и повторных провалов сервер удаляется");
 
@@ -4253,13 +4258,21 @@ internal static class Program
         }
 
         Check(failing.Status == NodeStatus.Working &&
-              failing.FailCount == NodeLimits.RemoveAfterFailures,
-            $"провал: {NodeLimits.RemoveAfterFailures} провалов за 30 минут не отправляют " +
-            "недавно работавший сервер в мёртвые");
+              failing.FailCount == NodeHealth.GraceFailures,
+            $"провал: свежий сервер не копит провалы выше {NodeHealth.GraceFailures} " +
+            "(повторные проверки не скрывают его из счётчиков)");
+        Check(!NodeAvailability.IsUsable(
+                  failing, NodeLimits.WorkingRecheckMinutes, onlyMine: false, DateTime.UtcNow) &&
+              NodeAvailability.IsCountable(failing, onlyMine: false, DateTime.UtcNow),
+            "провал: свежий сервер с одним провалом не выбирается, но остаётся в счётчике");
         failing.CheckedAtUtc = DateTime.UtcNow.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5);
-        NodeHealth.RegisterFailure(failing);
+        for (var attempt = failing.FailCount; attempt < NodeLimits.RemoveAfterFailures; attempt++)
+        {
+            NodeHealth.RegisterFailure(failing);
+        }
+
         Check(failing.Status == NodeStatus.Dead,
-            "провал: после 30 минут без успеха сервер помечается мёртвым");
+            "провал: после 30 минут без успеха и пяти провалов сервер помечается мёртвым");
         var unproven = new ProxyNode { Status = NodeStatus.Unknown };
         NodeHealth.RegisterFailure(unproven);
         Check(unproven.Status != NodeStatus.Dead,

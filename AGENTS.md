@@ -163,11 +163,18 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
   на Android TV — `TvMinWorkingNodes`/`TvMinWorkingPerService` (20), `ProbeProfile` выбирает
   их по `DeviceProfile.IsTelevision`; при дефиците поиск идёт несколькими партиями подряд,
   фокус сервиса меняется по кругу.
-- Провалы: у рабочего сервера `FailCount` растёт и он остаётся в «Рабочих» без задержки; после
-  `NodeLimits.RemoveAfterFailures` (5) — `Dead` и удаление, но только если с последнего
-  успеха прошло `NodeLimits.WorkingDeadAfterMinutes` (60): «моргающий» VLESS/Reality-сервер,
+- Провалы: у рабочего сервера `FailCount` растёт (1.4.87: пока последний успех моложе
+  `NodeLimits.WorkingDeadAfterMinutes` — 30 мин — не выше `NodeHealth.GraceFailures` = 1:
+  первый провал ставится, повторные счётчик не растят; сервер остаётся в счётчиках (льгота
+  1 провала), но для подключения не выбирается, `IsUsable` требует `FailCount == 0`);
+  после `NodeLimits.RemoveAfterFailures` (5) — `Dead` и удаление, но только если с последнего
+  успеха прошло `NodeLimits.WorkingDeadAfterMinutes` (30): «моргающий» VLESS/Reality-сервер,
   который иногда открывает сайт, в отсев не попадает. Непроверенный удаляется после
   первой неудачной проверки. Успех обнуляет счётчик. Ручное «Сменить сервер» провал не засчитывает.
+  Фоновая перепроверка скрытых (`ProbeClient.RunHiddenBatchAsync`) не запускается при
+  `_manualRun`/`IsRunning`, чтобы не занимать `:probe` во время ручной проверки; Discord
+  в подтверждении провала (`NodeTester.ConfirmOnceAsync`) проверяется тем же зондом
+  `discord.com/api/v9/gateway`, что и в партии.
   Провал рабочего сервера сначала подтверждается отдельной проверкой после партии
   (`ConfirmFailedWorkingAsync`): если сервер открыл Cloudflare/YouTube/Telegram, провал
   не засчитывается. После провала — пауза `NodeLimits.WorkingRetryMinutes` (3 мин) по

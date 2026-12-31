@@ -296,7 +296,8 @@ internal static class ProbeScheduler
                     // Скрытые серверы (не прошли первую проверку): в рабочий список не
                     // входят, перепроверяются отдельно в :probe — не чаще раза в 10 минут,
                     // лёгкой партией. Открывшиеся возвращаются в рабочие.
-                    if (DateTime.UtcNow - _lastHiddenCheckUtc >= ProbeProfile.RecheckIntervalIdle)
+                    if (DateTime.UtcNow - _lastHiddenCheckUtc >= ProbeProfile.RecheckIntervalIdle &&
+                        !ProbeClient.IsManualRun && !ProbeClient.IsRunning)
                     {
                         _lastHiddenCheckUtc = DateTime.UtcNow;
                         var hidden = await ProbeClient

@@ -359,12 +359,12 @@ internal static class NodeHealth
     public static bool RegisterFailure(ProxyNode node)
     {
         var wasWorking = node.Status == NodeStatus.Working;
-        node.FailCount = Math.Max(1, node.FailCount + 1);
 
         if (!wasWorking)
         {
             // Непроверенный: помним провал, но удаляем со второго — первый списываем
             // на осечку мобильного канала, чтобы свежий список не выпадал целиком.
+            node.FailCount = Math.Max(1, node.FailCount + 1);
             node.CheckedAtUtc = DateTime.UtcNow;
             node.DelayMs = null;
             node.YoutubeOk = false;
@@ -382,16 +382,24 @@ internal static class NodeHealth
             return false;
         }
 
-        // Только что подтверждённый рабочий сервер не засчитываем как провал:
-        // разовая заминка сразу после успеха не должна убирать его из счётчиков
-        // «через минуту». Если он действительно мёртв, следующий проход (через
-        // WorkingRetryMinutes) засчитает провал.
+        // Рабочий сервер, подтверждённый меньше WorkingDeadAfterMinutes (30 минут) назад,
+        // не копит провалы выше GraceFailures: один провал ставится (IsUsable такой
+        // сервер не выбирает, пока FailCount > 0), а повторные до 30 минут с последнего
+        // успеха счётчик не растят. Иначе повторная ручная проверка через несколько
+        // минут добивала свежие серверы до второго провала, и они скрывались из
+        // счётчиков (жалоба «опять −2»). Раньше проверка льготы стояла после
+        // FailCount++, поэтому фактически не действовала. После 30 минут без успеха
+        // провалы копятся как обычно.
         if (node.CheckedAtUtc is { } justChecked &&
-            DateTime.UtcNow - justChecked < TimeSpan.FromMinutes(NodeLimits.WorkingRetryMinutes))
+            DateTime.UtcNow - justChecked < TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes))
         {
+            node.FailCount = Math.Max(node.FailCount, GraceFailures);
             node.TriedAtUtc = DateTime.UtcNow;
+            node.Status = NodeStatus.Working;
             return false;
         }
+
+        node.FailCount = Math.Max(1, node.FailCount + 1);
 
         // Рабочий сервер: результат последней удачной проверки сохраняем целиком.
         // Счётчик провалов только растёт; удаляем после RemoveAfterFailures провалов

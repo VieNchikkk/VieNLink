@@ -866,6 +866,13 @@ internal static class ProbeClient
             return null;
         }
 
+        // Фоновая перепроверка скрытых не должна забирать :probe у ручной проверки
+        // (и вклиниваться в неё между партиями): иначе ручная получает «Проверка уже идёт».
+        if (_manualRun || IsRunning)
+        {
+            return null;
+        }
+
         var nodes = HiddenNodeStore.TakeForCheck(max);
         if (nodes.Count == 0)
         {
