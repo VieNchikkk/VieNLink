@@ -355,15 +355,20 @@ internal static class NodeHealth
     /// </summary>
     public const int UnverifiedFailures = 2;
 
-    /// <summary>Отмечает неудачную проверку. true — сервер пора удалить.</summary>
+    /// <summary>
+    /// Отмечает неудачную проверку. Серверы больше не удаляются и не уходят в скрытые
+    /// после провала (требование владельца 31.12.2026): запоминаем провал и оставляем
+    /// запись в списке для перепроверки. Рабочий с FailCount &gt; льготы не считается
+    /// рабочим в счётчиках и не выбирается, но остаётся в списке и перепроверяется.
+    /// </summary>
     public static bool RegisterFailure(ProxyNode node)
     {
         var wasWorking = node.Status == NodeStatus.Working;
 
         if (!wasWorking)
         {
-            // Непроверенный: помним провал, но удаляем со второго — первый списываем
-            // на осечку мобильного канала, чтобы свежий список не выпадал целиком.
+            // Непроверенный: помним провал, но не удаляем — он остаётся в списке
+            // и будет перепроверен позже.
             node.FailCount = Math.Max(1, node.FailCount + 1);
             node.CheckedAtUtc = DateTime.UtcNow;
             node.DelayMs = null;
@@ -372,25 +377,14 @@ internal static class NodeHealth
             node.UniversalOk = false;
             node.DiscordOk = false;
             node.OpenDomains = 0;
-            if (node.FailCount == UnverifiedFailures || node.FailCount >= NodeLimits.RemoveAfterFailures)
-            {
-                node.Status = NodeStatus.Dead;
-                return true;
-            }
-
             node.TriedAtUtc = DateTime.UtcNow;
             return false;
         }
 
-        // Рабочий сервер: первый провал — льгота GraceFailures (остаётся в счётчике),
-        // дальше счётчик растёт; после RemoveAfterFailures провалов подряд — в отсев.
+        // Рабочий сервер: провалы копятся, но запись остаётся в списке и перепроверяется;
+        // в счётчиках он скрывается при FailCount > GraceFailures, для выбора недоступен.
         node.FailCount = Math.Max(1, node.FailCount + 1);
-        if (node.FailCount >= NodeLimits.RemoveAfterFailures)
-        {
-            node.Status = NodeStatus.Dead;
-            return true;
-        }
-
+        node.TriedAtUtc = DateTime.UtcNow;
         node.Status = NodeStatus.Working;
         return false;
     }

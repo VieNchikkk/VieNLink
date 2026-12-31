@@ -4000,33 +4000,23 @@ internal static class Program
         Check(dead.Status != NodeStatus.Dead && dead.FailCount == 1,
             "непроверенный после первой неудачной проверки получает второй шанс");
         NodeHealth.RegisterFailure(dead);
-        Check(dead.Status == NodeStatus.Dead && dead.FailCount == NodeHealth.UnverifiedFailures,
-            "непроверенный удаляется после второй неудачной проверки");
+        Check(dead.Status != NodeStatus.Dead && dead.FailCount == NodeHealth.UnverifiedFailures,
+            "непроверенный остаётся в списке и после второй неудачной проверки");
         Check(dead.YoutubeOk == false && dead.TelegramOk == false, "обе отметки — отказ");
 
-        // 3. Узел, который уже был рабочим, получает несколько попыток, затем удаляется.
+        // 3. Узел, который уже был рабочим, копит провалы, но остаётся в списке и перепроверяется.
         var retried = DirectNode("direct-c");
         NodeHealth.RegisterSuccess(retried);
-        var removedAt = 0;
         for (var attempt = 1; attempt <= NodeLimits.RemoveAfterFailures; attempt++)
         {
             var removed = NodeHealth.RegisterFailure(retried);
-            if (removed)
-            {
-                removedAt = attempt;
-            }
-
-            if (attempt < NodeLimits.RemoveAfterFailures)
-            {
-                Check(retried.Status == NodeStatus.Working,
-                    $"провал {attempt}: узел остаётся в «Рабочих» до {NodeLimits.RemoveAfterFailures}-го провала");
-            }
+            Check(!removed && retried.Status == NodeStatus.Working,
+                $"провал {attempt}: узел остаётся в списке (не удаляется)");
         }
 
-        Check(removedAt == NodeLimits.RemoveAfterFailures,
-            $"рабочий узел удаляется только на {NodeLimits.RemoveAfterFailures}-м провале");
-        Check(retried.Status == NodeStatus.Dead,
-            $"после {NodeLimits.RemoveAfterFailures} провалов → нерабочий");
+        Check(retried.FailCount == NodeLimits.RemoveAfterFailures &&
+              !NodeAvailability.IsCountable(retried, onlyMine: false, DateTime.UtcNow),
+            "после пяти провалов сервер остаётся в списке, но не считается рабочим");
         NodeHealth.RegisterSuccess(retried);
         Check(retried.Status == NodeStatus.Working && retried.FailCount == 0,
             "успешная проверка обнуляет счётчик");
@@ -4045,8 +4035,9 @@ internal static class Program
               flaky.FailCount == NodeLimits.RemoveAfterFailures - 1,
             "рабочий сервер копит провалы и остаётся рабочим до пятого провала");
         NodeHealth.RegisterFailure(flaky);
-        Check(flaky.Status == NodeStatus.Dead,
-            "после пяти провалов подряд сервер помечается мёртвым");
+        Check(flaky.Status == NodeStatus.Working &&
+              flaky.FailCount == NodeLimits.RemoveAfterFailures,
+            "после пяти провалов сервер остаётся в списке и перепроверяется");
 
         // Проверка через поднятый прокси: Cloudflare первым и сервис, который сервер
         // уже открывал. Только YouTube браковал рабочий сервер на провайдере, где
@@ -4254,15 +4245,17 @@ internal static class Program
             NodeHealth.RegisterFailure(failing);
         }
 
-        Check(failing.Status == NodeStatus.Dead,
-            "провал: после пяти провалов подряд сервер помечается мёртвым");
+        Check(failing.Status == NodeStatus.Working &&
+              failing.FailCount == NodeLimits.RemoveAfterFailures,
+            "провал: после пяти провалов сервер остаётся в списке");
         var unproven = new ProxyNode { Status = NodeStatus.Unknown };
         NodeHealth.RegisterFailure(unproven);
         Check(unproven.Status != NodeStatus.Dead,
             "провал: непроверенный переживает первый провал");
         NodeHealth.RegisterFailure(unproven);
-        Check(unproven.Status == NodeStatus.Dead,
-            "провал: непроверенный удаляется после второй неудачной проверки");
+        Check(unproven.Status != NodeStatus.Dead &&
+              unproven.FailCount >= NodeHealth.UnverifiedFailures,
+            "провал: непроверенный остаётся в списке и после второй неудачной проверки");
 
         // 9. Кэш можно писать и читать по отдельному пути: так рабочие серверы
         // живут в своём маленьком файле, отдельно от кучи непроверенных.

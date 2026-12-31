@@ -140,6 +140,44 @@ internal static partial class NodeStore
                 Nodes.AddRange(LoadAndroidSeed());
             }
 
+            // Возвращаем серверы из скрытого списка в основной (как непроверенные):
+            // после 1.4.94 скрытые не должны пропадать из списка, а перепроверяться.
+            try
+            {
+                var hidden = HiddenNodeStore.TakeAll();
+                if (hidden.Count > 0)
+                {
+                    var knownIds = new HashSet<string>(
+                        Nodes.Select(node => node.Id), StringComparer.OrdinalIgnoreCase);
+                    var restored = 0;
+                    foreach (var node in hidden)
+                    {
+                        if (!knownIds.Add(node.Id))
+                        {
+                            continue;
+                        }
+
+                        node.Status = NodeStatus.Unknown;
+                        node.FailCount = 0;
+                        node.CheckedAtUtc = null;
+                        node.DelayMs = null;
+                        node.YoutubeOk = null;
+                        node.TelegramOk = null;
+                        node.UniversalOk = null;
+                        node.DiscordOk = null;
+                        node.OpenDomains = 0;
+                        Nodes.Add(node);
+                        restored++;
+                    }
+
+                    AppLog.Write("nodes", $"Возвращено из скрытых в список: {restored}");
+                }
+            }
+            catch (Exception exception)
+            {
+                AppLog.Write("nodes", "Не удалось вернуть скрытые серверы в список", exception);
+            }
+
             // Кэш мог быть записан старой версией с большим лимитом: подрезаем сразу
             // при чтении, иначе телефон держит в памяти лишние тысячи серверов.
             var (trimmed, overLimit) = NodeLimits.Trim(Nodes, settings.MaxTotalNodes);

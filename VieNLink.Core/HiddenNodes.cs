@@ -93,6 +93,25 @@ internal static class HiddenNodeStore
         }
     }
 
+    /// <summary>
+    /// Забирает все скрытые серверы и очищает скрытый список: используется, чтобы вернуть
+    /// их в основной список (как непроверенные) — серверы не должны пропадать из списка.
+    /// </summary>
+    public static List<ProxyNode> TakeAll()
+    {
+        var items = Load();
+        var nodes = items
+            .Where(item => item.Node is not null)
+            .Select(item => item.Node!)
+            .ToList();
+        if (items.Count > 0)
+        {
+            Save(Array.Empty<RejectedNode>());
+        }
+
+        return nodes;
+    }
+
     /// <summary>Добавляет или обновляет сервер в скрытом списке.</summary>
     public static void Add(ProxyNode node, string reason = "не прошёл первую проверку")
     {
