@@ -203,6 +203,17 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
   Android — `RejectedBootCheckService` при запуске) неработающие оставляет до следующего прохода.
   При загрузке кэша из отсева убираются «фантомы» — записи, чей сервер уже в рабочем списке,
   и записи старше суток (`RejectedNodeStore.RetentionHours` = 24).
+- **Ручные проверки вытесняют фоновую; тестовый VPN отсева не мешает (1.4.88):**
+  `ProbeClient.TakeOverProbeAsync` (Cancel + ожидание выхода старого `RunAsync`/`Gate`
+  до 10 с + `StopProbeProcess` до 4 с + Resume) вызывается в `RunUserAsync`,
+  `RunBatchesAsync` и `RecheckRejectedAsync` — ручной поиск/перепроверка отсева не
+  сдаются через ~5 с с «Проверка уже идёт» при занятом фоне. `RejectedBootCheckService`
+  и `ProbeScheduler.Tick` не запускают тестовый VPN отсева при `ProbeClient.IsManualRun`/
+  `IsRunning` (не занимают основное ядро 20800/20801 и не меняют `Selected` посреди
+  проверки). Ядра разведены: `:probe` — отдельный процесс, порты 21800+ (`FindFreePort`),
+  `files/probe` и temp `cache/probe`, свой секрет; приложение исключено из TUN
+  (`AddDisallowedApplication(PackageName)`); ПК — `probe-config.json`, порты 22000+,
+  свой `SingBoxRunner`, ручная проверка ждёт gate (`waitForGate: true`).
 - **Скрытая проверка не стирает live-флаги выбранного сервера (1.4.86):**
   `ProbeClient.Apply`/`ApplyLiveResults` не сбрасывают уже подтверждённые `YoutubeOk`/
   `TelegramOk`/`DiscordOk`/`UniversalOk` у сервера, через который идёт трафик туннеля

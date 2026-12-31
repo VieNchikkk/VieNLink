@@ -448,6 +448,7 @@ internal static class ProbeClient
         const int batchSize = 20;
         try
         {
+            await TakeOverProbeAsync(cancellationToken).ConfigureAwait(false);
             for (var start = 0; start < items.Count; start += batchSize)
             {
                 if (cancellationToken.IsCancellationRequested)
@@ -559,6 +560,37 @@ internal static class ProbeClient
     /// прежнюю остановку поиска и не даёт планировщику перехватить проверку.
     /// Иначе импорт получал «Проверка уже идёт» и серверы оставались непроверенными.
     /// </summary>
+    /// <summary>
+    /// Ручное действие пользователя вытесняет фоновую проверку: отменяем её, ждём выхода
+    /// старого RunAsync (освобождения <see cref="Gate"/>) и фонового StopProbeProcess,
+    /// затем снимаем паузу, которую ставит <see cref="Cancel"/>.
+    /// </summary>
+    private static async Task TakeOverProbeAsync(CancellationToken cancellationToken)
+    {
+        Resume();
+        if (IsRunning)
+        {
+            Cancel();
+            for (var wait = 0; wait < 40 && IsRunning; wait++)
+            {
+                await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        // Старый StopProbeProcess из Cancel() ещё может работать: дожидаемся его,
+        // иначе он способен убить только что запущенный новый :probe.
+        try
+        {
+            await _stopTask.WaitAsync(TimeSpan.FromSeconds(4), cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Завис на завершении — дальше RunAsync сам погасит прошлый :probe.
+        }
+
+        Resume();
+    }
+
     public static async Task<NodeTestSummary> RunUserAsync(
         IReadOnlyList<ProxyNode> nodes,
         CancellationToken cancellationToken,
@@ -570,29 +602,7 @@ internal static class ProbeClient
         _manualRun = true;
         try
         {
-            Resume();
-            if (IsRunning)
-            {
-                Cancel();
-                for (var wait = 0; wait < 40 && IsRunning; wait++)
-                {
-                    await Task.Delay(250, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            // Старый StopProbeProcess из Cancel() ещё может работать: дожидаемся
-            // его, иначе он способен убить только что запущенный новый :probe.
-            try
-            {
-                await _stopTask.WaitAsync(TimeSpan.FromSeconds(4), cancellationToken).ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-                // Завис на завершении — дальше RunAsync сам погасит прошлый :probe.
-            }
-
-            // Cancel() прежней фоновой партии ставит паузу — снимаем её для своей проверки.
-            Resume();
+            await TakeOverProbeAsync(cancellationToken).ConfigureAwait(false);
             for (var attempt = 0; ; attempt++)
             {
                 var summary = await RunAsync(nodes, cancellationToken, progress, fullDomains,
@@ -653,6 +663,9 @@ internal static class ProbeClient
         _manualRun = true;
         try
         {
+            // Ручной прогон вытесняет фоновую партию, а не сдаётся через ~5 с
+            // с «Проверка уже идёт»: фоновая партия 60–200 серверов может идти минуту.
+            await TakeOverProbeAsync(cancellationToken).ConfigureAwait(false);
             for (var batch = 1; batch <= limit; batch++)
             {
                 if (cancellationToken.IsCancellationRequested || _paused)

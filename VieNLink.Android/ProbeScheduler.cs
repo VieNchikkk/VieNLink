@@ -167,7 +167,7 @@ internal static class ProbeScheduler
             // серверы (жалоба 25.12.2026, см. ниже ветку recheck).
             // Тестовый VPN для проверки отсева — самая дорогая операция: только при
             // включённом экране (внутри RunAsync тоже есть эта проверка).
-            if (interactive)
+            if (interactive && !ProbeClient.IsManualRun && !ProbeClient.IsRunning)
             {
                 await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
             }
