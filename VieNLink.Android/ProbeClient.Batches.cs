@@ -37,12 +37,8 @@ internal static partial class ProbeClient
         await Task.Run(() => NodeStore.EnsureLoaded(), cancellationToken).ConfigureAwait(false);
         // Партия идёт по текущей сети: уточняем окно перепроверки перед отбором серверов.
         NetworkPresets.SyncProfile();
-        if (TunnelService.IsBypassMode)
-        {
-            return new NodeTestSummary(0, 0, 0,
-                "В TUN-обходе проверка серверов недоступна: он перехватывает весь трафик.");
-        }
-
+        // TUN-обход не блокирует проверку: приложение и :probe исключены из VpnService
+        // (AddDisallowedApplication), пробное ядро ходит напрямую. Обход не трогаем.
         if (_paused)
         {
             return new NodeTestSummary(0, 0, 0, StoppedError);

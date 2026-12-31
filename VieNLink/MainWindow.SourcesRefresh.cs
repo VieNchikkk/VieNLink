@@ -514,16 +514,10 @@ public partial class MainWindow
         SetStatus(title, $"0 из {nodes.Count}…");
         var progress = new Progress<string>(line => StatusDetail.Text = line);
 
-        // TUN-обход перехватывает весь трафик, включая скрытое ядро: на время ручной
-        // проверки снимаем его и возвращаем после. zapret и свой обход DPI не трогаем —
-        // они ограничены целевыми доменами и соединения к серверам серверов не затрагивают.
-        var tunBypassMode = !connected && _tunBypass.IsRunning ? _tunBypass.Mode : (StreamFragmentMode?)null;
-        if (tunBypassMode is not null)
-        {
-            await _tunBypass.StopAsync();
-            UpdateTunBypassUi();
-            AppendLog("TUN-обход приостановлен на время проверки серверов");
-        }
+        // TUN-обход не останавливаем: в его конфиге VieNLink.exe и скрытое пробное
+        // ядро (sing-box.exe) исключены из туннеля правилом direct, поэтому проверка
+        // идёт напрямую и не мешает обходу. zapret и свой обход DPI ограничены
+        // целевыми доменами и соединения к серверам не затрагивают.
 
         // Проверка идёт в фоне, а списки трогаем только в UI-потоке:
         // сервер с провалами: рабочий остаётся с отметкой, непроверенный убирается сразу.
@@ -537,7 +531,8 @@ public partial class MainWindow
                     nodes, progress, OnNodeTested, _operation!.Token, concurrency: 8, timeoutMs: 3000)
                 : await _probe.TestAsync(
                     nodes, _settings, progress, OnNodeTested, _operation!.Token,
-                    concurrency: _zapret.IsRunning || _desync.IsRunning ? 3 : (_manager.IsConnected ? 8 : 16),
+                    concurrency: _zapret.IsRunning || _desync.IsRunning ? 3
+                        : (_manager.IsConnected || _tunBypass.IsRunning ? 8 : 16),
                     timeoutMs: 3000);
         }
         finally
@@ -550,23 +545,6 @@ public partial class MainWindow
             }
 
             await RepartitionAndSaveAsync();
-
-            if (tunBypassMode is { } bypassMode && !_closing)
-            {
-                try
-                {
-                    // Тестовое ядро могло остаться запущенным: освобождаем порты и адаптер.
-                    await _manager.DisconnectAsync();
-                    await _tunBypass.StartAsync(bypassMode, _settings, null, CancellationToken.None);
-                    AppendLog("TUN-обход снова включён после проверки");
-                }
-                catch (Exception exception)
-                {
-                    AppLog.Write("tun-bypass", "Не удалось вернуть TUN-обход после проверки", exception);
-                }
-
-                UpdateTunBypassUi();
-            }
         }
 
         // Понятный итог партии: сколько было, сколько отсеяно по TCP, сколько реально

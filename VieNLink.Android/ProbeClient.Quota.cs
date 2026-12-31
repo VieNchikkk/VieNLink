@@ -26,7 +26,6 @@ internal static partial class ProbeClient
         for (var batch = 1; batch <= Math.Max(1, maxBatches); batch++)
         {
             if (cancellationToken.IsCancellationRequested ||
-                TunnelService.IsBypassMode ||
                 working >= ProbeProfile.MinWorking)
             {
                 break;

@@ -3,6 +3,23 @@
 Обновлено: 31.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.93 (31.12.2026): проверка серверов работает при TUN-обходе (Android и ПК), обход не
+  останавливается.** Android: сняты запреты `IsBypassMode` в `ProbeClient` (`RunAsync`,
+  `RunBatchAsync`, `EnsureWorkingQuotaAsync`), `ProbeScheduler` (фон и добор сервисов) и
+  `Maintenance` (стартовая, фоновая, перепроверка рабочих); `vpnActive` учитывает TUN-обход
+  (тяжёлый поиск реже); `IsLiveTunnelNode` по-прежнему исключает `IsBypassMode`; тестовый VPN
+  отсева при обходе не запускается (VpnService занят). Приложение и `:probe` уже исключены
+  из VpnService (`AddDisallowedApplication`), поэтому проверка идёт напрямую. ПК:
+  `SingBoxConfigBuilder.BuildTunBypass` добавляет в direct-правило `sing-box.exe` рядом с
+  `VieNLink.exe` (трафик скрытого ядра и TCP-предпроверка идут напрямую); `RunTestAsync`
+  не останавливает TUN-обход; `RunIdleTestAsync` работает при обходе, но с партией ≤5 и
+  параллельностью ≤4 (ручная — 8). SelfTest `checkconfigs`/`parsers` — «ИТОГ: всё в
+  порядке»; Windows Release/SelfTest — 0/0; Android Debug/Release/TestBuild/TvBuild/
+  JavaPlatform=false — 0/0. TestBuild 1.4.93 на RMX5120 (10538) при работающем TUN-обходе:
+  ручной поиск `:probe` проверил партии 169/162/157 (4/77 рабочих, рабочие подтверждены),
+  TUN-обход не останавливался; «Остановить поиск» завершил `:probe`, обход продолжил работу.
+  Живой TUN-обход на ПК не запускался (нет прав администратора), конфиг проверен SelfTest.
+  Версия 1.4.93 / 10538; стабильная 1.4.89 защищена.
 - **1.4.92 (31.12.2026): Android — ядро sing-box 1.14.12 и адаптивная иконка.**
   `libbox.aar` пересобран из `SagerNet/sing-box` v1.14.12 (arm64: 37 459 284 б, SHA-256
   `A510E945…`; `x/mobile v0.0.0-20261210021432-8278c22f72ca`; PT_LOAD `p_align=0x4000`);

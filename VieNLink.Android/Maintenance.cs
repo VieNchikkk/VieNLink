@@ -313,7 +313,7 @@ internal static class Maintenance
             // Первый запуск (или список вычистили): не ждём двухминутного тика,
             // сразу проверяем партии, пока не наберём минимум рабочих серверов.
             if (emptyList && settings.IdleTestEnabled && android.AutoProbe && !powerSave &&
-                !TunnelService.IsBypassMode && NodeStore.Nodes.Count > 0 &&
+                NodeStore.Nodes.Count > 0 &&
                 !ProbeClient.IsManualRun && !ProbeClient.IsPaused)
             {
                 try
@@ -399,7 +399,7 @@ internal static class Maintenance
 
             MtProtoStore.Prune();
 
-            if (android.AutoProbe && settings.IdleTestEnabled && !powerSave && !TunnelService.IsBypassMode &&
+            if (android.AutoProbe && settings.IdleTestEnabled && !powerSave &&
                 !ProbeClient.IsPaused && !ProbeClient.IsManualRun)
             {
                 try
@@ -496,7 +496,7 @@ internal static class Maintenance
     {
         var android = AndroidSettingsStore.Current;
         var settings = NodeStore.Settings;
-        if (!android.AutoProbe || !settings.IdleTestEnabled || TunnelService.IsBypassMode ||
+        if (!android.AutoProbe || !settings.IdleTestEnabled ||
             ProbeClient.IsPaused || ProbeClient.IsManualRun || NodeStore.Nodes.Count == 0)
         {
             AppLog.Write("maintenance", $"{logPrefix}: фоновое обслуживание ограничено");

@@ -4922,6 +4922,9 @@ internal static class Program
                 await SingBoxRunner.CheckConfigAsync(
                     Path.Combine(AppPaths.RuntimeDirectory, "tun-bypass-test.json"), CancellationToken.None);
                 Check(true, "TUN-обход, QUIC " + (blockQuic ? "блокируется" : "напрямую"));
+                Check(bypass.Contains("\"sing-box.exe\"", StringComparison.Ordinal) &&
+                      bypass.Contains("\"VieNLink.exe\"", StringComparison.Ordinal),
+                    "TUN-обход: VieNLink.exe и пробное ядро sing-box.exe идут напрямую");
             }
             catch (Exception exception)
             {

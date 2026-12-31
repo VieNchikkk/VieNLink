@@ -342,11 +342,22 @@ internal static class SingBoxConfigBuilder
 
         if (!string.IsNullOrWhiteSpace(processName))
         {
-            // Сам форвардер и служебные запросы приложения не должны уходить обратно в TUN.
-            // На Android этот процесс исключён из VPN на уровне VpnService, правило не нужно.
+            // Сам форвардер, служебные запросы приложения и скрытое пробное ядро
+            // (sing-box.exe) не должны уходить обратно в TUN-обход: иначе проверка
+            // серверов идёт через обход, получает ложные провалы, а сам обход
+            // приходилось бы останавливать на время проверки.
+            // На Android приложение исключено из VPN на уровне VpnService, правило не нужно.
+            var directProcesses = new JsonArray { processName };
+            var probeProcess = Path.GetFileName(AppPaths.SingBoxPath);
+            if (!string.IsNullOrWhiteSpace(probeProcess) &&
+                !string.Equals(processName, probeProcess, StringComparison.OrdinalIgnoreCase))
+            {
+                directProcesses.Add(probeProcess);
+            }
+
             rules.Add(new JsonObject
             {
-                ["process_name"] = new JsonArray { processName },
+                ["process_name"] = directProcesses,
                 ["action"] = "route",
                 ["outbound"] = DirectTag,
             });

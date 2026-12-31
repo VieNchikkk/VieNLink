@@ -145,7 +145,7 @@ internal static class ProbeScheduler
                 LanSyncHost.SyncState(context);
             }
 
-            if (IsProbeProcess() || ProbeClient.IsRunning || TunnelService.IsBypassMode ||
+            if (IsProbeProcess() || ProbeClient.IsRunning ||
                 ProbeClient.IsPaused || ProbeClient.IsManualRun || SettingsStore.Current.AutomationPaused ||
                 powerSave)
             {
@@ -172,7 +172,8 @@ internal static class ProbeScheduler
                 await RejectedBootCheckService.RunAsync(context).ConfigureAwait(false);
             }
 
-            var vpnActive = TunnelService.State == TunnelState.Running && !TunnelService.IsBypassMode;
+            // VPN или TUN-обход активен — тяжёлый поиск реже, чтобы не мешать просмотру.
+            var vpnActive = TunnelService.State == TunnelState.Running;
 
             var counts = NodeStore.Summary();
             // На ТВ Telegram и Discord не проверяются, поэтому их нулевые счётчики
@@ -422,7 +423,7 @@ internal static class ProbeScheduler
 
             if (missing.Count > 0 &&
                 now - _lastServiceSearchUtc >= TimeSpan.FromMinutes(10) &&
-                !ProbeClient.IsRunning && !TunnelService.IsBypassMode)
+                !ProbeClient.IsRunning)
             {
                 _lastServiceSearchUtc = now;
                 // Сервис, выбранный пользователем последним (кнопка/автоподключение),

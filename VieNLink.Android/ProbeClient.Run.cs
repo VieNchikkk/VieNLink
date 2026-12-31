@@ -24,15 +24,9 @@ internal static partial class ProbeClient
             return new NodeTestSummary(0, 0, 0, StoppedError);
         }
 
-        // В TUN-обходе проверка серверов запрещена (как в RunBatchAsync): иначе ручные
-        // проверки в обход этого запрета запускали :probe, а трафик обхода режет
-        // провайдер, и серверы получали ложные провалы.
-        if (TunnelService.IsBypassMode)
-        {
-            return new NodeTestSummary(0, 0, 0,
-                "В TUN-обходе проверка серверов недоступна: он перехватывает весь трафик.");
-        }
-
+        // TUN-обход проверке не мешает: приложение (и процесс :probe) исключено из
+        // VpnService через AddDisallowedApplication, поэтому пробное ядро ходит
+        // напрямую, как при выключенном VPN, и обход не останавливается.
         if (!await Gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
             return new NodeTestSummary(0, 0, 0, BusyError);

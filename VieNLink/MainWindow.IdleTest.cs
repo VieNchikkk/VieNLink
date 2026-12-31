@@ -176,14 +176,10 @@ public partial class MainWindow
 
         var connected = _manager.IsConnected;
 
-        // TUN-обход перехватывает весь трафик, включая скрытое ядро, — в этом режиме
-        // проверяем только загруженные серверы. zapret и свой обход DPI ограничены целевыми
-        // доменами (zapret — hostlist, десинк — TlsHello), поэтому соединения к серверам
-        // серверов они не трогают и проверке не мешают.
-        if (_tunBypass.IsRunning)
-        {
-            return;
-        }
+        // TUN-обход не мешает: в его конфиге VieNLink.exe и скрытое пробное ядро
+        // (sing-box.exe) исключены из туннеля правилом direct. zapret и свой обход DPI
+        // ограничены целевыми доменами (zapret — hostlist, десинк — TlsHello), поэтому
+        // соединения к серверам они не трогают и проверке не мешают.
 
         // Перепроверка рабочих идёт партиями: продлеваем стартовое окно показа кэша,
         // чтобы ранее рабочие не выпадали из счётчиков до своей очереди (как на Android).
@@ -207,9 +203,9 @@ public partial class MainWindow
             batchSize = Math.Min(batchSize, 10);
         }
 
-        // Пока работает zapret/свой обход, видео и так идёт через WinDivert:
+        // Пока работает zapret/свой обход или TUN-обход, видео и так идёт через обход:
         // проверяем совсем небольшими партиями, чтобы не отнимать канал.
-        var bypassActive = _zapret.IsRunning || _desync.IsRunning;
+        var bypassActive = _zapret.IsRunning || _desync.IsRunning || _tunBypass.IsRunning;
         if (bypassActive)
         {
             batchSize = Math.Min(batchSize, 5);

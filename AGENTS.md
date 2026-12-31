@@ -222,10 +222,14 @@ partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
   `files/probe` и temp `cache/probe`, свой секрет; приложение исключено из TUN
   (`AddDisallowedApplication(PackageName)`); ПК — `probe-config.json`, порты 22000+,
   свой `SingBoxRunner`, ручная проверка ждёт gate (`waitForGate: true`).
-  В 1.4.89: запрет TUN-обхода (`TunnelService.IsBypassMode`) перенесён в
-  `ProbeClient.RunAsync` (все пути); `IsLiveTunnelNode` исключает `IsBypassMode` и
-  `IsTestTunnel`; `FindNodesAsync` держит `BeginManualRun/EndManualRun` на весь прогон;
-  `SourcesActivity` вытесняет фон (`TakeOverForManualAsync` + `manual: true`).
+  В 1.4.89: `IsLiveTunnelNode` исключает `IsBypassMode` и `IsTestTunnel`; `FindNodesAsync`
+  держит `BeginManualRun/EndManualRun` на весь прогон; `SourcesActivity` вытесняет фон
+  (`TakeOverForManualAsync` + `manual: true`). **В 1.4.93 запрет проверки при TUN-обходе
+  снят** (`ProbeClient`, `ProbeScheduler`, `Maintenance`): на Android приложение и `:probe`
+  исключены из VpnService (`AddDisallowedApplication`), на ПК в конфиге TUN-обхода
+  `VieNLink.exe` и пробное ядро `sing-box.exe` идут `direct` — проверка идёт напрямую, обход
+  не останавливается. `RejectedBootCheckService` (тестовый VPN отсева) при TUN-обходе
+  по-прежнему не запускается: VpnService занят обходом.
 - **Скрытая проверка не стирает live-флаги выбранного сервера (1.4.86):**
   `ProbeClient.Apply`/`ApplyLiveResults` не сбрасывают уже подтверждённые `YoutubeOk`/
   `TelegramOk`/`DiscordOk`/`UniversalOk` у сервера, через который идёт трафик туннеля
@@ -252,7 +256,9 @@ partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
   проходят по TCP. С reject YouTube/браузер переходят на TCP через тот же сервер.
 - Проверки идут во **вспомогательном** ядре (`HiddenProbeService`, порты 22000+ на Windows;
   процесс `:probe`, порты 21800+ на Android) — текущее подключение и TUN не перезапускаются.
-  При активном TUN проверяются только уже загруженные серверы; при TUN-обходе проверка запрещена.
+  При активном TUN (VPN, ПК) проверяются только уже загруженные серверы; при TUN-обходе
+  проверка работает и обход не останавливается (VieNLink.exe и пробное ядро `sing-box.exe`
+  — `direct`; на Android приложение и `:probe` исключены из VpnService).
   Партия перемешивается по источникам; фон-такт ограничен 6 минутами, затем следующий такт.
   Рабочему серверу при перепроверке подтверждаются только те службы, что у него уже были
   отмечены (1–3 адреса вместо шести), а полный перебор 18 доменов повторяется не чаще раза
@@ -294,7 +300,8 @@ partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
 - Обходы DPI (Windows): zapret (`winws.exe` + WinDivert), свой движок на WinDivert
   (`DesyncService`), TUN-обход без узла (`TunBypassService` → SOCKS5 `TlsFragmentForwarder`).
   Все взаимоисключающие с прокси-узлом и друг с другом; требуют админа. В TUN-обходе обязательно
-  правило `process_name: VieNLink.exe → direct` (иначе петля), DNS/`resolve` — `ipv4_only`.
+  правило `process_name: VieNLink.exe → direct` (иначе петля), плюс `sing-box.exe → direct`
+  (пробное ядро проверки, 1.4.93), DNS/`resolve` — `ipv4_only`.
   Форвардер TUN-обхода (`TlsFragmentForwarder`) принимает и UDP (SOCKS5 `UDP ASSOCIATE`):
   когда галочка «Блокировать QUIC» снята, UDP/443 идёт в форвардер, и перед настоящим
   QUIC Initial он шлёт 11 копий фейкового Initial (шаблон zapret в `VieNLink.Core/Assets`,
