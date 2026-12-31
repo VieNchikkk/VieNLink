@@ -1026,6 +1026,9 @@ public sealed class TunnelService : VpnService
                 return;
             }
 
+            Android.Util.Log.Info("VieNLinkSvc",
+                $"refresh start node={node.Name} yt={node.YoutubeOk} tg={node.TelegramOk} ds={node.DiscordOk} univ={node.UniversalOk}");
+
             var missing = new List<NodeStore.QuickService>();
             if (node.YoutubeOk != true)
             {
@@ -1068,6 +1071,7 @@ public sealed class TunnelService : VpnService
                 },
                 [NodeStore.QuickService.Discord] = new[]
                 {
+                    "https://discord.com/api/v9/gateway",
                     "https://discord.com/",
                 },
                 [NodeStore.QuickService.Universal] = new[]
@@ -1094,15 +1098,36 @@ public sealed class TunnelService : VpnService
                         continue;
                     }
 
+                    // Сначала пробуем реальный трафик через смешанный порт (тем же
+                    // путём, которым ходит браузер/приложение Discord и которым
+                    // проверено, что discord.com через этот сервер отвечает 200).
+                    // Затем — Clash API выбранного исходящего. Достаточно любого успеха:
+                    // Clash-тест может не пройти из-за особенностей ядра/URL, хотя
+                    // служба через сервер реально работает (жалоба: Discord работает,
+                    // а значка нет).
                     int? delay = null;
-                    foreach (var url in urls)
+                    var trafficOk = await NetworkProbe.HasServiceTrafficAsync(service, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    Android.Util.Log.Info("VieNLinkSvc",
+                        $"service={NodeStore.ServiceKey(service)} node={current.Name} mixedTraffic={trafficOk}");
+                    if (trafficOk)
                     {
-                        delay = await api.TestDelayAsync(current.Tag, 5000, CancellationToken.None, url)
-                            .ConfigureAwait(false);
-                        if (delay is not null)
+                        delay = 1;
+                    }
+                    else
+                    {
+                        foreach (var url in urls)
                         {
-                            break;
+                            delay = await api.TestDelayAsync(current.Tag, 5000, CancellationToken.None, url)
+                                .ConfigureAwait(false);
+                            if (delay is not null)
+                            {
+                                break;
+                            }
                         }
+
+                        Android.Util.Log.Info("VieNLinkSvc",
+                            $"service={NodeStore.ServiceKey(service)} node={current.Name} clashDelay={delay}");
                     }
 
                     if (delay is null)

@@ -382,6 +382,17 @@ internal static class NodeHealth
             return false;
         }
 
+        // Только что подтверждённый рабочий сервер не засчитываем как провал:
+        // разовая заминка сразу после успеха не должна убирать его из счётчиков
+        // «через минуту». Если он действительно мёртв, следующий проход (через
+        // WorkingRetryMinutes) засчитает провал.
+        if (node.CheckedAtUtc is { } justChecked &&
+            DateTime.UtcNow - justChecked < TimeSpan.FromMinutes(NodeLimits.WorkingRetryMinutes))
+        {
+            node.TriedAtUtc = DateTime.UtcNow;
+            return false;
+        }
+
         // Рабочий сервер: результат последней удачной проверки сохраняем целиком.
         // Счётчик провалов только растёт; удаляем после RemoveAfterFailures провалов
         // подряд, но не раньше, чем с последнего успеха пройдёт WorkingDeadAfterMinutes:
@@ -1330,15 +1341,17 @@ internal static class MtProtoRetention
 /// </summary>
 internal static class MtProtoSchedule
 {
-    /// <summary>Как часто читаем каналы через RSS (реже — меньше фоновой нагрузки).
-    /// 15 → 60 минут (23.12.2026): сбор каналов реже, чтобы не будить сеть в фоне.</summary>
-    public const int CollectMinutes = 60;
+    /// <summary>Как часто читаем каналы через RSS. 31.12.2026: сбор 30 минут
+    /// (было 60), чтобы чаще появлялись свежие живые прокси.</summary>
+    public const int CollectMinutes = 30;
 
     /// <summary>Если рабочих прокси меньше пяти, каналы читаем чаще.</summary>
-    public const int CollectMinutesWhenFew = 30;
+    public const int CollectMinutesWhenFew = 15;
 
-    /// <summary>Рабочие прокси проверяем раз в час (было 15 минут) — меньше фоновых запросов.</summary>
-    public const int WorkingRecheckMinutes = 60;
+    /// <summary>Рабочие прокси перепроверяем каждые 10 минут (было 60, 31.12.2026):
+    /// старый «рабочий» прокси не должен висеть в списке часами. Партия 30,
+    /// максимум 100 прокси — все успевают перепровериться за ~35 минут.</summary>
+    public const int WorkingRecheckMinutes = 10;
 
     /// <summary>Нерабочие проверяем изредка — вдруг ожил.</summary>
     public const int DeadRecheckHours = 6;
@@ -1346,8 +1359,8 @@ internal static class MtProtoSchedule
     /// <summary>Только что упавший рабочий прокси перепроверяем быстро: возможно, была заминка.</summary>
     public const int QuickRecheckMinutes = 30;
 
-    /// <summary>Сколько рабочих прокси проверяем за один проход.</summary>
-    public const int WorkingBatch = 20;
+    /// <summary>Сколько рабочих прокси проверяем за один проход (было 20).</summary>
+    public const int WorkingBatch = 30;
 
     /// <summary>Сколько нерабочих прокси проверяем за один проход.</summary>
     public const int DeadBatch = 20;

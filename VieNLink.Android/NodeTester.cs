@@ -82,7 +82,9 @@ internal static class NodeTester
             ("YouTube", "https://redirector.googlevideo.com/generate_204"),
             ("Telegram", "https://t.me/"),
             ("Telegram", "https://web.telegram.org/"),
-            ("Discord", "https://discord.com/"),
+            // API-шлюз Discord: 200 и короткий JSON; страница discord.com/ тяжёлая
+            // и у части серверов через URLTest ложно не проходит.
+            ("Discord", "https://discord.com/api/v9/gateway"),
         };
         return urls.ToArray();
     }
@@ -771,7 +773,7 @@ internal static class NodeTester
                 // Это в разы ускоряет стартовую перепроверку и не выдумывает новых флагов.
                 // Для быстрой проверки перед подключением (onlyService) проверяем
                 // только нужный сервис — это в разы быстрее и точнее для кнопки.
-                var probes = SelectProbes(wasWorking, node, onlyService);
+                var probes = SelectProbes(wasWorking, node, onlyService, fullDomains);
 
                 async Task<(string Service, int? delay)[]> ProbeOnceAsync(int timeout) =>
                     await Task.WhenAll(probes.Select(async probe =>
@@ -1482,7 +1484,7 @@ internal static class NodeTester
     /// для быстрой проверки одного сервиса — только его адреса.
     /// </summary>
     private static (string Service, string Url)[] SelectProbes(
-        bool wasWorking, ProxyNode node, string? onlyService)
+        bool wasWorking, ProxyNode node, string? onlyService, bool fullDomains = false)
     {
         if (!string.IsNullOrWhiteSpace(onlyService))
         {
@@ -1495,10 +1497,11 @@ internal static class NodeTester
             }
         }
 
-        // Проверяем все службы у каждого сервера, включая уже отмеченные false.
-        // Раньше для рабочего сервера служба с false больше никогда не проверялась,
-        // и отметка «не открывает» оставалась навсегда, даже если Discord/YouTube
-        // через сервер уже работают (жалоба: «сервер открывает Discord, но не указано»).
+        // Все службы у каждого сервера, включая ранее отмеченные false: иначе
+        // Discord/YouTube, однажды не открывшийся, больше никогда не проверялся
+        // и сервер навсегда оставался «без Discord». Частоту перепроверки теперь
+        // ограничивает срок CheckedAtUtc (см. ProbeClient.RunBatchAsync), а не
+        // ежеминутный повтор того же свежего сервера.
         return ProbeUrls;
     }
 

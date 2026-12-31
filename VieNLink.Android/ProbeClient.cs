@@ -244,7 +244,6 @@ internal static class ProbeClient
         Func<ProxyNode, int>? sourceScore = null,
         bool workingOnly = false,
         bool manual = false,
-        bool allWorking = false,
         bool newOnly = false,
         bool fullDomains = true,
         string? onlyService = null)
@@ -304,7 +303,11 @@ internal static class ProbeClient
                 .DistinctBy(node => node.Tag, StringComparer.OrdinalIgnoreCase)
                 .Where(node => workingOnly
                     ? node.Status == NodeStatus.Working &&
-                      (allWorking || node.CheckedAtUtc is null || node.CheckedAtUtc < workingCutoff) &&
+                      // Не перепроверяем только что подтверждённые рабочие: иначе при
+                      // очереди устаревших (следующая партия через минуту) один и тот же
+                      // свежий сервер тестировался каждый такт и «исчезал» через минуту
+                      // после появления (жалоба 31.12.2026). Свежие — только по сроку.
+                      (node.CheckedAtUtc is null || node.CheckedAtUtc < workingCutoff) &&
                       RetryAllowed(node)
                     : newOnly
                         // Такт поиска новых серверов: рабочих не берём — они

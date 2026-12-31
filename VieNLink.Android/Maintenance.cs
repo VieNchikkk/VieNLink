@@ -512,8 +512,7 @@ internal static class Maintenance
             var recheck = await ProbeClient.RunBatchAsync(
                     ProbeProfile.RecheckBatch,
                     cancellationToken,
-                    workingOnly: true,
-                    allWorking: true)
+                    workingOnly: true)
                 .ConfigureAwait(false);
             if (recheck.Tested > 0)
             {

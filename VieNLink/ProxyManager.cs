@@ -26,7 +26,7 @@ internal sealed class ProxyManager : IAsyncDisposable
 
     public const string TelegramTestUrl = "https://t.me/";
 
-    public const string DiscordTestUrl = "https://discord.com/";
+    public const string DiscordTestUrl = "https://discord.com/api/v9/gateway";
 
     /// <summary>
     /// Telegram живёт на нескольких доменах: мессенджер, веб-версия и сайт. Сервер получает
@@ -289,15 +289,23 @@ internal sealed class ProxyManager : IAsyncDisposable
                 // а под нагрузкой сети ответ приходит медленнее.
                 var probeTimeout = wasWorking ? Math.Max(timeoutMs, 4500) : timeoutMs;
 
-                // Все службы проверяем у каждого сервера, включая ранее отмеченные false:
-                // раньше служба с false у рабочего сервера пропускалась навсегда, и
-                // отметка «не открывает» оставалась, даже если Discord/YouTube уже работают.
-                // Четыре направления идут параллельно; Telegram пробуем по нескольким
-                // доменам — хватает первого ответившего.
+                // Все службы проверяем всегда: иначе служба, однажды отмеченная false,
+                // у рабочего сервера уже никогда не проверялась заново (Discord/YouTube
+                // работают, а значка/счётчика нет). Частоту ограничивает срок проверки.
+                var checkYoutube = true;
+                var checkTelegram = true;
+                var checkDiscord = true;
+
                 var universalTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, UniversalTestUrl);
-                var youtubeTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, youtubeTarget);
-                var telegramTask = TestAnyDelayAsync(api, node.Tag, telegramTargets, probeTimeout, cancellationToken);
-                var discordTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, DiscordTestUrl);
+                var youtubeTask = checkYoutube
+                    ? api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, youtubeTarget)
+                    : Task.FromResult<int?>(null);
+                var telegramTask = checkTelegram
+                    ? TestAnyDelayAsync(api, node.Tag, telegramTargets, probeTimeout, cancellationToken)
+                    : Task.FromResult<int?>(null);
+                var discordTask = checkDiscord
+                    ? api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, DiscordTestUrl)
+                    : Task.FromResult<int?>(null);
                 await Task.WhenAll(universalTask, youtubeTask, telegramTask, discordTask);
                 var universalDelay = await universalTask;
                 var youtubeDelay = await youtubeTask;
@@ -323,9 +331,15 @@ internal sealed class ProxyManager : IAsyncDisposable
                     {
                         var retryTimeout = Math.Max(probeTimeout, 5000);
                         universalTask = api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, UniversalTestUrl);
-                        youtubeTask = api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, youtubeTarget);
-                        telegramTask = TestAnyDelayAsync(api, node.Tag, telegramTargets, retryTimeout, cancellationToken);
-                        discordTask = api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, DiscordTestUrl);
+                        youtubeTask = checkYoutube
+                            ? api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, youtubeTarget)
+                            : Task.FromResult<int?>(null);
+                        telegramTask = checkTelegram
+                            ? TestAnyDelayAsync(api, node.Tag, telegramTargets, retryTimeout, cancellationToken)
+                            : Task.FromResult<int?>(null);
+                        discordTask = checkDiscord
+                            ? api.TestDelayAsync(node.Tag, retryTimeout, cancellationToken, DiscordTestUrl)
+                            : Task.FromResult<int?>(null);
                         await Task.WhenAll(universalTask, youtubeTask, telegramTask, discordTask);
                         universalDelay = await universalTask;
                         youtubeDelay = await youtubeTask;
@@ -372,12 +386,23 @@ internal sealed class ProxyManager : IAsyncDisposable
                 else
                 {
                     node.UniversalOk = universalDelay is not null;
-                    node.YoutubeOk = youtubeDelay is not null;
-                    node.YoutubeDelayMs = youtubeDelay;
-                    node.TelegramOk = telegramDelay is not null;
-                    node.TelegramDelayMs = telegramDelay;
-                    node.DiscordOk = discordDelay is not null;
-                    node.DiscordDelayMs = discordDelay;
+                    if (checkYoutube)
+                    {
+                        node.YoutubeOk = youtubeDelay is not null;
+                        node.YoutubeDelayMs = youtubeDelay;
+                    }
+
+                    if (checkTelegram)
+                    {
+                        node.TelegramOk = telegramDelay is not null;
+                        node.TelegramDelayMs = telegramDelay;
+                    }
+
+                    if (checkDiscord)
+                    {
+                        node.DiscordOk = discordDelay is not null;
+                        node.DiscordDelayMs = discordDelay;
+                    }
 
                     node.CheckedAtUtc = DateTime.UtcNow;
 

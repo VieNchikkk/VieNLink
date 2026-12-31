@@ -251,8 +251,7 @@ internal static class ProbeScheduler
                         .RunBatchAsync(
                             RecheckBatch,
                             CancellationToken.None,
-                            workingOnly: true,
-                            allWorking: true)
+                            workingOnly: true)
                         .ConfigureAwait(false);
                     if (recheck.Tested > 0)
                     {
