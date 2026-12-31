@@ -869,23 +869,11 @@ public sealed partial class MainActivity : BaseActivity
         workingChip.ContentDescription = "Проверить рабочие серверы";
         workingChip.Click += (_, _) =>
         {
-            // Оборот значка обновления при нажатии (масштаб делает Touch ниже).
+            // Оборот значка обновления при нажатии. Обработчик Touch не ставим:
+            // на некоторых прошивках (RMX5120/ColorOS) он гасил Click, и кнопка
+            // «Проверить» вообще не реагировала. Нажатие показывает PressableGradient.
             _workingRefreshIcon?.Animate().RotationBy(360f).SetDuration(550).Start();
             _ = RecheckWorkingServersAsync();
-        };
-        workingChip.Touch += (_, e) =>
-        {
-            if (e.Event?.ActionMasked == MotionEventActions.Down)
-            {
-                workingChip.Animate().ScaleX(0.95f).ScaleY(0.95f).SetDuration(70).Start();
-            }
-            else if (e.Event?.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)
-            {
-                workingChip.Animate().ScaleX(1f).ScaleY(1f).SetDuration(140).Start();
-            }
-
-            // Не перехватываем событие: обычный Click должен сработать.
-            e.Handled = false;
         };
         if (Ui.IsTelevision)
         {
