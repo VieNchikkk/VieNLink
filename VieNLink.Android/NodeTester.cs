@@ -1478,8 +1478,8 @@ internal static class NodeTester
         };
 
     /// <summary>
-    /// Набор проверочных адресов: для рабочего сервера — универсальный доступ и уже
-    /// отмеченные службы; для быстрой проверки одного сервиса — только его адреса.
+    /// Набор проверочных адресов: все доступные службы (у телевизора — Zona/YouTube);
+    /// для быстрой проверки одного сервиса — только его адреса.
     /// </summary>
     private static (string Service, string Url)[] SelectProbes(
         bool wasWorking, ProxyNode node, string? onlyService)
@@ -1495,14 +1495,11 @@ internal static class NodeTester
             }
         }
 
-        var probes = wasWorking
-            ? ProbeUrls.Where(probe =>
-                probe.Service == "Cloudflare" ||
-                (probe.Service == "YouTube" && node.YoutubeOk != false) ||
-                (probe.Service == "Telegram" && node.TelegramOk != false) ||
-                (probe.Service == "Discord" && node.DiscordOk != false)).ToArray()
-            : ProbeUrls;
-        return probes.Length == 0 ? ProbeUrls : probes;
+        // Проверяем все службы у каждого сервера, включая уже отмеченные false.
+        // Раньше для рабочего сервера служба с false больше никогда не проверялась,
+        // и отметка «не открывает» оставалась навсегда, даже если Discord/YouTube
+        // через сервер уже работают (жалоба: «сервер открывает Discord, но не указано»).
+        return ProbeUrls;
     }
 
     /// <summary>Записывает результат проверки одного сервиса, не трогая остальные.</summary>

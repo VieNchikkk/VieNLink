@@ -988,19 +988,16 @@ public sealed class TunnelService : VpnService
     private static int _healthRequested;
 
     /// <summary>
-    /// Проверяет через туннель те службы выбранного сервера, которые ещё не отмечены,
-    /// и дописывает подтверждённые (только true — ранее проверенные не стираем).
-    /// Работает в фоне после подтверждения подключения и не чаще раза в 10 минут
-    /// на сервер; при выборочной маршрутизации сайтов не применяется (там успех
-    /// запроса не доказывает, что он шёл через сервер).
+    /// Проверяет через выбранный сервер те службы, которые ещё не отмечены, и
+    /// дописывает подтверждённые (только true — ранее проверенные не стираем).
+    /// Проверка идёт через Clash API именно этим исходящим (тот же путь, что у
+    /// health-check и зонда), поэтому не зависит от маршрутизации сайтов и
+    /// смешанного порта; карточка «СЕРВЕР ОТКРЫВАЕТ» показывает Discord, если
+    /// он через сервер реально открывается. Работает в фоне после подтверждения
+    /// подключения, не чаще раза в 10 минут на сервер.
     /// </summary>
     private static async Task RefreshSelectedServiceBadgesAsync(ProxyNode selected)
     {
-        if (SettingsStore.Current.SiteRouteMode != SiteRouteMode.All)
-        {
-            return;
-        }
-
         if (!await _serviceBadgeGate.WaitAsync(0).ConfigureAwait(false))
         {
             return;
@@ -1020,76 +1017,136 @@ public sealed class TunnelService : VpnService
                 return;
             }
 
+            // Узел перечитываем из магазина: за время работы :probe/слияния мог
+            // появиться новый экземпляр с тем же Id, и правка старого объекта
+            // осталась бы на экране невидимой (жалоба: Discord работает, а значка нет).
+            var node = NodeStore.Selected;
+            if (node is null || !node.Id.Equals(selected.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             var missing = new List<NodeStore.QuickService>();
-            if (selected.YoutubeOk != true)
+            if (node.YoutubeOk != true)
             {
                 missing.Add(NodeStore.QuickService.YouTube);
             }
 
-            if (selected.TelegramOk != true)
+            if (node.TelegramOk != true && !DeviceProfile.IsTelevision)
             {
                 missing.Add(NodeStore.QuickService.Telegram);
             }
 
-            if (selected.DiscordOk != true)
+            if (node.DiscordOk != true && !DeviceProfile.IsTelevision)
             {
                 missing.Add(NodeStore.QuickService.Discord);
             }
 
-            if (selected.UniversalOk != true)
+            if (node.UniversalOk != true)
             {
                 missing.Add(NodeStore.QuickService.Universal);
             }
 
             if (missing.Count == 0)
             {
-                _serviceBadgesNodeId = selected.Id;
+                _serviceBadgesNodeId = node.Id;
                 _serviceBadgesCheckedAtUtc = now;
                 return;
             }
 
-            var changed = false;
-            foreach (var service in missing)
+            var urlsByService = new Dictionary<NodeStore.QuickService, string[]>
             {
-                if (NodeStore.Selected?.Id != selected.Id || State != TunnelState.Running ||
-                    _testTunnel || !CoreRuntime.IsRunning)
+                [NodeStore.QuickService.YouTube] = new[]
                 {
-                    return;
-                }
-
-                var ok = await NetworkProbe.HasServiceTrafficAsync(service, CancellationToken.None)
-                    .ConfigureAwait(false);
-                if (!ok)
+                    "https://www.youtube.com/",
+                    "https://redirector.googlevideo.com/generate_204",
+                },
+                [NodeStore.QuickService.Telegram] = new[]
                 {
-                    continue;
-                }
-
-                switch (service)
+                    "https://t.me/",
+                    "https://web.telegram.org/",
+                },
+                [NodeStore.QuickService.Discord] = new[]
                 {
-                    case NodeStore.QuickService.YouTube:
-                        selected.YoutubeOk = true;
-                        break;
-                    case NodeStore.QuickService.Telegram:
-                        selected.TelegramOk = true;
-                        break;
-                    case NodeStore.QuickService.Discord:
-                        selected.DiscordOk = true;
-                        break;
-                    case NodeStore.QuickService.Universal:
-                        selected.UniversalOk = true;
-                        break;
-                }
+                    "https://discord.com/",
+                },
+                [NodeStore.QuickService.Universal] = new[]
+                {
+                    "https://cp.cloudflare.com/generate_204",
+                },
+            };
 
-                changed = true;
-                AppLog.Write("health",
-                    $"«{NodeDisplay.Name(selected)}»: подтверждена служба " +
-                    $"{NodeStore.ServiceKey(service)} по реальному трафику");
+            var changed = false;
+            using (var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret))
+            {
+                foreach (var service in missing)
+                {
+                    var current = NodeStore.Selected;
+                    if (current is null ||
+                        !current.Id.Equals(selected.Id, StringComparison.OrdinalIgnoreCase) ||
+                        State != TunnelState.Running || _testTunnel || !CoreRuntime.IsRunning)
+                    {
+                        return;
+                    }
+
+                    if (!urlsByService.TryGetValue(service, out var urls))
+                    {
+                        continue;
+                    }
+
+                    int? delay = null;
+                    foreach (var url in urls)
+                    {
+                        delay = await api.TestDelayAsync(current.Tag, 5000, CancellationToken.None, url)
+                            .ConfigureAwait(false);
+                        if (delay is not null)
+                        {
+                            break;
+                        }
+                    }
+
+                    if (delay is null)
+                    {
+                        continue;
+                    }
+
+                    switch (service)
+                    {
+                        case NodeStore.QuickService.YouTube:
+                            current.YoutubeOk = true;
+                            current.YoutubeDelayMs ??= delay;
+                            break;
+                        case NodeStore.QuickService.Telegram:
+                            current.TelegramOk = true;
+                            current.TelegramDelayMs ??= delay;
+                            break;
+                        case NodeStore.QuickService.Discord:
+                            current.DiscordOk = true;
+                            current.DiscordDelayMs ??= delay;
+                            break;
+                        case NodeStore.QuickService.Universal:
+                            current.UniversalOk = true;
+                            current.DelayMs ??= delay;
+                            break;
+                    }
+
+                    changed = true;
+                    AppLog.Write("health",
+                        $"«{NodeDisplay.Name(current)}»: подтверждена служба " +
+                        $"{NodeStore.ServiceKey(service)} через выбранный исходящий ({delay} мс)");
+                }
             }
 
             _serviceBadgesNodeId = selected.Id;
-            _serviceBadgesCheckedAtUtc = DateTime.UtcNow;
+            // Если что-то подтвердилось — не чаще раза в 10 минут на сервер;
+            // если ничего не добавилось, повторим через минуту (сервер мог быть
+            // занят/не ответил в этот момент, а служба уже работает).
+            _serviceBadgesCheckedAtUtc = changed
+                ? DateTime.UtcNow
+                : DateTime.UtcNow.AddMinutes(-9);
             if (changed)
             {
+                NodeStore.InvalidateCountsNow();
                 NodeStore.SaveNodes();
             }
         }
