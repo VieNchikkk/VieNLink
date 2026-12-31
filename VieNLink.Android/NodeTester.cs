@@ -101,7 +101,12 @@ internal static class NodeTester
             .Select(domain => (domain,
                 domain == "googlevideo.com"
                     ? "https://redirector.googlevideo.com/generate_204"
-                    : "https://" + domain + "/"))
+                    : domain == "discord.com"
+                        // Тот же зонд Discord, что и у службы: корень discord.com
+                        // тяжёлый и у части серверов ложно не проходит, из-за чего
+                        // открытый Discord не попадал в число открытых доменов.
+                        ? "https://discord.com/api/v9/gateway"
+                        : "https://" + domain + "/"))
             .ToArray();
 
     /// <summary>Результат одного раунда подтверждения: задержки всех проверенных адресов.
@@ -330,10 +335,7 @@ internal static class NodeTester
                     var nodeToken = nodeLimit.Token;
                     var probeTimeout = wasWorking ? Math.Max(TimeoutMs, WorkingTimeoutMs) : TimeoutMs;
 
-                    // Рабочему серверу незачем заново перебирать службы, которых у него
-                    // и не было: подтверждаем универсальный доступ и уже отмеченные
-                    // службы. Это в разы ускоряет стартовую перепроверку.
-                    var probes = SelectProbes(wasWorking, node, onlyService: null);
+                    var probes = SelectProbes(onlyService: null);
 
                     async Task<(string Service, int? delay)[]> ProbeOnceAsync(int timeout) =>
                         await Task.WhenAll(probes.Select(async probe =>
@@ -487,7 +489,7 @@ internal static class NodeTester
                             Interlocked.Increment(ref telegram);
                         }
 
-                        if (Opened(results, "Discord"))
+                        if (node.DiscordOk == true)
                         {
                             Interlocked.Increment(ref discord);
                         }
@@ -768,12 +770,11 @@ internal static class NodeTester
                 // Рабочему серверу — больше времени на ответ; остальным хватает базового.
                 var probeTimeout = wasWorking ? Math.Max(timeoutMs, WorkingTimeoutMs) : timeoutMs;
 
-                // Рабочему серверу незачем заново перебирать службы, которых у него и не было:
-                // подтверждаем универсальный доступ и те службы, что у него уже отмечены.
-                // Это в разы ускоряет стартовую перепроверку и не выдумывает новых флагов.
-                // Для быстрой проверки перед подключением (onlyService) проверяем
-                // только нужный сервис — это в разы быстрее и точнее для кнопки.
-                var probes = SelectProbes(wasWorking, node, onlyService, fullDomains);
+                // Проверяем все службы у каждого сервера (кроме быстрой проверки
+                // одного сервиса onlyService): служба, однажды отмеченная false,
+                // иначе больше никогда не проверялась бы у рабочего сервера, и
+                // карточка/счётчики показывали бы меньше сервисов, чем он открывает.
+                var probes = SelectProbes(onlyService);
 
                 async Task<(string Service, int? delay)[]> ProbeOnceAsync(int timeout) =>
                     await Task.WhenAll(probes.Select(async probe =>
@@ -906,7 +907,7 @@ internal static class NodeTester
                         Interlocked.Increment(ref telegram);
                     }
 
-                    if (Opened(results, "Discord"))
+                    if (node.DiscordOk == true)
                     {
                         Interlocked.Increment(ref discord);
                     }
@@ -1386,6 +1387,8 @@ internal static class NodeTester
     /// таймаут на попытку, а не пять подряд. Список тот же, что и в партии (и как на ПК):
     /// рабочий сервер, который после партии открыл только Telegram/Discord, не должен
     /// считаться мёртвым из-за того, что Cloudflare/YouTube в этот момент не ответили.
+    /// На ТВ берутся только его адреса (Zona/YouTube) — иначе подтверждение через
+    /// cp.cloudflare.com/Telegram/Discord ставило бы отметки, которых на ТВ нет.
     /// </summary>
     private static async Task<ConfirmResult> ConfirmOnceAsync(
         ClashApiClient api,
@@ -1394,71 +1397,27 @@ internal static class NodeTester
         CancellationToken cancellationToken,
         string? onlyService = null)
     {
-        var tasks = new List<Task<int?>>();
-        Task<int?>? cloudflareTask = null;
-        Task<int?>? youtubeTask = null;
-        var telegramTasks = new List<Task<int?>>();
-        Task<int?>? discordTask = null;
-
-        if (WantsService("Cloudflare", onlyService))
-        {
-            cloudflareTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken,
-                "https://cp.cloudflare.com/generate_204");
-            tasks.Add(cloudflareTask);
-        }
-
-        if (WantsService("YouTube", onlyService))
-        {
-            youtubeTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken,
-                "https://www.youtube.com/");
-            tasks.Add(youtubeTask);
-        }
-
-        if (WantsService("Telegram", onlyService))
-        {
-            telegramTasks.Add(api.TestDelayAsync(tag, timeoutMs, cancellationToken,
-                "https://t.me/"));
-            telegramTasks.Add(api.TestDelayAsync(tag, timeoutMs, cancellationToken,
-                "https://web.telegram.org/"));
-            tasks.AddRange(telegramTasks);
-        }
-
-        if (WantsService("Discord", onlyService))
-        {
-            // Тот же зонд, что и в основной партии (BuildProbeUrls): страница discord.com/
-            // тяжёлая и у части серверов ложно не проходит, из-за чего подтверждение
-            // засчитывало провал Discord у живого сервера.
-            discordTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken,
-                "https://discord.com/api/v9/gateway");
-            tasks.Add(discordTask);
-        }
-
-        if (tasks.Count == 0)
+        var probes = ProbeUrls
+            .Where(probe => WantsService(probe.Service, onlyService))
+            .ToArray();
+        if (probes.Length == 0)
         {
             return default;
         }
 
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        var results = await Task.WhenAll(probes.Select(async probe =>
+        {
+            var delay = await api.TestDelayAsync(tag, timeoutMs, cancellationToken, probe.Url)
+                .ConfigureAwait(false);
+            return (probe.Service, delay);
+        })).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
-        int? telegramDelay = null;
-        if (telegramTasks.Count > 0)
-        {
-            var delays = telegramTasks.Select(task => task.Result)
-                .Where(delay => delay is not null)
-                .Select(delay => delay!.Value)
-                .ToList();
-            if (delays.Count > 0)
-            {
-                telegramDelay = delays.Min();
-            }
-        }
-
         return new ConfirmResult(
-            cloudflareTask?.Result,
-            youtubeTask?.Result,
-            telegramDelay,
-            discordTask?.Result);
+            BestDelay(results, "Cloudflare"),
+            BestDelay(results, "YouTube"),
+            BestDelay(results, "Telegram"),
+            BestDelay(results, "Discord"));
     }
 
     /// <summary>Проверять ли этот вид адресов при быстрой проверке одного сервиса.</summary>
@@ -1485,9 +1444,12 @@ internal static class NodeTester
     /// <summary>
     /// Набор проверочных адресов: все доступные службы (у телевизора — Zona/YouTube);
     /// для быстрой проверки одного сервиса — только его адреса.
+    /// Рабочему серверу проверяем все службы, включая ранее отмеченные false:
+    /// иначе ложный провал (или быстрая проверка перед подключением) навсегда
+    /// оставлял бы сервис неотмеченным, хотя сервер его реально открывает.
+    /// <c>fullDomains</c> управляет только подсчётом 18 доменов, а не набором служб.
     /// </summary>
-    private static (string Service, string Url)[] SelectProbes(
-        bool wasWorking, ProxyNode node, string? onlyService, bool fullDomains = false)
+    private static (string Service, string Url)[] SelectProbes(string? onlyService)
     {
         if (!string.IsNullOrWhiteSpace(onlyService))
         {
@@ -1500,22 +1462,7 @@ internal static class NodeTester
             }
         }
 
-        // Новый сервер и полная проверка — все службы. Фоновая перепроверка
-        // рабочего — только Cloudflare и уже отмеченные службы: шесть параллельных
-        // запросов на каждый бесплатный сервер перегружали его, и рабочий падал
-        // в провал сразу после появления. Ложный Discord у выбранного сервера
-        // исправляет TunnelService по реальному трафику.
-        if (!wasWorking || fullDomains)
-        {
-            return ProbeUrls;
-        }
-
-        var probes = ProbeUrls.Where(probe =>
-            probe.Service == "Cloudflare" ||
-            (probe.Service == "YouTube" && node.YoutubeOk != false) ||
-            (probe.Service == "Telegram" && node.TelegramOk != false) ||
-            (probe.Service == "Discord" && node.DiscordOk != false)).ToArray();
-        return probes.Length == 0 ? ProbeUrls : probes;
+        return ProbeUrls;
     }
 
     /// <summary>Записывает результат проверки одного сервиса, не трогая остальные.</summary>

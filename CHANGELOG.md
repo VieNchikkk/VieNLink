@@ -1,5 +1,34 @@
 ﻿# История изменений
 
+## 1.4.96 — Windows и Android, 31.12.2026
+
+- **Иконка Android снова как на ПК; серверы правильно распределяются по сервисам.**
+  - Иконка: удалена адаптивная иконка из 1.4.92 (`mipmap-anydpi-v26/ic_launcher.xml`,
+    векторные `ic_launcher_foreground`/`ic_launcher_background`/`ic_launcher_monochrome`) —
+    она рисовала «WL» вместо «VL» и отличалась от ПК. На Android снова используется прежняя
+    PNG-иконка из `mipmap-*` — та же, что на ПК: тёмный скруглённый квадрат, тонкая рамка,
+    знак VL с вертикальным градиентом. Шапка и «О программе» снова показывают
+    `@mipmap/ic_launcher`.
+  - Android (`NodeTester.SelectProbes`): рабочему серверу снова проверяются все службы,
+    включая ранее отмеченные `false`. С 1.4.85 фон проверял только Cloudflare и уже
+    отмеченные службы, и служба, однажды получившая `false` (ложный таймаут или быстрая
+    проверка перед подключением), больше никогда не проверялась — сервер реально открывал
+    её, а счётчики/карточка «СЕРВЕР ОТКРЫВАЕТ»/кнопки сервисов показывали меньше.
+    `fullDomains` теперь управляет только подсчётом 18 доменов, а не набором служб.
+  - ПК (`ProxyManager.TestWithApiAsync`): `checkYoutube`/`checkTelegram`/`checkDiscord`
+    всегда проверяются (та же причина). `ProbeBlockedDomainsAsync` больше не перезаписывает
+    `DiscordOk`/`DiscordDelayMs` по корню `discord.com` — флаг Discord ставится в общей
+    проверке по API-шлюзу `discord.com/api/v9/gateway`, и этот же шлюз используется при
+    переборе доменов. Android `NodeTester.BuildFullProbes` — так же для `discord.com`.
+  - Android: `ConfirmOnceAsync` берёт адреса из `ProbeUrls` (на ТВ — только Zona/YouTube,
+    раньше подтверждение жёстко проверяло Cloudflare/Telegram/Discord); сводка партии
+    считает Discord по флагу `DiscordOk`, а не по текущему зонду; health-check Discord
+    сначала пробует API-шлюз, затем корень. `TunnelService.RefreshSelectedServiceBadgesAsync`
+    на ТВ для «Универсального» (Zona) проверяет адреса Zona, а не Cloudflare.
+- Проверки: SelfTest `parsers`, `checkconfigs` — «ИТОГ: всё в порядке»; `statuslogic` —
+  после повтора (две сетевые проверки gstatic/google зависят от внешней сети); Windows и
+  Android — 0 ошибок. `versionCode` 10541.
+
 ## 1.4.95 — Windows и Android, 31.12.2026
 
 - **Серверы больше не удаляются и не прячутся после провала; проверка в TUN-обходе снова

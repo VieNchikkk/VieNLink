@@ -3,6 +3,26 @@
 Обновлено: 31.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.96 (31.12.2026): иконка Android снова как на ПК; серверы правильно распределяются
+  по сервисам.** Иконка: удалена адаптивная иконка из 1.4.92 (`mipmap-anydpi-v26/ic_launcher.xml`,
+  `drawable/ic_launcher_foreground.xml`, `ic_launcher_background.xml`, `ic_launcher_monochrome.xml`) —
+  вектор рисовал «WL» вместо «VL»; на Android снова прежняя PNG-иконка из `mipmap-*`
+  (как на ПК: тёмный скруглённый квадрат, рамка, знак VL с градиентом), шапка и «О программе» —
+  `@mipmap/ic_launcher`. Сервисы: с 1.4.85 `NodeTester.SelectProbes` (Android) и
+  `ProxyManager` (ПК) проверяли рабочему серверу только Cloudflare и уже отмеченные службы,
+  поэтому служба с `false` (ложный таймаут/быстрая проверка перед подключением) больше
+  никогда не проверялась — сервер открывал больше сервисов, чем показывали счётчики,
+  кнопки и карточка «СЕРВЕР ОТКРЫВАЕТ». Теперь Android `SelectProbes` снова проверяет все
+  службы (кроме `onlyService`), `fullDomains` управляет только 18 доменами; ПК
+  `ProxyManager.TestWithApiAsync` — `checkYoutube/checkTelegram/checkDiscord = true`.
+  Android `ConfirmOnceAsync` использует `ProbeUrls` (на ТВ — только Zona/YouTube, без
+  Cloudflare/Telegram/Discord); сводка партии считает Discord по `node.DiscordOk`; health
+  Discord сначала пробует `discord.com/api/v9/gateway`; `TunnelService` на ТВ для
+  «Универсального» (Zona) проверяет адреса Zona. ПК `ProbeBlockedDomainsAsync` больше не
+  перезаписывает `DiscordOk` и проверяет `discord.com` через API-шлюз; Android
+  `BuildFullProbes` — так же. SelfTest `parsers`, `checkconfigs` — «ИТОГ: всё в порядке»,
+  `statuslogic` — после повтора (2 сетевых теста gstatic/google); Windows/Android — 0 ошибок.
+  Версия 1.4.96 / 10541.
 - **1.4.95 (31.12.2026): серверы не удаляются при провале, скрытые возвращаются, TUN-проверка
   снова работает.** `NodeHealth.RegisterFailure` не ставит `Dead` (ни рабочим после 5, ни
   непроверенным) — запись остаётся в списке с `FailCount` и перепроверяется; в счётчиках

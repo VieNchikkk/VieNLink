@@ -156,6 +156,7 @@ internal static partial class ProbeClient
         return await RunAsync(candidates, cancellationToken, progress,
                 // Перепроверка рабочих не считает 18 доменов; фоновый поиск при
                 // выключенном экране тоже обходится базовыми адресами сервисов.
+                // Набор служб (SelectProbes) от этого не зависит — проверяются все.
                 fullDomains: fullDomains && !workingOnly,
                 onlyService: onlyService)
             .ConfigureAwait(false);

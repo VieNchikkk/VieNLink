@@ -289,11 +289,13 @@ internal sealed class ProxyManager : IAsyncDisposable
                 // а под нагрузкой сети ответ приходит медленнее.
                 var probeTimeout = wasWorking ? Math.Max(timeoutMs, 4500) : timeoutMs;
 
-                // Лёгкая перепроверка: Cloudflare и только уже отмеченные службы.
-                // Все службы сразу перегружали слабые серверы и давали ложный провал.
-                var checkYoutube = !wasWorking || node.YoutubeOk != false;
-                var checkTelegram = !wasWorking || node.TelegramOk != false;
-                var checkDiscord = !wasWorking || node.DiscordOk != false;
+                // Все службы проверяем всегда, включая ранее отмеченные false:
+                // иначе служба, однажды не открывшаяся (ложный таймаут или быстрая
+                // проверка), у рабочего сервера больше никогда не проверялась бы,
+                // и значки/счётчики показывали бы меньше сервисов, чем он открывает.
+                var checkYoutube = true;
+                var checkTelegram = true;
+                var checkDiscord = true;
 
                 var universalTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, UniversalTestUrl);
                 var youtubeTask = checkYoutube
@@ -423,12 +425,14 @@ internal sealed class ProxyManager : IAsyncDisposable
                                       DateTime.UtcNow - previousCheckedAt.Value > TimeSpan.FromMinutes(30);
                         if (recount)
                         {
-                            var (openDomains, blockedDiscordOk, blockedDiscordDelay, googlevideoOk, googlevideoDelay) =
+                            // DiscordOk уже выставлен в общей проверке по тому же
+                            // зонду (DiscordTestUrl); повторно перезаписывать его
+                            // результатом перебора доменов нельзя — иначе ложный
+                            // таймаут корня discord.com стирал отметку Discord.
+                            var (openDomains, googlevideoOk, googlevideoDelay) =
                                 await ProbeBlockedDomainsAsync(
                                     api, node.Tag, timeoutMs, cancellationToken).ConfigureAwait(false);
                             node.OpenDomains = openDomains;
-                            node.DiscordOk = blockedDiscordOk;
-                            node.DiscordDelayMs = blockedDiscordDelay;
                             node.GooglevideoOk = googlevideoOk;
                             node.GooglevideoDelayMs = googlevideoDelay;
                             RaiseMax(ref bestDomains, openDomains);
@@ -804,10 +808,11 @@ internal sealed class ProxyManager : IAsyncDisposable
 
     /// <summary>
     /// Сколько заблокированных доменов открывает сервер. Универсальный адрес (Cloudflare)
-    /// проверяется отдельно в основной партии — здесь только счётчик доменов и Discord.
+    /// проверяется отдельно в основной партии — здесь только счётчик доменов и видео-CDN.
+    /// Флаг Discord выставляется в общей проверке (DiscordTestUrl) и здесь не трогается.
     /// </summary>
-    private static async Task<(int OpenDomains, bool DiscordOk, int? DiscordDelayMs,
-        bool GooglevideoOk, int? GooglevideoDelayMs)> ProbeBlockedDomainsAsync(
+    private static async Task<(int OpenDomains, bool GooglevideoOk, int? GooglevideoDelayMs)>
+        ProbeBlockedDomainsAsync(
         ClashApiClient api,
         string tag,
         int timeoutMs,
@@ -878,15 +883,18 @@ internal sealed class ProxyManager : IAsyncDisposable
             }
         }
 
-        return (open, discordDelay is not null, discordDelay,
-            googlevideoDelay is not null, googlevideoDelay);
+        return (open, googlevideoDelay is not null, googlevideoDelay);
     }
 
-    /// <summary>Рабочий URL для проверки домена: у googlevideo.com — адрес видео-CDN.</summary>
+    /// <summary>Рабочий URL для проверки домена: у googlevideo.com — адрес видео-CDN,
+    /// у discord.com — тот же API-шлюз, что и у службы Discord (корень тяжёлый и
+    /// у части серверов ложно не проходит).</summary>
     private static string ProbeUrlForDomain(string domain) =>
         string.Equals(domain, "googlevideo.com", StringComparison.OrdinalIgnoreCase)
             ? "https://redirector.googlevideo.com/generate_204"
-            : "https://" + domain + "/";
+            : string.Equals(domain, "discord.com", StringComparison.OrdinalIgnoreCase)
+                ? DiscordTestUrl
+                : "https://" + domain + "/";
 
     /// <summary>Атомарно поднимает максимум: нужно для прогресса по потокам.</summary>
     private static void RaiseMax(ref int target, int value)

@@ -271,10 +271,18 @@ public sealed partial class TunnelService : VpnService
                     "https://discord.com/api/v9/gateway",
                     "https://discord.com/",
                 },
-                [NodeStore.QuickService.Universal] = new[]
-                {
-                    "https://cp.cloudflare.com/generate_204",
-                },
+                // На ТВ «универсальный» — это Zona: проверяем её адреса, а не
+                // Cloudflare, иначе значок Zona ставился бы серверу без Zona.
+                [NodeStore.QuickService.Universal] = DeviceProfile.IsTelevision
+                    ? new[]
+                    {
+                        "https://az1.zona.pub/",
+                        "https://sync.zonasearch.com/",
+                    }
+                    : new[]
+                    {
+                        "https://cp.cloudflare.com/generate_204",
+                    },
             };
 
             var changed = false;
@@ -303,8 +311,12 @@ public sealed partial class TunnelService : VpnService
                     // служба через сервер реально работает (жалоба: Discord работает,
                     // а значка нет).
                     int? delay = null;
-                    var trafficOk = await NetworkProbe.HasServiceTrafficAsync(service, CancellationToken.None)
-                        .ConfigureAwait(false);
+                    // На ТВ «универсальный» — Zona (маленькие страницы az1/sync),
+                    // смешанный трафик для него не показателен: проверяем Clash API.
+                    var trafficOk = !(DeviceProfile.IsTelevision &&
+                                      service == NodeStore.QuickService.Universal) &&
+                                   await NetworkProbe.HasServiceTrafficAsync(service, CancellationToken.None)
+                                       .ConfigureAwait(false);
                     Android.Util.Log.Info("VieNLinkSvc",
                         $"service={NodeStore.ServiceKey(service)} node={current.Name} mixedTraffic={trafficOk}");
                     if (trafficOk)
@@ -514,6 +526,10 @@ public sealed partial class TunnelService : VpnService
                     },
                     NodeStore.QuickService.Discord => new[]
                     {
+                        // Тот же зонд API-шлюза, что у проверки/подтверждения:
+                        // корень discord.com тяжёлый и у части серверов ложно
+                        // не проходит, а Discord при этом работает.
+                        "https://discord.com/api/v9/gateway",
                         "https://discord.com/",
                     },
                     _ => new[]
