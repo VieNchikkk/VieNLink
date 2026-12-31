@@ -38,16 +38,25 @@
   состояние: Running», скорость замерилась; тестовый пакет и APK удалены. Проверки:
   Windows Release/Browser/Core/SelfTest — 0/0; Android Debug/Release — 0/0; Android
   Debug `-p:AndroidJavaPlatform=false` — 0/0; SelfTest `statuslogic`, `parsers`,
-  `autoconnect` — «ИТОГ: всё в порядке». Версия `1.4.90` / `versionCode 10535`.
+  `autoconnect` — «ИТОГ: всё в порядке». Версия `1.4.90` / `versionCode` 10535.
   Стабильная версия **1.4.89** защищена от удаления: релизы на GitHub помечены как полные
   (Windows — Latest), теги защищены ruleset `stable-1.4.89-protection` (id 30954091,
   удаление/изменение запрещены), локальные артефакты сохраняются `clean.ps1` через
-  `build/StableVersion.props`. Замечание по окружению: локальный SDK
-  (`%LOCALAPPDATA%\dotnet`) не содержит runtime 10 — SelfTest запускается с
-  `DOTNET_ROLL_FORWARD=LatestMajor` или системным `dotnet` 10.0.15. `statuslogic` делает
-  реальные HTTP-запросы к gstatic/google: при сбое внешней сети проверки
-  «обе отметки YouTube/Telegram» и «сводка считает оба сервиса» могут ложную упасть —
-  повторный прогон проходит.
+  `build/StableVersion.props`. Артефакты 1.4.90: setup 97 009 216 б `BE615CE1…`, ZIP
+  104 952 646 б `3381D382…`, phone APK 45 496 039 б `9E9F82D0…` (versionCode 10535), TV
+  APK 40 457 159 б `D4FFE0B2…`. Установлено: ПК 1.4.90.0 в
+  `%LOCALAPPDATA%\Programs\VieNLink` (ProductVersion `1.4.90-beta+f3b4e01…`, запущен
+  `--minimized`); RMX5120 — `adb install --no-incremental -r` 1.4.90 (10535, данные
+  сохранены; после запуска `libgojni.so` загружается, `TUN поднят`, `Ядро запущено:
+  Running`). Опубликованы pre-release `v1.4.90-beta`, `v1.4.90-android`,
+  `v1.4.90-android-tv` на коммите `f3b4e01` (ассеты сверены по размерам и SHA-256); на
+  GitHub остались Android/ТВ 1.4.86–1.4.90 (5 версий) и Windows 1.4.88–1.4.90 (3);
+  удалены `v1.4.85-android`, `v1.4.85-android-tv`, `v1.4.87-beta`.
+  Замечание по окружению: локальный SDK (`%LOCALAPPDATA%\dotnet`) не содержит runtime 10 —
+  SelfTest запускается с `DOTNET_ROLL_FORWARD=LatestMajor` или системным `dotnet` 10.0.15.
+  `statuslogic` делает реальные HTTP-запросы к gstatic/google: при сбое внешней сети
+  проверки «обе отметки YouTube/Telegram» и «сводка считает оба сервиса» могут ложно
+  упасть — повторный прогон проходит.
 - **1.4.89 (31.12.2026): продолжение аудита конфликтов ядер и проверок — TUN-обход,
   ручной поиск и обновление источников.** `ProbeClient.RunAsync` сам проверяет
   `TunnelService.IsBypassMode` и возвращает «В TUN-обходе проверка серверов недоступна…»
