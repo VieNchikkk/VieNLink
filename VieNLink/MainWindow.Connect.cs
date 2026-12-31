@@ -304,7 +304,7 @@ public partial class MainWindow
         return _workingRows
             .Select(row => row.Node)
             .Where(node => (avoidId is null || node.Id != avoidId) &&
-                           IsCountableForDisplay(node, _settings.ConnectOnlyMine, now) &&
+                           IsCountable(node, _settings.ConnectOnlyMine, now) &&
                            NodeAvailability.OpenedFor(node, service) &&
                            (!_settings.ConnectOnlyVerified || node.DelayMs is not null))
             .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, service))
@@ -366,7 +366,7 @@ public partial class MainWindow
         {
             node = _workingRows
                 .Select(row => row.Node)
-                .Where(n => IsCountableForDisplay(n, _settings.ConnectOnlyMine, DateTime.UtcNow) &&
+                .Where(n => IsCountable(n, _settings.ConnectOnlyMine, DateTime.UtcNow) &&
                             NodeAvailability.OpenedFor(n, service) &&
                             (!_settings.ConnectOnlyVerified || n.DelayMs is not null))
                 .OrderByDescending(n => NodeRanking.ServiceQualityStars(n, service))
@@ -451,7 +451,7 @@ public partial class MainWindow
                 // продолжают показывать, поэтому кнопка не должна отвечать «нет серверов»:
                 // берём лучшего из них и пробуем подключиться (health-check переключит).
                 return candidates
-                           .Where(node => IsCountableForDisplay(node, _settings.ConnectOnlyMine, DateTime.UtcNow))
+                           .Where(node => IsCountable(node, _settings.ConnectOnlyMine, DateTime.UtcNow))
                            .OrderBy(node => node.DelayMs ?? int.MaxValue)
                            .FirstOrDefault()
                        ?? candidates
@@ -583,7 +583,7 @@ public partial class MainWindow
                             (NodeAvailability.IsUsable(
                                  n, NetworkProfile.WorkingRecheckMinutes, _settings.ConnectOnlyMine, nowUtc) ||
                              ((automatic || service is not null) &&
-                              IsCountableForDisplay(n, _settings.ConnectOnlyMine, nowUtc) &&
+                              IsCountable(n, _settings.ConnectOnlyMine, nowUtc) &&
                               (!_settings.ConnectOnlyVerified || n.DelayMs is not null))))
                 .OrderBy(n => NodeRanking.Family(n) == firstFamily ? 1 : 0)
                 .ThenByDescending(n => telegramNeeded && n.TelegramOk == true)

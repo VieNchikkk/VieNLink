@@ -51,20 +51,20 @@ internal static partial class NodeStore
     }
 
     /// <summary>
-    /// Есть ли в снимке ранее рабочие серверы, которые по строгому правилу 30 минут
-    /// уже не считаются рабочими (статус «рабочий», без провала, с успехом, но
-    /// проверка старше <see cref="NodeLimits.WorkingDeadAfterMinutes"/>). Пока такие
-    /// есть, фон обязан перепроверять их в приоритете — даже при активном VPN и
-    /// нехватке квоты, иначе они выпадут из счётчиков после истечения стартового окна.
+    /// Есть ли в снимке рабочие серверы, давно не перепроверявшиеся (проверка старше
+    /// окна свежести <see cref="NetworkProfile.WorkingRecheckMinutes"/>). Из счётчиков
+    /// они больше не выпадают, но фон обязан перепроверять их в приоритете — даже при
+    /// активном VPN и нехватке квоты.
     /// </summary>
     public static bool HasStaleWorking()
     {
         var snapshot = _snapshot;
         var now = DateTime.UtcNow;
+        var minutes = NetworkProfile.WorkingRecheckMinutes;
         foreach (var node in snapshot)
         {
             if (NodeAvailability.IsWorkingResult(node, onlyMine: false) &&
-                !NodeAvailability.IsCountable(node, onlyMine: false, now))
+                !NodeAvailability.IsFresh(node, minutes, now))
             {
                 return true;
             }
@@ -106,15 +106,12 @@ internal static partial class NodeStore
     public static void ExtendStartupGrace() => BeginStartupGrace();
 
     /// <summary>
-    /// Рабочий ли сервер для счётчиков, квот и кнопок: строгое правило
-    /// <see cref="NodeAvailability.IsCountable"/> (без подтверждённого провала и с
-    /// проверкой не старше WorkingDeadAfterMinutes, 30 минут) плюс стартовое окно
-    /// показа кэша (<see cref="NodeAvailability.IsCountableForDisplay"/>): пока после
-    /// входа в приложение идёт первая перепроверка рабочих, ранее рабочие серверы из
-    /// кэша показываются сразу, а не 0.
+    /// Рабочий ли сервер для счётчиков, квот и кнопок: <see cref="NodeAvailability.IsCountable"/>
+    /// (статус «рабочий», есть успешная проверка, не больше одного подтверждённого провала).
+    /// Возраст проверки на счётчики не влияет.
     /// </summary>
     private static bool IsCountableNow(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
-        NodeAvailability.IsCountableForDisplay(node, onlyMine, nowUtc, InStartupGrace);
+        NodeAvailability.IsCountable(node, onlyMine, nowUtc);
 
     /// <summary>
     /// Сколько серверов лежит в рабочем кэше (<c>nodes-working.json</c>) со статусом
@@ -294,12 +291,12 @@ internal static partial class NodeStore
 
     /// <summary>Счётчики для шапки и экрана «Серверы»: «Working» — действительно рабочие
     /// серверы (<see cref="NodeAvailability.IsCountable"/>: статус «рабочий», есть успешная
-    /// проверка, не больше одного подтверждённого провала (<see cref="NodeHealth.GraceFailures"/>),
-    /// проверка не старше WorkingDeadAfterMinutes — 30 минут). Сервер скрывается со второго
-    /// провала; устаревшие в счётчиках и «Рабочих» не показываются; значки сервисов —
-    /// сколько таких рабочих открывают сервис (каждый значок самостоятельный). «Confirmed» —
-    /// справочно: из них перепроверенные за окно свежести
-    /// (<see cref="NetworkProfile.WorkingRecheckMinutes"/>: 5 мин Wi-Fi / 10 мин мобильная).</summary>
+    /// проверка, не больше одного подтверждённого провала (<see cref="NodeHealth.GraceFailures"/>)).
+    /// Возраст проверки на счётчики не влияет; сервер скрывается со второго провала;
+    /// значки сервисов — сколько таких рабочих открывают сервис (каждый значок
+    /// самостоятельный). «Confirmed» — справочно: из них перепроверенные за окно свежести
+    /// (<see cref="NetworkProfile.WorkingRecheckMinutes"/>: 5 мин Wi-Fi / 10 мин мобильная),
+    /// «Stale» — рабочие, не подтверждённые за это окно.</summary>
     public readonly record struct HeaderCounts(
         int Total,
         int Working,
@@ -353,7 +350,6 @@ internal static partial class NodeStore
 
             if (!IsCountableNow(node, onlyMine: false, now))
             {
-                stale++;
                 continue;
             }
 
@@ -382,6 +378,7 @@ internal static partial class NodeStore
 
             if (!NodeAvailability.IsFresh(node, recheckMinutes, now))
             {
+                stale++;
                 continue;
             }
 

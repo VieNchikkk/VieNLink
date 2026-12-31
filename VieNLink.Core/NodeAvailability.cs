@@ -53,10 +53,10 @@ internal static class NodeAvailability
         node.DiscordOk == true;
 
     /// <summary>
-    /// Годится для подключения прямо сейчас: проверен, жив, проверка свежая
-    /// и фильтр «только мои» соблюдён. Окно свежести — в минутах и равно интервалу
-    /// перепроверки (<see cref="NodeLimits.WorkingRecheckMinutes"/>): счётчик и кнопка
-    /// обязаны считать одинаково.
+    /// Годится для подключения прямо сейчас: статус «рабочий», есть успешная проверка,
+    /// нет подтверждённого провала (<c>FailCount == 0</c>) и соблюдён фильтр «только мои».
+    /// Возраст проверки не ограничивает выбор (окно 5/10 минут убрано 31.12.2026);
+    /// перед подключением сервер всё равно подтверждается health-check/скрытым ядром.
     /// </summary>
     public static bool IsUsable(ProxyNode node, int recheckMinutes, bool onlyMine, DateTime nowUtc) =>
         node.Status == NodeStatus.Working &&
@@ -64,55 +64,33 @@ internal static class NodeAvailability
         // оставляет сервер в счётчиках (GraceFailures), но подключаемся к надёжному.
         node.FailCount <= 0 &&
         HasSuccess(node) &&
-        (!onlyMine || node.IsMine) &&
-        IsFresh(node, recheckMinutes, nowUtc);
+        (!onlyMine || node.IsMine);
 
     /// <summary>
     /// Правило «действительно рабочего» сервера для счётчиков, списка «Рабочие»,
     /// LAN-обмена и «Поделиться списком». Оно мягче немедленного выбора
-    /// (<see cref="IsUsable"/>): результат не стирается через 5 минут, иначе значки
-    /// «таяли» бы между партиями перепроверки. Но сервер с подтверждённым провалом
-    /// (<c>FailCount &gt; 0</c>), без успешной проверки или без даты проверки, а также
-    /// не подтверждавшийся дольше <see cref="NodeLimits.WorkingDeadAfterMinutes"/>
-    /// (30 минут по требованию владельца 29.12.2026) рабочим не считается и не
-    /// показывается — ни в счётчиках, ни в списке «Рабочие», кроме стартового окна
-    /// показа кэша (<see cref="IsCountableForDisplay"/>), пока идёт первая перепроверка
-    /// после входа в приложение.
+    /// (<see cref="IsUsable"/>): результат не стирается по таймеру, иначе значки
+    /// «таяли» бы между партиями перепроверки. Возраст проверки на показ не влияет
+    /// (окно 30 минут убрано по требованию владельца 31.12.2026: рабочие серверы
+    /// не должны исчезать из счётчиков, пока их не перепроверят). Рабочим не считается
+    /// только сервер без успешной проверки или с подтверждённым провалом выше
+    /// <see cref="NodeHealth.GraceFailures"/>.
     /// Подключение по-прежнему предпочитает <see cref="IsUsable"/>; если свежих нет,
     /// кнопка проверяет этих же серверов скрытым ядром на месте.
     /// </summary>
     public static bool IsCountable(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
-        IsWorkingResult(node, onlyMine) &&
-        node.CheckedAtUtc is { } checkedAt &&
-        nowUtc - checkedAt < TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes);
+        IsWorkingResult(node, onlyMine);
 
     /// <summary>
     /// Рабочий сервер без учёта возраста проверки: статус «рабочий», есть подтверждённый
-    /// успех (задержка или отметка сервиса), нет подтверждённого провала и соблюдён фильтр
-    /// «только мои». Само по себе это ещё не «действительно рабочий» — возраст проверки
-    /// проверяет <see cref="IsCountable"/>. Нужно для стартового показа кэша, пока после
-    /// входа в приложение идёт первая перепроверка рабочих.
+    /// успех (задержка или отметка сервиса), не больше одного подтверждённого провала
+    /// (<see cref="NodeHealth.GraceFailures"/>) и соблюдён фильтр «только мои».
     /// </summary>
     public static bool IsWorkingResult(ProxyNode node, bool onlyMine) =>
         node.Status == NodeStatus.Working &&
         HasSuccess(node) &&
         (!onlyMine || node.IsMine) &&
-        (node.FailCount <= 0 ||
-         (node.FailCount <= NodeHealth.GraceFailures &&
-          node.CheckedAtUtc is { } checkedAt &&
-          DateTime.UtcNow - checkedAt < TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes)));
-
-    /// <summary>
-    /// Правило показа счётчиков и списка «Рабочие» с учётом стартового окна: пока
-    /// <paramref name="startupGrace"/> активно (первая перепроверка рабочих после входа
-    /// в приложение, не дольше StartupGraceLimit), ранее рабочие серверы из кэша видны
-    /// сразу, не дожидаясь обновления CheckedAtUtc. Без окна — строго
-    /// <see cref="IsCountable"/> (без провала и проверка не старше
-    /// WorkingDeadAfterMinutes). Подтверждённый провал не показывается и в окне.
-    /// </summary>
-    public static bool IsCountableForDisplay(ProxyNode node, bool onlyMine, DateTime nowUtc, bool startupGrace) =>
-        IsCountable(node, onlyMine, nowUtc) ||
-        (startupGrace && IsWorkingResult(node, onlyMine));
+        node.FailCount <= NodeHealth.GraceFailures;
 
     /// <summary>
     /// Набор для счётчиков: только быстрые серверы, а если их меньше квоты — все рабочие.

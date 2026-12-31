@@ -317,7 +317,7 @@ public partial class MainWindow
             var now = DateTime.UtcNow;
             var nodes = AllRows
                 .Select(row => row.Node)
-                .Where(node => IsCountableForDisplay(node, onlyMine: false, now) &&
+                .Where(node => IsCountable(node, onlyMine: false, now) &&
                                !string.IsNullOrWhiteSpace(node.OutboundJson))
                 .Distinct()
                 .OrderBy(node => node.CheckedAtUtc ?? DateTime.MinValue)
@@ -562,7 +562,7 @@ public partial class MainWindow
 
         // В нижней строке — общий счётчик доступных, как щит в шапке. Число рабочих
         // последней партии (например, 13) рядом со щитом (12) читалось как ошибка счёта.
-        var available = AllRows.Count(row => IsCountableForDisplay(
+        var available = AllRows.Count(row => IsCountable(
             row.Node, _settings.ConnectOnlyMine, DateTime.UtcNow));
         FooterText.Text = available > 0
             ? $"Доступных серверов: {available}. Подключение — 127.0.0.1:{_manager.ActiveMixedPort}"

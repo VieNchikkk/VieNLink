@@ -382,36 +382,10 @@ internal static class NodeHealth
             return false;
         }
 
-        // Рабочий сервер, подтверждённый меньше WorkingDeadAfterMinutes (30 минут) назад,
-        // не копит провалы выше GraceFailures: один провал ставится (IsUsable такой
-        // сервер не выбирает, пока FailCount > 0), а повторные до 30 минут с последнего
-        // успеха счётчик не растят. Иначе повторная ручная проверка через несколько
-        // минут добивала свежие серверы до второго провала, и они скрывались из
-        // счётчиков (жалоба «опять −2»). Раньше проверка льготы стояла после
-        // FailCount++, поэтому фактически не действовала. После 30 минут без успеха
-        // провалы копятся как обычно.
-        if (node.CheckedAtUtc is { } justChecked &&
-            DateTime.UtcNow - justChecked < TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes))
-        {
-            node.FailCount = Math.Max(node.FailCount, GraceFailures);
-            node.TriedAtUtc = DateTime.UtcNow;
-            node.Status = NodeStatus.Working;
-            return false;
-        }
-
+        // Рабочий сервер: первый провал — льгота GraceFailures (остаётся в счётчике),
+        // дальше счётчик растёт; после RemoveAfterFailures провалов подряд — в отсев.
         node.FailCount = Math.Max(1, node.FailCount + 1);
-
-        // Рабочий сервер: результат последней удачной проверки сохраняем целиком.
-        // Счётчик провалов только растёт; удаляем после RemoveAfterFailures провалов
-        // подряд, но не раньше, чем с последнего успеха пройдёт WorkingDeadAfterMinutes:
-        // иначе «моргающий» VLESS/Reality-сервер уезжает в отсев, хотя ещё жив.
-        // Свежесть проверки (CheckedAtUtc) не обновляем — это время последнего успеха:
-        // сервер с одним провалом (GraceFailures) остаётся в счётчиках, пока успех не
-        // старше WorkingDeadAfterMinutes, и скрывается со второго подтверждённого провала.
-        var deadEnough = node.CheckedAtUtc is null ||
-                         DateTime.UtcNow - node.CheckedAtUtc.Value >=
-                         TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes);
-        if (node.FailCount >= NodeLimits.RemoveAfterFailures && deadEnough)
+        if (node.FailCount >= NodeLimits.RemoveAfterFailures)
         {
             node.Status = NodeStatus.Dead;
             return true;
@@ -463,16 +437,6 @@ internal static class NodeLimits
     public const int RemoveAfterFailures = 5;
 
     /// <summary>
-    /// Сколько минут результат проверки считается рабочим (и сколько времени сервер
-    /// не отправляется в мёртвые после провалов). По требованию владельца 29.12.2026 —
-    /// 30 минут: перепроверка рабочих идёт чаще (5–15 минут), а всё, что не подтверждено
-    /// за последние полчаса или имеет подтверждённый провал, в счётчиках и «Рабочих»
-    /// не показывается. Пока с последнего успеха не прошло это время, провалы копятся,
-    /// но сервер остаётся в кэше и перепроверяется — в отсев он не попадает до срока.
-    /// </summary>
-    public const int WorkingDeadAfterMinutes = 30;
-
-    /// <summary>
     /// Сколько рабочих серверов приложение старается держать наготове на ПК и телефоне.
     /// По просьбе владельца (23.12.2026) — снова 20: квота 50 на практике не набиралась
     /// (Discord/YouTube/Telegram меньше), и планировщик постоянно запускал фоновый поиск.
@@ -495,18 +459,16 @@ internal static class NodeLimits
     public const int TvMaxTotalNodes = 50;
 
     /// <summary>
-    /// Окно свежести для немедленного выбора/подключения (IsUsable): 5 минут на Wi-Fi.
-    /// Перепроверка рабочих идёт не реже этого окна; счётчики в шапке и список «Рабочие»
-    /// считают по <see cref="WorkingDeadAfterMinutes"/> (30 минут), а не по этому окну.
+    /// Цель фоновой перепроверки рабочих на Wi-Fi: 5 минут. Счётчики и выбор от возраста
+    /// проверки не зависят (окна 30 минут и 5/10 минут убраны 31.12.2026).
     /// (В 1.3.25–1.3.26 временно было 1 минута.)
     /// </summary>
     public const int WorkingRecheckMinutes = 5;
 
     /// <summary>
-    /// То же окно на мобильной сети: 10 минут. Байты проверки крошечные, дороже будить
-    /// радио каждую минуту; перед подключением сервер всё равно перепроверяется отдельно,
-    /// а счётчики в шапке и список «Рабочие» живут по окну
-    /// <see cref="WorkingDeadAfterMinutes"/> (30 минут).
+    /// Цель фоновой перепроверки на мобильной сети: 10 минут. Байты проверки крошечные,
+    /// дороже будить радио каждую минуту; перед подключением сервер всё равно
+    /// перепроверяется отдельно.
     /// </summary>
     public const int WorkingRecheckMinutesMobile = 10;
 

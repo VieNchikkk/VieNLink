@@ -63,11 +63,20 @@ internal static partial class ProbeClient
                     .ConfigureAwait(false);
                 if (alive.Count < nodes.Count)
                 {
-                    if (alive.Count == 0 &&
-                        !await NetworkHealth.HasDirectInternetAsync(token).ConfigureAwait(false))
+                    if (alive.Count == 0)
                     {
+                        if (!await NetworkHealth.HasDirectInternetAsync(token).ConfigureAwait(false))
+                        {
+                            return new NodeTestSummary(0, 0, 0,
+                                "Нет сети: статусы серверов не изменены.");
+                        }
+
+                        // Интернет есть, но TCP-опрос не ответил ни на один сервер: это
+                        // сбой опроса/сети, а не гибель всей партии. Статусы не меняем.
+                        AppLog.Write("probe",
+                            $"TCP-предпроверка: ни один из {nodes.Count} серверов не ответил — статусы не изменены");
                         return new NodeTestSummary(0, 0, 0,
-                            "Нет сети: статусы серверов не изменены.");
+                            "TCP-предпроверка: ни один сервер не ответил — статусы не изменены");
                     }
 
                     var aliveIds = alive
@@ -325,6 +334,21 @@ internal static partial class ProbeClient
                 MarkTried(nodes);
                 ReportActivity(result.Error, 15);
                 return new NodeTestSummary(0, 0, 0, result.Error);
+            }
+
+            // Массовый провал: ни один сервер из большой партии не открылся — это сбой
+            // сети/проверки, а не смерть всех серверов. Откатываем live-результаты и
+            // не применяем провалы (иначе удаляются непроверенные и обнуляются рабочие).
+            if (result.Error is null && result.Nodes.Count >= 20 &&
+                result.Nodes.Count(item => item.Status == NodeStatus.Working) == 0)
+            {
+                RestoreLiveBackups(liveBackups);
+                MarkTried(nodes);
+                const string massFailure =
+                    "Проверка не применена: ни один сервер из партии не открылся — возможен сбой сети";
+                AppLog.Write("probe", $"{massFailure} (серверов {result.Nodes.Count})");
+                ReportActivity(massFailure, 15);
+                return new NodeTestSummary(0, 0, 0, massFailure);
             }
 
             var summary = Apply(result, workingBefore);

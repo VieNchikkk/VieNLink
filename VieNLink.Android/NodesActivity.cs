@@ -247,11 +247,10 @@ public sealed class NodesActivity : BaseActivity
                 : $"Доступ: универсальный {summary.Universal}, YouTube {summary.Youtube}, " +
                   $"Telegram {summary.Telegram}, Discord {summary.Discord}\n";
             var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
-            var deadMinutes = NodeLimits.WorkingDeadAfterMinutes;
             _detail.Text = accessLine +
                            $"Рабочих всего: {summary.Working} · подтверждено за {recheckMinutes} мин: " +
                            $"{summary.Confirmed} (быстрых {summary.Fast}, медленных {summary.Slow})\n" +
-                           $"С провалом: {summary.Failed} · не проверялись за {deadMinutes} мин: " +
+                           $"С провалом: {summary.Failed} · не перепроверены за {recheckMinutes} мин: " +
                            $"{summary.Stale} · мои подписки: {summary.Mine} · " +
                            $"лимит {NodeStore.Settings.MaxTotalNodes} " +
                            (DeviceProfile.IsTelevision

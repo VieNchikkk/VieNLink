@@ -484,14 +484,12 @@ public partial class MainWindow
 
         var now = DateTime.UtcNow;
         var recheckMinutes = NodeLimits.WorkingRecheckMinutes;
-        var deadMinutes = NodeLimits.WorkingDeadAfterMinutes;
         var total = 0;
         var working = 0;
         var confirmed = 0;
         var confirmedFast = 0;
         var confirmedSlow = 0;
         var failedWorking = 0;
-        var staleWorking = 0;
         var universal = 0;
         var youtube = 0;
         var telegram = 0;
@@ -499,13 +497,11 @@ public partial class MainWindow
         var bestDomains = 0;
 
         // Один проход без копии списка. Щит, список «Рабочие» и значки сервисов —
-        // только действительно рабочие серверы (NodeAvailability.IsCountable): статус
-        // Working, есть успешная проверка, не больше одного подтверждённого провала
-        // (NodeHealth.GraceFailures) и проверка не старше WorkingDeadAfterMinutes
-        // (30 минут). Со второго провала и устаревшие в рабочих не показываются —
-        // они остаются в кэше для фоновой перепроверки. «Подтверждено за N мин» —
-        // справочно: из этих рабочих те, что перепроверены за окно немедленного
-        // выбора (5/10 мин).
+        // только рабочие серверы (NodeAvailability.IsCountable): статус Working, есть
+        // успешная проверка, не больше одного подтверждённого провала
+        // (NodeHealth.GraceFailures). Возраст проверки на показ не влияет.
+        // «Подтверждено за N мин» — справочно: из этих рабочих те, что перепроверены
+        // за окно свежести (5/10 мин).
         foreach (var row in AllRows)
         {
             var node = row.Node;
@@ -523,9 +519,8 @@ public partial class MainWindow
                 continue;
             }
 
-            if (!IsCountableForDisplay(node, onlyMine: false, now))
+            if (!IsCountable(node, onlyMine: false, now))
             {
-                staleWorking++;
                 continue;
             }
 
@@ -582,7 +577,7 @@ public partial class MainWindow
         NodesSummaryText.Text = $"В списке: {total} серверов · рабочих: {working} · " +
                                 $"подтверждено за {recheckMinutes} мин: {confirmed} " +
                                 $"(быстрых {confirmedFast}, медленных {confirmedSlow}) · " +
-                                $"с провалом: {failedWorking} · не проверялись за {deadMinutes} мин: {staleWorking}";
+                                $"с провалом: {failedWorking}";
         if (NodesAccessText is not null)
         {
             NodesAccessText.Text = $"Рабочие с доступом: универс. {universal}, YouTube {youtube} " +
@@ -629,11 +624,10 @@ public partial class MainWindow
         // Количество серверов показываем прямо в заголовках подвкладок.
         // IsEmpty дешевле полного перебора 30 000 строк с фильтром при каждой проверке.
         var hasVisible = _view is null ? _rows.Count > 0 : !_view.IsEmpty;
-        // В «Рабочих» — только действительно рабочие (IsCountable, а в стартовом окне
-        // показа кэша — ранее рабочие из кэша): без подтверждённого провала и с проверкой
-        // не старше WorkingDeadAfterMinutes (30 минут).
+        // В «Рабочих» — только рабочие серверы (IsCountable): без подтверждённого
+        // провала выше льготы; возраст проверки не важен.
         var workingNow = _workingRows.Count(row =>
-            IsCountableForDisplay(row.Node, onlyMine: false, DateTime.UtcNow));
+            IsCountable(row.Node, onlyMine: false, DateTime.UtcNow));
         NodesUntestedTab.Header = $"Непроверенные ({_rows.Count})";
         NodesWorkingTab.Header = $"Рабочие ({workingNow})";
         UpdateMaskedCount();

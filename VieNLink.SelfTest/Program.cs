@@ -3381,9 +3381,8 @@ internal static class Program
     {
         var working = NodeSourceService.LoadCache(
             out _, out _, DateTime.UtcNow.AddDays(-2), AppPaths.WorkingNodesPath);
-        // В стартовый набор — только действительно рабочие (IsCountable: без провала
-        // и с проверкой не старше WorkingDeadAfterMinutes, 30 минут): серверы с провалом
-        // и устаревшие не должны попадать в seed новых установок как рабочие.
+        // В стартовый набор — только рабочие (IsCountable: статус рабочий, есть успех,
+        // без подтверждённого провала выше льготы); возраст проверки не важен.
         var seedNow = DateTime.UtcNow;
         var seeds = working
             .Where(node => NodeAvailability.IsCountable(node, onlyMine: false, seedNow) &&
@@ -4037,22 +4036,17 @@ internal static class Program
         var flaky = DirectNode("direct-flaky");
         NodeHealth.RegisterSuccess(flaky);
         flaky.CheckedAtUtc = DateTime.UtcNow.AddMinutes(-10);
-        for (var attempt = 0; attempt < NodeLimits.RemoveAfterFailures + 2; attempt++)
+        for (var attempt = 0; attempt < NodeLimits.RemoveAfterFailures - 1; attempt++)
         {
             NodeHealth.RegisterFailure(flaky);
         }
 
         Check(flaky.Status == NodeStatus.Working &&
-              flaky.FailCount == NodeHealth.GraceFailures,
-            "свежий моргающий сервер не копит провалы выше одного и не уходит в мёртвые");
-        flaky.CheckedAtUtc = DateTime.UtcNow.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5);
-        for (var attempt = flaky.FailCount; attempt < NodeLimits.RemoveAfterFailures; attempt++)
-        {
-            NodeHealth.RegisterFailure(flaky);
-        }
-
+              flaky.FailCount == NodeLimits.RemoveAfterFailures - 1,
+            "рабочий сервер копит провалы и остаётся рабочим до пятого провала");
+        NodeHealth.RegisterFailure(flaky);
         Check(flaky.Status == NodeStatus.Dead,
-            "после 30 минут без успеха и повторных провалов сервер удаляется");
+            "после пяти провалов подряд сервер помечается мёртвым");
 
         // Проверка через поднятый прокси: Cloudflare первым и сервис, который сервер
         // уже открывал. Только YouTube браковал рабочий сервер на провайдере, где
@@ -4085,31 +4079,30 @@ internal static class Program
         var universalSlow = RankNode("universal-slow", 900, universal: true);
         var youtubeFast = RankNode("youtube-fast", 100, youtube: true);
         var telegramFast = RankNode("telegram-fast", 50, telegram: true);
-        var staleUniversal = RankNode("universal-stale", 10, universal: true,
+        var staleUniversal = RankNode("universal-stale", 950, universal: true,
             checkedAt: nowForRank.AddMinutes(-20));
         var rankPool = new[] { telegramFast, youtubeFast, universalSlow, staleUniversal };
 
         var universalRank = NodeFailover.Rank(rankPool, "universal", nowForRank, onlyMine: false);
-        Check(universalRank[0].Tag == "universal-slow",
-            "переключение: сервер выбранного сервиса важнее скорости");
-        Check(universalRank.All(node => node.Tag != "universal-stale"),
-            "переключение: устаревшая проверка не участвует");
-        Check(universalRank.Count == 3, "переключение: остальные сервисы остаются в резерве");
+        Check(universalRank.Any(node => node.Tag == "universal-stale") &&
+              universalRank[0].Tag == "universal-slow",
+            "переключение: рабочий старше окна свежести участвует (сервис и скорость)");
+        Check(universalRank.Count == 4, "переключение: все рабочие остаются в резерве");
 
         // 25.12.2026: «Сменить сервер» при 92 рабочих в счётчиках не должна отвечать
         // «нет проверенных серверов», если проверка старше окна свежести.
         var countableRank = NodeFailover.RankCountable(
             rankPool, "universal", nowForRank, onlyMine: false);
         Check(countableRank.Any(node => node.Tag == "universal-stale") &&
-              countableRank[0].Tag == "universal-stale" &&
+              countableRank[0].Tag == "universal-slow" &&
               countableRank.FindIndex(node => node.Tag == "universal-slow") <
               countableRank.FindIndex(node => node.Tag == "youtube-fast"),
-            "переключение по счётчикам: устаревший рабочий участвует, сервис — первым");
+            "переключение по счётчикам: рабочий участвует, сервис — первым");
         var expiredRecent = RankNode("universal-expired", 50, universal: true,
-            checkedAt: nowForRank.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5));
+            checkedAt: nowForRank.AddMinutes(-35));
         expiredRecent.FailCount = 0;
-        Check(NodeFailover.RankCountable(new[] { expiredRecent }, "universal", nowForRank, onlyMine: false).Count == 0,
-            "переключение по счётчикам: старше 30 минут без подтверждения не берём");
+        Check(NodeFailover.RankCountable(new[] { expiredRecent }, "universal", nowForRank, onlyMine: false).Count == 1,
+            "переключение по счётчикам: рабочий старше 30 минут остаётся доступным");
 
         var youtubeRank = NodeFailover.Rank(rankPool, "youtube", nowForRank, onlyMine: false);
         Check(youtubeRank[0].Tag == "youtube-fast", "переключение: YouTube первым для YouTube");
@@ -4240,7 +4233,7 @@ internal static class Program
                 NodeStatus.Unknown, cacheCutoff.AddDays(1), cacheCutoff),
             "кэш: свежий непроверенный сервер остаётся");
 
-        // 8. Провал проверки: рабочий сервер не удаляется с первого раза, непроверенный — сразу.
+        // 8. Провал проверки: рабочий сервер не удаляется с первого раза, непроверенный — со второго.
         var failing = new ProxyNode
         {
             Status = NodeStatus.Working,
@@ -4252,27 +4245,17 @@ internal static class Program
         Check(failing.Status == NodeStatus.Working && failing.FailCount == 1 &&
               failing.DelayMs == 100 && failing.UniversalOk == true,
             "провал: первый провал рабочего сервера не стирает его результат");
+        Check(!NodeAvailability.IsUsable(
+                  failing, NodeLimits.WorkingRecheckMinutes, onlyMine: false, DateTime.UtcNow) &&
+              NodeAvailability.IsCountable(failing, onlyMine: false, DateTime.UtcNow),
+            "провал: сервер с одним провалом не выбирается, но остаётся в счётчике (льгота)");
         for (var attempt = 1; attempt < NodeLimits.RemoveAfterFailures; attempt++)
         {
             NodeHealth.RegisterFailure(failing);
         }
 
-        Check(failing.Status == NodeStatus.Working &&
-              failing.FailCount == NodeHealth.GraceFailures,
-            $"провал: свежий сервер не копит провалы выше {NodeHealth.GraceFailures} " +
-            "(повторные проверки не скрывают его из счётчиков)");
-        Check(!NodeAvailability.IsUsable(
-                  failing, NodeLimits.WorkingRecheckMinutes, onlyMine: false, DateTime.UtcNow) &&
-              NodeAvailability.IsCountable(failing, onlyMine: false, DateTime.UtcNow),
-            "провал: свежий сервер с одним провалом не выбирается, но остаётся в счётчике");
-        failing.CheckedAtUtc = DateTime.UtcNow.AddMinutes(-NodeLimits.WorkingDeadAfterMinutes - 5);
-        for (var attempt = failing.FailCount; attempt < NodeLimits.RemoveAfterFailures; attempt++)
-        {
-            NodeHealth.RegisterFailure(failing);
-        }
-
         Check(failing.Status == NodeStatus.Dead,
-            "провал: после 30 минут без успеха и пяти провалов сервер помечается мёртвым");
+            "провал: после пяти провалов подряд сервер помечается мёртвым");
         var unproven = new ProxyNode { Status = NodeStatus.Unknown };
         NodeHealth.RegisterFailure(unproven);
         Check(unproven.Status != NodeStatus.Dead,
@@ -4422,8 +4405,8 @@ internal static class Program
 
         var now = DateTime.UtcNow;
 
-        // 4. Выбор для подключения — только свежая проверка: устаревший кэш
-        // не должен считаться доступным для подключения.
+        // 4. Выбор для подключения: рабочий с успешной проверкой и без провала;
+        // возраст проверки не ограничивает выбор (окно свежести убрано 31.12.2026).
         var freshNode = new ProxyNode
         {
             Status = NodeStatus.Working,
@@ -4444,10 +4427,8 @@ internal static class Program
             CheckedAtUtc = now.AddHours(-8),
             YoutubeOk = true,
         };
-        Check(!NodeAvailability.IsUsable(staleNode, NodeLimits.WorkingRecheckMinutes, onlyMine: false, now),
-            "проверка старше окна свежести — узел не показывается");
-        Check(NodeAvailability.IsUsable(staleNode, NodeLimits.WorkingRecheckMinutes, onlyMine: false, staleNode.CheckedAtUtc.Value),
-            "на момент своей проверки узел ещё был доступен");
+        Check(NodeAvailability.IsUsable(staleNode, NodeLimits.WorkingRecheckMinutes, onlyMine: false, now),
+            "рабочий узел с давней проверкой остаётся доступным для подключения");
 
         var unknownWithDelay = new ProxyNode
         {
@@ -4458,9 +4439,9 @@ internal static class Program
         Check(!NodeAvailability.IsUsable(unknownWithDelay, NodeLimits.WorkingRecheckMinutes, onlyMine: false, now),
             "непроверенный узел с остатком задержки не считается рабочим");
 
-        // 5. Счётчики в шапке считают мягче выбора: результат не стирается по таймеру
-        // 5 минут (иначе значки падают в ноль на каждой перепроверке), но подтверждённый
-        // провал и запись старше часа из счётчиков убирают.
+        // 5. Счётчики в шапке: рабочий сервер с успешной проверкой и не более чем
+        // одним подтверждённым провалом (GraceFailures) показывается независимо от
+        // возраста проверки (окно 30 минут убрано 31.12.2026).
         var staleButWorking = new ProxyNode
         {
             Status = NodeStatus.Working,
@@ -4502,7 +4483,7 @@ internal static class Program
                 },
                 onlyMine: false, now),
             "один подтверждённый провал оставляет свежий рабочий узел в счётчиках");
-        Check(!NodeAvailability.IsCountable(
+        Check(NodeAvailability.IsCountable(
                 new ProxyNode
                 {
                     Status = NodeStatus.Working,
@@ -4512,8 +4493,8 @@ internal static class Program
                     FailCount = 1,
                 },
                 onlyMine: false, now),
-            "с одним провалом узел с успехом старше 30 минут в счётчиках не показывается");
-        Check(!NodeAvailability.IsCountable(
+            "один подтверждённый провал и проверка старше 30 минут остаются в счётчиках");
+        Check(NodeAvailability.IsCountable(
                 new ProxyNode
                 {
                     Status = NodeStatus.Working,
@@ -4521,20 +4502,8 @@ internal static class Program
                     CheckedAtUtc = now.AddHours(-2),
                 },
                 onlyMine: false, now),
-            "результат старше 30 минут не показывается в счётчиках");
-        // 29.12.2026: окно действительно рабочего сервера — 30 минут (проверка раз в
-        // 30 минут), а сервер без даты проверки рабочим не считается.
+            "результат старше 30 минут остаётся в счётчиках");
         Check(NodeAvailability.IsCountable(
-                new ProxyNode
-                {
-                    Status = NodeStatus.Working,
-                    DelayMs = 120,
-                    CheckedAtUtc = now.AddMinutes(-29),
-                    YoutubeOk = true,
-                },
-                onlyMine: false, now),
-            "счётчик видит рабочего с проверкой 29 минут назад");
-        Check(!NodeAvailability.IsCountable(
                 new ProxyNode
                 {
                     Status = NodeStatus.Working,
@@ -4543,8 +4512,8 @@ internal static class Program
                     YoutubeOk = true,
                 },
                 onlyMine: false, now),
-            "результат старше 30 минут не показывается в счётчиках");
-        Check(!NodeAvailability.IsCountable(
+            "проверка старше 30 минут не скрывает рабочий из счётчиков");
+        Check(NodeAvailability.IsCountable(
                 new ProxyNode
                 {
                     Status = NodeStatus.Working,
@@ -4552,12 +4521,18 @@ internal static class Program
                     YoutubeOk = true,
                 },
                 onlyMine: false, now),
-            "рабочий без даты проверки не показывается в счётчиках");
+            "рабочий без даты проверки показывается в счётчиках");
+        Check(!NodeAvailability.IsCountable(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    CheckedAtUtc = now,
+                },
+                onlyMine: false, now),
+            "запись без успешной проверки в счётчиках не показывается");
 
-        // 29.12.2026: стартовое окно показа кэша. После включения телефона/запуска ПК
-        // ранее рабочие серверы видны сразу, пока идёт первая перепроверка, — иначе
-        // счётчики показывают 0, и только потом прибавляются (жалоба владельца).
-        // Провал, отсутствие успеха, «только мои» и конец окна действуют как обычно.
+        // Старый рабочий из кэша (8 часов) показывается сразу, без стартового окна;
+        // фильтр «только мои» действует как обычно.
         var cacheWorking = new ProxyNode
         {
             Status = NodeStatus.Working,
@@ -4565,31 +4540,11 @@ internal static class Program
             CheckedAtUtc = now.AddHours(-8),
             YoutubeOk = true,
         };
-        Check(!NodeAvailability.IsCountable(cacheWorking, onlyMine: false, now),
-            "старый рабочий из кэша без стартового окна не показывается");
-        Check(NodeAvailability.IsCountableForDisplay(cacheWorking, onlyMine: false, now, startupGrace: true),
-            "в стартовом окне старый рабочий из кэша показывается, пока идёт перепроверка");
-        Check(!NodeAvailability.IsCountableForDisplay(cacheWorking, onlyMine: false, now, startupGrace: false),
-            "после стартового окна старый рабочий снова не показывается");
-        Check(!NodeAvailability.IsCountableForDisplay(
-                new ProxyNode
-                {
-                    Status = NodeStatus.Working,
-                    DelayMs = 120,
-                    CheckedAtUtc = now.AddHours(-8),
-                    FailCount = 1,
-                },
-                onlyMine: false, now, startupGrace: true),
-            "подтверждённый провал не показывается и в стартовом окне");
-        Check(!NodeAvailability.IsCountableForDisplay(
-                new ProxyNode
-                {
-                    Status = NodeStatus.Working,
-                    CheckedAtUtc = now.AddHours(-8),
-                },
-                onlyMine: false, now, startupGrace: true),
-            "запись без успешной проверки не показывается и в стартовом окне");
-        Check(NodeAvailability.IsCountableForDisplay(
+        Check(NodeAvailability.IsCountable(cacheWorking, onlyMine: false, now),
+            "старый рабочий из кэша показывается в счётчиках");
+        Check(!NodeAvailability.IsCountable(cacheWorking, onlyMine: true, now),
+            "чужой старый рабочий не показывается при «Только мои»");
+        Check(NodeAvailability.IsCountable(
                 new ProxyNode
                 {
                     Status = NodeStatus.Working,
@@ -4597,10 +4552,8 @@ internal static class Program
                     CheckedAtUtc = now.AddHours(-8),
                     IsMine = true,
                 },
-                onlyMine: true, now, startupGrace: true),
-            "личный старый рабочий показывается в окне при «Только мои»");
-        Check(!NodeAvailability.IsCountableForDisplay(cacheWorking, onlyMine: true, now, startupGrace: true),
-            "чужой старый рабочий не показывается при «Только мои»");
+                onlyMine: true, now),
+            "личный старый рабочий показывается при «Только мои»");
 
         // Android меряет задержку только по Cloudflare: узел, открывший лишь YouTube,
         // обязан остаться доступным для кнопки YouTube.
@@ -6062,33 +6015,24 @@ internal static class Program
         };
 
         var stale = Node("stale", 120, now.AddHours(-2));
-        Check(!NodeAvailability.IsUsable(stale, NodeLimits.WorkingRecheckMinutes, false, now),
-            "устаревший ранее рабочий не считается свежим для обычного выбора");
-        Check(!NodeAvailability.IsCountable(stale, false, now),
-            "устаревший ранее рабочий не входит в обычные счётчики (30 мин)");
-        Check(NodeAvailability.IsCountableForDisplay(stale, false, now, startupGrace: true),
-            "в стартовом окне ранее рабочий из кэша показывается и доступен автоподключению");
-        Check(!NodeAvailability.IsCountableForDisplay(stale, false, now, startupGrace: false),
-            "без стартового окна устаревший скрыт");
+        Check(NodeAvailability.IsUsable(stale, NodeLimits.WorkingRecheckMinutes, false, now),
+            "рабочий с давней проверкой доступен для выбора (возраст не ограничивает)");
+        Check(NodeAvailability.IsCountable(stale, false, now),
+            "рабочий с давней проверкой входит в счётчики");
         var failed = Node("failed", 50, now.AddMinutes(-1), failCount: 1);
         Check(!NodeAvailability.IsUsable(failed, NodeLimits.WorkingRecheckMinutes, false, now) &&
-              NodeAvailability.IsCountableForDisplay(failed, false, now, startupGrace: true),
+              NodeAvailability.IsCountable(failed, false, now),
             "один подтверждённый провал не выбирается для подключения, но остаётся в счётчике (льгота 1 провала)");
         var fresh = Node("fresh", 80, now.AddMinutes(-1));
         Check(NodeAvailability.IsUsable(fresh, NodeLimits.WorkingRecheckMinutes, false, now),
             "свежий рабочий доступен для подключения");
-
-        // 31.12.2026: на Android фон перепроверяет рабочих каждые 10 минут, поэтому
-        // окно выбора для немедленного подключения шире (15 минут) обычного окна 5/10.
         var tenMinutesOld = Node("ten-min", 90, now.AddMinutes(-10));
-        Check(!NodeAvailability.IsUsable(tenMinutesOld, NodeLimits.WorkingRecheckMinutes, false, now),
-            "10-минутный рабочий не в обычном 5-минутном окне выбора");
-        Check(NodeAvailability.IsUsable(tenMinutesOld, 15, false, now),
-            "10-минутный рабочий в 15-минутном окне выбора при 10-минутном фоне");
-        Check(NodeFailover.Rank(new[] { tenMinutesOld }, "universal", now, onlyMine: false).Count == 0 &&
+        Check(NodeAvailability.IsUsable(tenMinutesOld, NodeLimits.WorkingRecheckMinutes, false, now) &&
+              NodeAvailability.IsUsable(tenMinutesOld, 15, false, now) &&
+              NodeFailover.Rank(new[] { tenMinutesOld }, "universal", now, onlyMine: false).Count == 1 &&
               NodeFailover.Rank(new[] { tenMinutesOld }, "universal", now, onlyMine: false,
                   recheckMinutes: 15).Count == 1,
-            "ранжирование учитывает переданное окно выбора (15 минут)");
+            "выбор и ранжирование не зависят от возраста проверки");
 
         // 4. Лучший сервер именно для нужного сервиса: задержка сервиса и качество
         // трафика важнее общей задержки Cloudflare.

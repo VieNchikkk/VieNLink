@@ -124,18 +124,18 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Правило показа счётчиков и списка «Рабочие» с учётом стартового окна.</summary>
-    private bool IsCountableForDisplay(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
-        NodeAvailability.IsCountableForDisplay(node, onlyMine, nowUtc, InStartupGrace);
+    /// <summary>Рабочий сервер для счётчиков и списка «Рабочие».</summary>
+    private bool IsCountable(ProxyNode node, bool onlyMine, DateTime nowUtc) =>
+        NodeAvailability.IsCountable(node, onlyMine, nowUtc);
 
-    /// <summary>Есть ли в рабочих строках устаревшие записи (статус рабочий, без провала,
-    /// с успешной проверкой, но старше 30 минут), которые покажет стартовое окно.</summary>
+    /// <summary>Есть ли рабочие серверы, давно не перепроверявшиеся (старше окна свежести).</summary>
     private bool HasStaleWorkingNodes()
     {
         var now = DateTime.UtcNow;
+        var minutes = NetworkProfile.WorkingRecheckMinutes;
         return _workingRows.Any(row =>
             NodeAvailability.IsWorkingResult(row.Node, onlyMine: false) &&
-            !NodeAvailability.IsCountable(row.Node, onlyMine: false, now));
+            !NodeAvailability.IsFresh(row.Node, minutes, now));
     }
 
     /// <summary>

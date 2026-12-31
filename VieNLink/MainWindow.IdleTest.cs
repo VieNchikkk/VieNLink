@@ -709,14 +709,13 @@ public partial class MainWindow
     /// <summary>
     /// Сколько серверов показывает щит в шапке — только действительно рабочие
     /// (<see cref="NodeAvailability.IsCountable"/>: статус Working, есть успех, нет
-    /// подтверждённого провала, проверка не старше WorkingDeadAfterMinutes), по тому же
-    /// правилу, что <see cref="UpdateNodesSummary"/> и список «Рабочие». В стартовом окне
-    /// показа кэша учитываются ранее рабочие из кэша (см. <see cref="IsCountableForDisplay"/>).
+    /// подтверждённого провала; возраст проверки не важен), по тому же
+    /// правилу, что <see cref="UpdateNodesSummary"/> и список «Рабочие».
     /// </summary>
     private int HeaderWorkingCount()
     {
         var now = DateTime.UtcNow;
-        return AllRows.Count(row => IsCountableForDisplay(row.Node, onlyMine: false, now));
+        return AllRows.Count(row => IsCountable(row.Node, onlyMine: false, now));
     }
 
     private static bool ServiceOpened(ProxyNode node, string service) => service switch

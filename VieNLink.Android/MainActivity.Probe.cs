@@ -265,17 +265,13 @@ public sealed partial class MainActivity : BaseActivity
         try
         {
             // Проверяем ровно те серверы, которые сейчас показаны в счётчике
-            // «рабочих серверов» (IsCountableForDisplay, как в HeaderSummary), а не
-            // все записи со статусом Working (там ещё старые и с провалом — их было
-            // на 40 больше, и в шапке появлялось «0 из 117» при 78 рабочих).
+            // «рабочих серверов» (IsCountable, как в HeaderSummary).
             var targets = await Task.Run(() =>
             {
                 NodeStore.EnsureLoaded();
                 var now = DateTime.UtcNow;
-                var grace = NodeStore.StartupGraceActive;
                 return NodeStore.Snapshot()
-                    .Where(node => NodeAvailability.IsCountableForDisplay(
-                        node, onlyMine: false, now, grace))
+                    .Where(node => NodeAvailability.IsCountable(node, onlyMine: false, now))
                     .OrderBy(node => node.CheckedAtUtc ?? DateTime.MinValue)
                     .ToList();
             }, cts.Token);

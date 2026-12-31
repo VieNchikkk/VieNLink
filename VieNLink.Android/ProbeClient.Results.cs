@@ -336,6 +336,18 @@ internal static partial class ProbeClient
     /// <summary>Переносит результаты из :probe в NodeStore и сохраняет кэш.</summary>
     private static NodeTestSummary Apply(ProbeResultFile result, IReadOnlySet<string>? workingBefore = null)
     {
+        // Защита для результатов, применяемых не из RunAsync (например, файл прошлого
+        // запуска): партия из >=20 серверов с нулём успешных — сбой сети/ядра, такой
+        // результат нельзя применять (иначе удаляются непроверенные и обнуляются рабочие).
+        if (result.Error is null && result.Nodes.Count >= 20 &&
+            result.Nodes.Count(item => item.Status == NodeStatus.Working) == 0)
+        {
+            AppLog.Write("probe",
+                $"Партия не применена: 0 рабочих из {result.Nodes.Count} — возможен сбой сети");
+            return new NodeTestSummary(result.Nodes.Count, 0, 0,
+                "Проверка не применена: ни один сервер не открылся — возможен сбой сети");
+        }
+
         // Актуальный снимок по Id: за время партии список мог быть пересобран
         // (Merge/Trim), и результаты обязаны попасть в текущие объекты.
         var byId = NodeStore.IndexById();
