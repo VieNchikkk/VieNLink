@@ -14,8 +14,16 @@
   `<monochrome>` для Android 13+; PNG в `mipmap-*` остаются запасными. Сборки Android
   Debug/Release/TestBuild/TvBuild/JavaPlatform=false — 0/0; TestBuild 1.4.92 на RMX5120
   (10537): иконка адаптивная, `TUN поднят`, `Ядро запущено, состояние: Running`,
-  `Подключение подтверждено`; тестовый пакет удалён. Версия 1.4.92 / 10537; стабильная
-  1.4.89 защищена.
+  `Подключение подтверждено`; тестовый пакет удалён. Собрано и опубликовано: setup 97 008 504 б
+  `07153DD4…`, ZIP 104 952 616 б `09F656AD…`, phone APK 45 873 124 б `E9870D2F…`, TV APK
+  40 809 668 б `0911B723…` (`libgojni.so` в phone/TV APK побайтно совпал с новыми
+  arm64/arm32 сборками). Установлено: ПК 1.4.92.0 (`ProductVersion 1.4.92-beta+0060c0b…`,
+  `%LOCALAPPDATA%\Programs\VieNLink`, запущен `--minimized`, прокси и ядро работают); RMX5120
+  1.4.92/10537 (`adb install -r`, TUN Running, `Подключение подтверждено: 🇬🇧 SS-GB`).
+  Опубликованы pre-release `v1.4.92-beta`, `v1.4.92-android`, `v1.4.92-android-tv` на коммите
+  `0060c0b` (ассеты сверены по размерам и SHA-256); удалены `v1.4.87-android`,
+  `v1.4.87-android-tv`; на GitHub остались Android/ТВ 1.4.88–1.4.92 (5) и Windows
+  1.4.89–1.4.92 (1.4.89 — Latest и защищена + три последних). Версия 1.4.92 / 10537.
 - **1.4.91 (31.12.2026): Android — сети через `RegisterNetworkCallback`, без `#pragma`/`NoWarn`.**
   `NetworkCompat.cs` удалён; добавлен `NetworkRegistry` (подстановочный
   `RegisterNetworkCallback`, отдельный `HandlerThread`, снимки с `NetworkCapabilities` и

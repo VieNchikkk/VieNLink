@@ -440,8 +440,8 @@ partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
   3 последних версий**: при выходе новой Windows-версии удалять Windows-релиз/тег старше
   третьего (Android/ТВ при этом живут до 5 версий). Пример: при выходе 1.3.91 на GitHub
   остаются версии 1.3.87–1.3.91 (5 версий), но Windows-релизов — только 1.3.89–1.3.91 (3).
-  Сейчас на GitHub: Android/ТВ 1.4.87–1.4.91 (5 версий), Windows 1.4.89–1.4.91 (3 версии);
-  1.4.89 — Latest и защищена от удаления.
+  Сейчас на GitHub: Android/ТВ 1.4.88–1.4.92 (5 версий), Windows 1.4.89–1.4.92 (1.4.89 —
+  Latest и защищена, далее три последних 1.4.90–1.92).
 - GitHub в РФ часто недоступен: зеркала `ghfast.top`, `gh-proxy.com`; API-лимит — резервная
   atom-лента. Windows-обновлятор пропускает релизы без `setup.exe`.
 - Android-обновление: `releases?per_page=30` (не `latest`), выбор максимальной версии с APK,
@@ -492,8 +492,11 @@ partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
   кладёт `libgojni.so` в APK дважды (XA4301). Класс привязки переименован
   `Transforms\Metadata.xml` в `Libbox.LibboxCore` (в Java остаётся `libbox.Libbox`) — иначе
   генератор привязок выдаёт BG8403. AAR пересобран под 16-КБ страницы Android 16
-  (`-extldflags=-Wl,-z,max-page-size=16384`); `publish-android.ps1` выравнивает APK
-  через `zipalign -P 16 -f 4`.
+  (`-extldflags=-Wl,-z,max-page-size=16384`, сейчас из sing-box **1.14.12**);
+  `publish-android.ps1` выравнивает APK через `zipalign -P 16 -f 4`. При обновлении
+  версии libbox новые методы `PlatformInterface` реализовать в `VieNLinkJavaPlatform.java`
+  и `LibBoxPlatform.cs` (в 1.14.12 это `underAppStore()` → `false`), а `arm32`-библиотеку
+  для ТВ пересобрать из того же тега (`libgojni-armeabi-v7a.so.zip`).
 - `ConnectivityManager.GetAllNetworks()` не использовать: список сетей — через
   `NetworkRegistry.Snapshot()` (современный `RegisterNetworkCallback`, подстановочный
   запрос, отдельный `HandlerThread`; старт в `VieNLinkApp.OnCreate`). В Java-мосте
