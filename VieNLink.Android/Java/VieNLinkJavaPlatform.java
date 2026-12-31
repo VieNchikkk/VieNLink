@@ -133,6 +133,12 @@ public final class VieNLinkJavaPlatform implements PlatformInterface {
     }
 
     @Override
+    public boolean underAppStore() {
+        // Сайдлоад-сборка: магазин не ограничивает возможности.
+        return false;
+    }
+
+    @Override
     public boolean underNetworkExtension() {
         return false;
     }

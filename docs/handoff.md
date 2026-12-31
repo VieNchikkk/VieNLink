@@ -3,6 +3,19 @@
 Обновлено: 31.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.92 (31.12.2026): Android — ядро sing-box 1.14.12 и адаптивная иконка.**
+  `libbox.aar` пересобран из `SagerNet/sing-box` v1.14.12 (arm64: 37 459 284 б, SHA-256
+  `A510E945…`; `x/mobile v0.0.0-20261210021432-8278c22f72ca`; PT_LOAD `p_align=0x4000`);
+  для ТВ пересобран arm32 (`libgojni-armeabi-v7a.so.zip` 35 679 911 б, SHA-256 `3E3B2E23…`).
+  В `PlatformInterface` 1.14.12 добавлен `underAppStore()` — реализован в
+  `VieNLinkJavaPlatform.java` и `LibBoxPlatform.cs` как `false` (сайдлоад).
+  Иконка: `mipmap-anydpi-v26/ic_launcher.xml` + `drawable/ic_launcher_foreground.xml`
+  (векторный WL `#9CCDB0`), `drawable/ic_launcher_background.xml` (градиент) и
+  `<monochrome>` для Android 13+; PNG в `mipmap-*` остаются запасными. Сборки Android
+  Debug/Release/TestBuild/TvBuild/JavaPlatform=false — 0/0; TestBuild 1.4.92 на RMX5120
+  (10537): иконка адаптивная, `TUN поднят`, `Ядро запущено, состояние: Running`,
+  `Подключение подтверждено`; тестовый пакет удалён. Версия 1.4.92 / 10537; стабильная
+  1.4.89 защищена.
 - **1.4.91 (31.12.2026): Android — сети через `RegisterNetworkCallback`, без `#pragma`/`NoWarn`.**
   `NetworkCompat.cs` удалён; добавлен `NetworkRegistry` (подстановочный
   `RegisterNetworkCallback`, отдельный `HandlerThread`, снимки с `NetworkCapabilities` и

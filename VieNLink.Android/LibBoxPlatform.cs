@@ -181,6 +181,9 @@ internal sealed class LibBoxPlatform : Java.Lang.Object, IPlatformInterface
 
     public string? TailscaleHostname() => null;
 
+    /// <summary>Сайдлоад-сборка: магазин не ограничивает возможности.</summary>
+    public bool UnderAppStore() => false;
+
     public bool UnderNetworkExtension() => false;
 
     /// <summary>Пускаем определение внешнего интерфейса через наш protect(fd).</summary>

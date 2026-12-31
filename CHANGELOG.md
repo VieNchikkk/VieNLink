@@ -1,5 +1,31 @@
 ﻿# История изменений
 
+## 1.4.92 — Windows и Android, 31.12.2026
+
+- **Android: ядро sing-box обновлено с 1.14.4 до 1.14.12.**
+  - `libbox.aar` пересобран из `SagerNet/sing-box` v1.14.12 (`gomobile`/`gobind` из
+    `x/mobile v0.0.0-20261210021432-8278c22f72ca`), arm64-v8a — 37 459 284 б, SHA-256
+    `A510E945D1A0FC037134CC5F045134A6194C9C2F424C791445CEDEAB1BC3839`; PT_LOAD с
+    `p_align=0x4000` (16-КБ страницы Android 16) сохранены.
+  - Для 32-битного ТВ пересобран `arm` из того же тега: `libgojni-armeabi-v7a.so.zip`
+    — 35 679 911 б, SHA-256 `3E3B2E236D834DFCE8BE649EB43E3706A334B5D54C66D9ACECDF41101B921B8D`
+    (`Java_libbox_*` на месте).
+  - В `PlatformInterface` 1.14.12 добавлен `underAppStore()` — реализован в
+    `VieNLinkJavaPlatform.java` и `LibBoxPlatform.cs` (заглушка `false`, сайдлоад).
+- **Android: адаптивная иконка.**
+  - `mipmap-anydpi-v26/ic_launcher.xml`: `drawable/ic_launcher_foreground.xml` (векторный
+    знак WL мятного цвета `#9CCDB0` в безопасной зоне 66dp), `drawable/ic_launcher_background.xml`
+    (тёмный графитовый градиент) и слой `<monochrome>` для тематических иконок Android 13+;
+    PNG в `mipmap-*` остаются запасными. На лаунчере RMX5120 (Android 17) иконка адаптивная,
+    знак не обрезается.
+  - `VieNLink.Android/Libs/README.md` и `docs/android-design.md` §15 обновлены под 1.14.12.
+- Windows-код не менялся (общая версия 1.4.92).
+- Проверки: Android Debug/Release/TestBuild/TvBuild/JavaPlatform=false — 0 предупреждений /
+  0 ошибок. TestBuild 1.4.92 на RMX5120 (Android 17, versionCode 10537): иконка в лаунчере
+  адаптивная, `libgojni.so` загружается, `TUN поднят`, `Ядро запущено, состояние: Running`,
+  `Подключение подтверждено` и скорость замерились; тестовый пакет удалён.
+- `versionCode` 10537.
+
 ## 1.4.91 — Windows и Android, 31.12.2026
 
 - **Android: перечисление сетей переведено на современный `RegisterNetworkCallback`;

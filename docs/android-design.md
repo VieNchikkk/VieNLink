@@ -420,15 +420,18 @@ powershell -File build\publish-android.ps1   # release\VieNLink-<версия>-a
 
 Политика конфиденциальности — `docs/privacy.md`.
 
-### Ядро libbox.aar — собрано 21.11.2026, пересобрано 31.12.2026 под 16-КБ страницы
+### Ядро libbox.aar — собрано 21.11.2026, пересобрано 31.12.2026 (sing-box 1.14.12, 16-КБ страницы)
 
-`VieNLink.Android\Libs\libbox.aar` — **35,4 МБ** (37 107 809 б, SHA-256
-`B17DBD50B4D3B10CF9E6D93B395EE5CF985F5E73DEBAF4D6A7319B906B9E4A5B`), arm64-v8a, из
-исходников `SagerNet/sing-box` тега `v1.14.4`. 31.12.2026 пересобран тем же
-`gomobile`/`gobind` (`x/mobile v0.0.0-20261117202452-47699113848a`) с
-`-extldflags=-Wl,-z,max-page-size=16384` — Android 16 требует страниц 16 КБ. Все сегменты
-PT_LOAD имеют `p_align=0x4000`, `classes.jar` и `AndroidManifest.xml` побайтно совпали со
-старой сборкой. `publish-android.ps1` выравнивает APK через `zipalign -P 16 -f 4`.
+`VieNLink.Android\Libs\libbox.aar` — **35,7 МБ** (37 459 284 б, SHA-256
+`A510E945D1A0FC037134CC5F045134A6194C9C2F424C791445CEDEAB1BC3839`), arm64-v8a, из
+исходников `SagerNet/sing-box` тега `v1.14.12` (обновлено с v1.14.4 31.12.2026).
+В `PlatformInterface` 1.14.12 добавлен метод `underAppStore()` — реализован в
+`VieNLinkJavaPlatform.java` и `LibBoxPlatform.cs` заглушкой `false` (сайдлоад).
+`gomobile`/`gobind` обновлён до `x/mobile v0.0.0-20261210021432-8278c22f72ca` (как в
+go.mod v1.14.12). Сборка с `-extldflags=-Wl,-z,max-page-size=16384` — Android 16 требует
+страниц 16 КБ. Все сегменты PT_LOAD имеют `p_align=0x4000`, `AndroidManifest.xml` прежний,
+`classes.jar` новый (добавлен `underAppStore()`). `publish-android.ps1` выравнивает APK через
+`zipalign -P 16 -f 4`.
 Команда (без прав администратора):
 
 ```powershell
@@ -439,7 +442,8 @@ $env:ANDROID_NDK_HOME = "$env:LOCALAPPDATA\android-ndk"
 $env:JAVA_HOME = "$env:LOCALAPPDATA\jdk17"
 $env:CGO_ENABLED = 1
 $env:PATH = "$($go | Split-Path);$gobin;$env:JAVA_HOME\bin;" + $env:PATH
-Push-Location "$env:TEMP\opencode\sing-box-v1.14.4"
+Push-Location "$env:TEMP\opencode\sing-box-v1.14.12\sing-box-1.14.12"
+& $go get -tool golang.org/x/mobile/cmd/gobind
 & "$gobin\gomobile.exe" bind "-target=android/arm64" -androidapi 26 `
   "-tags=with_gvisor,with_quic,with_utls,with_clash_api,with_wireguard" `
   "-ldflags=-checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o libbox.aar ./experimental/libbox
@@ -478,7 +482,7 @@ $env:ANDROID_NDK_HOME = "$env:LOCALAPPDATA\android-ndk"
 $env:JAVA_HOME = "$env:LOCALAPPDATA\jdk17"
 $env:CGO_ENABLED = 1
 $env:PATH = "$go;$gobin;$env:JAVA_HOME\bin;" + $env:PATH
-Push-Location "$env:TEMP\sb-src\sing-box-1.14.4"   # исходники тега v1.14.4
+Push-Location "$env:TEMP\opencode\sing-box-v1.14.12\sing-box-1.14.12"   # исходники тега v1.14.12
 & "$gobin\gomobile.exe" bind "-target=android/arm" -androidapi 26 `
   "-tags=with_gvisor,with_quic,with_utls,with_clash_api,with_wireguard" `
   "-ldflags=-checklinkname=0" -o libbox-arm32.aar ./experimental/libbox
@@ -486,6 +490,10 @@ Push-Location "$env:TEMP\sb-src\sing-box-1.14.4"   # исходники тега
 
 Из полученного AAR берём `jni/armeabi-v7a/libgojni.so` → `VieNLink.Android\Libs\libgojni-armeabi-v7a.so`
 (в репозиторий кладём отдельным файлом: собранный AAR с двумя ABI весит под 200 МБ).
+31.12.2026 библиотека обновлена вместе с arm64 до `SagerNet/sing-box` v1.14.12:
+`libgojni-armeabi-v7a.so` 111 510 120 б, `libgojni-armeabi-v7a.so.zip` 35 679 911 б
+(SHA-256 `3E3B2E236D834DFCE8BE649EB43E3706A334B5D54C66D9ACECDF41101B921B8D`), символы
+`Java_libbox_*` на месте, PT_LOAD `Align 0x1000` (32-битный ARM).
 `build\publish-android.ps1 -Abi armeabi-v7a` собирает APK с `RuntimeIdentifier=android-arm`
 и добавляет эту библиотеку в `lib/armeabi-v7a/libgojni.so` перед `zipalign`/подписью.
 
