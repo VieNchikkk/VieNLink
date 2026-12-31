@@ -14,9 +14,17 @@
   `NetworkCallback` (кэш обновляется в его обратных вызовах, очищается в
   `stopInterfaceMonitor`); `getAllNetworks()` больше нет ни в C#, ни в Java. В проекте нет
   `#pragma` и `NoWarn`. Сборки Android Debug/Release/TestBuild/TvBuild/JavaPlatform=false —
-  0/0. TestBuild 1.4.91 установлен на RMX5120 (10536): в logcat
-  `Тест реестра сетей: WIFI+VALIDATED`. Версия `1.4.91` / `versionCode` 10536;
-  стабильная 1.4.89 по-прежнему защищена (`stable-1.4.89-protection`).
+  0/0; SelfTest `parsers` — «ИТОГ: всё в порядке». TestBuild 1.4.91 установлен на RMX5120
+  (10536): в logcat `Тест реестра сетей: WIFI+VALIDATED` (тестовый пакет удалён).
+  Собрано и опубликовано: setup 97 008 296 б `2EE7D85A…`, ZIP 104 952 563 б `6104F32D…`,
+  phone APK 45 504 231 б `E4CB2ED6…`, TV APK 40 461 255 б `75F3E886…`; установлено
+  ПК 1.4.91.0 (`ProductVersion 1.4.91-beta+993535e…`, `%LOCALAPPDATA%\Programs\VieNLink`,
+  запущен `--minimized`) и RMX5120 1.4.91/10536 (`adb install -r`, TUN Running, подключение
+  подтверждено); pre-release `v1.4.91-beta`, `v1.4.91-android`, `v1.4.91-android-tv` на
+  коммите `993535e`, ассеты сверены по SHA-256. Удалены `v1.4.86-android`,
+  `v1.4.86-android-tv`, `v1.4.88-beta`; на GitHub остались Android/ТВ 1.4.87–1.4.91 (5) и
+  Windows 1.4.89–1.4.91 (3). Версия `1.4.91` / `versionCode` 10536; стабильная 1.4.89
+  по-прежнему защищена (`stable-1.4.89-protection`, Latest, полные релизы).
 - **1.4.90 (31.12.2026): структурный рефакторинг Android + чистая сборка + ядро
   libbox под 16-КБ страницы.** Четыре самых крупных класса разбиты на partial-файлы по
   ответственности: `MainActivity` (4011 строк) → `MainActivity.cs` + `.Navigation`,
