@@ -60,10 +60,8 @@ internal static class NodeAvailability
     /// </summary>
     public static bool IsUsable(ProxyNode node, int recheckMinutes, bool onlyMine, DateTime nowUtc) =>
         node.Status == NodeStatus.Working &&
-        // Подтверждённый провал (FailCount > 0) исключает сервер из выбора для подключения,
-        // даже если последний успех ещё укладывается в окно свежести: иначе кнопка сервиса
-        // и автовыбор предлагали сервер, который только что не прошёл проверку (а
-        // PickVerifiedAsync мог выбрать его сразу после провала в этой же проверке).
+        // Для выбора/подключения — только без подтверждённого провала: один провал
+        // оставляет сервер в счётчиках (GraceFailures), но подключаемся к надёжному.
         node.FailCount <= 0 &&
         HasSuccess(node) &&
         (!onlyMine || node.IsMine) &&
@@ -99,7 +97,10 @@ internal static class NodeAvailability
         node.Status == NodeStatus.Working &&
         HasSuccess(node) &&
         (!onlyMine || node.IsMine) &&
-        node.FailCount <= 0;
+        (node.FailCount <= 0 ||
+         (node.FailCount <= NodeHealth.GraceFailures &&
+          node.CheckedAtUtc is { } checkedAt &&
+          DateTime.UtcNow - checkedAt < TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes)));
 
     /// <summary>
     /// Правило показа счётчиков и списка «Рабочие» с учётом стартового окна: пока

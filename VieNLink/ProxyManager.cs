@@ -289,12 +289,11 @@ internal sealed class ProxyManager : IAsyncDisposable
                 // а под нагрузкой сети ответ приходит медленнее.
                 var probeTimeout = wasWorking ? Math.Max(timeoutMs, 4500) : timeoutMs;
 
-                // Все службы проверяем всегда: иначе служба, однажды отмеченная false,
-                // у рабочего сервера уже никогда не проверялась заново (Discord/YouTube
-                // работают, а значка/счётчика нет). Частоту ограничивает срок проверки.
-                var checkYoutube = true;
-                var checkTelegram = true;
-                var checkDiscord = true;
+                // Лёгкая перепроверка: Cloudflare и только уже отмеченные службы.
+                // Все службы сразу перегружали слабые серверы и давали ложный провал.
+                var checkYoutube = !wasWorking || node.YoutubeOk != false;
+                var checkTelegram = !wasWorking || node.TelegramOk != false;
+                var checkDiscord = !wasWorking || node.DiscordOk != false;
 
                 var universalTask = api.TestDelayAsync(node.Tag, probeTimeout, cancellationToken, UniversalTestUrl);
                 var youtubeTask = checkYoutube

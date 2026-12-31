@@ -4463,10 +4463,10 @@ internal static class Program
                     Status = NodeStatus.Working,
                     DelayMs = 120,
                     CheckedAtUtc = now,
-                    FailCount = 1,
+                    FailCount = NodeHealth.GraceFailures + 1,
                 },
                 onlyMine: false, now),
-            "подтверждённый провал убирает узел из счётчиков");
+            "второй подтверждённый провал убирает узел из счётчиков");
         Check(!NodeAvailability.IsUsable(
                 new ProxyNode
                 {
@@ -6034,8 +6034,8 @@ internal static class Program
             "без стартового окна устаревший скрыт");
         var failed = Node("failed", 50, now.AddMinutes(-1), failCount: 1);
         Check(!NodeAvailability.IsUsable(failed, NodeLimits.WorkingRecheckMinutes, false, now) &&
-              !NodeAvailability.IsCountableForDisplay(failed, false, now, startupGrace: true),
-            "подтверждённый провал не выбирается даже в стартовом окне");
+              NodeAvailability.IsCountableForDisplay(failed, false, now, startupGrace: true),
+            "один подтверждённый провал не выбирается для подключения, но остаётся в счётчике (льгота 1 провала)");
         var fresh = Node("fresh", 80, now.AddMinutes(-1));
         Check(NodeAvailability.IsUsable(fresh, NodeLimits.WorkingRecheckMinutes, false, now),
             "свежий рабочий доступен для подключения");

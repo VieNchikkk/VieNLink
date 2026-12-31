@@ -1738,7 +1738,7 @@ internal static class ProbeClient
             // (FailCount сброшен в 0). Рабочий сервер с подтверждённым провалом остаётся
             // Working до 5-го провала, но в «рабочих» сводки не считается: иначе
             // «рабочих 8 из 10, удалено 2, с провалом 5» противоречило само себе.
-            if (node.Status == NodeStatus.Working && node.FailCount <= 0)
+            if (node.Status == NodeStatus.Working && node.FailCount <= NodeHealth.GraceFailures)
             {
                 working++;
                 if (!wasWorking)

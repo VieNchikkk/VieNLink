@@ -1497,12 +1497,22 @@ internal static class NodeTester
             }
         }
 
-        // Все службы у каждого сервера, включая ранее отмеченные false: иначе
-        // Discord/YouTube, однажды не открывшийся, больше никогда не проверялся
-        // и сервер навсегда оставался «без Discord». Частоту перепроверки теперь
-        // ограничивает срок CheckedAtUtc (см. ProbeClient.RunBatchAsync), а не
-        // ежеминутный повтор того же свежего сервера.
-        return ProbeUrls;
+        // Новый сервер и полная проверка — все службы. Фоновая перепроверка
+        // рабочего — только Cloudflare и уже отмеченные службы: шесть параллельных
+        // запросов на каждый бесплатный сервер перегружали его, и рабочий падал
+        // в провал сразу после появления. Ложный Discord у выбранного сервера
+        // исправляет TunnelService по реальному трафику.
+        if (!wasWorking || fullDomains)
+        {
+            return ProbeUrls;
+        }
+
+        var probes = ProbeUrls.Where(probe =>
+            probe.Service == "Cloudflare" ||
+            (probe.Service == "YouTube" && node.YoutubeOk != false) ||
+            (probe.Service == "Telegram" && node.TelegramOk != false) ||
+            (probe.Service == "Discord" && node.DiscordOk != false)).ToArray();
+        return probes.Length == 0 ? ProbeUrls : probes;
     }
 
     /// <summary>Записывает результат проверки одного сервиса, не трогая остальные.</summary>
