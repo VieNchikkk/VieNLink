@@ -14,9 +14,16 @@
   подписи «не проверялись за 30 мин». TUN-обход сохранён (проверка в нём работает; ПК:
   `VieNLink.exe` и `sing-box.exe` direct; Android: приложение и `:probe` вне VpnService).
   SelfTest `statuslogic`/`parsers`/`checkconfigs` — «ИТОГ: всё в порядке»; Windows/SelfTest,
-  Android Debug/Release/TestBuild/TvBuild/JavaPlatform=false — 0/0. 1.4.94 (10539) на
-  телефоне: 36 из 50 рабочих, авто-проверка включена, идёт перепроверка скрытых. Версия
-  1.4.94 / 10539; стабильная 1.4.89 защищена.
+  Android Debug/Release/TestBuild/TvBuild/JavaPlatform=false — 0/0. Собрано и опубликовано:
+  setup 97 013 536 б `74461DEA…`, ZIP 104 952 087 б `FCD18C99…`, phone APK 45 873 124 б
+  `DDE40116…`, TV APK 40 809 668 б `92750FB7…`. Установлено: ПК 1.4.94.0 (`ProductVersion
+  1.4.94-beta+0c3f743…`, запущен `--minimized`, SS-GB подключён), RMX5120 1.4.94/10539
+  (авто-проверка включена; перепроверка 50 рабочих — 42 подтверждено, 8 с провалом, удалено
+  0; скрытые перепроверяются партиями, удалено 0). Опубликованы pre-release `v1.4.94-beta`,
+  `v1.4.94-android`, `v1.4.94-android-tv` на коммите `0c3f743`; удалены `v1.4.90-android`,
+  `v1.4.90-android-tv`, `v1.4.91-beta`. На GitHub: Android/ТВ 1.4.89 (защищённая) и
+  1.4.91–1.4.94 (5 версий), Windows 1.4.89 (Latest, защищена) + 1.4.92–1.4.94 (три
+  последних). Версия 1.4.94 / 10539.
 - **1.4.93 (31.12.2026): проверка серверов работает при TUN-обходе (Android и ПК), обход не
   останавливается.** Android: сняты запреты `IsBypassMode` в `ProbeClient` (`RunAsync`,
   `RunBatchAsync`, `EnsureWorkingQuotaAsync`), `ProbeScheduler` (фон и добор сервисов) и
