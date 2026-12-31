@@ -3,6 +3,27 @@
 Обновлено: 31.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.89 (31.12.2026): продолжение аудита конфликтов ядер и проверок — TUN-обход,
+  ручной поиск и обновление источников.** `ProbeClient.RunAsync` сам проверяет
+  `TunnelService.IsBypassMode` и возвращает «В TUN-обходе проверка серверов недоступна…»
+  — раньше запрет обходили `RunUserAsync` (кнопка «Проверить»), `RecheckRejectedAsync`,
+  `RunHiddenBatchAsync`, `PickVerifiedAsync`, и :probe запускался в TUN-обходе, где
+  провайдер режет трафик (ложные провалы). `IsLiveTunnelNode` исключает `IsBypassMode`
+  и `IsTestTunnel`. `FindNodesAsync` держит `BeginManualRun`/`EndManualRun` на весь
+  прогон (включая перепроверку рабочих после партий новых) — фон не вклинивается
+  между `RunBatchesAsync` и `RunBatchAsync(workingOnly, manual: true)`.
+  `SourcesActivity.RunRefreshAsync` вытесняет фоновую партию
+  (`TakeOverForManualAsync` + `RunBatchAsync(manual: true)`), а не получает «Проверка
+  уже идёт». Проверено дополнительно: `Maintenance`/`ProbeScheduler` (guard'ы, Gate),
+  `NodeStore.SaveNodes` под `Gate`, ПК (скрытое ядро `probe-config.json`/22000+, свой
+  `SingBoxRunner`, ручная `waitForGate: true`, фон `false`, `RunIdleTestAsync` не идёт
+  при TUN-обходе), DNS :probe явный, порты/конфиги разведены. SelfTest `statuslogic` —
+  «ИТОГ: всё в порядке»; Windows Release/Android Debug — 0 ошибок. Артефакты 1.4.89:
+  setup 97 010 896 б (`C48354B3AEE315F8C031D0DE96752DA48EBFB7D2E4D94F0D98FB4D186BA34783`),
+  ZIP 104 952 687 б (`9EE517379170C9496EC8A6D77591056EBC235E251FA99F7E1327F894644D8507`),
+  phone APK 45 479 655 б (`EAA7BB96ED563487092C5A1003D17987CB4B084DDA0BE37D11C83B7571F48EB1`),
+  TV 40 448 967 б (`DE46A2F90AFCAF6C1308F44EB1FA9D41B100E862F5786576FC1E75C35103F1A6`).
+  Установлено на RMX5120 (versionCode 10534) и ПК (1.4.89.0). `versionCode` 10534.
 - **1.4.88 (31.12.2026): аудит конфликтов ядер и проверок — ручные проверки вытесняют
   фоновую, тестовый VPN отсева не мешает проверке серверов.** `ProbeClient`:
   `TakeOverProbeAsync` (отмена фоновой, ожидание выхода старого `RunAsync`/`Gate` до 10 с

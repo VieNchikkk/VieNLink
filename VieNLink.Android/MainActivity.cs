@@ -1905,6 +1905,9 @@ public sealed partial class MainActivity : BaseActivity
         // Явное действие пользователя снимает прежнюю остановку.
         ProbeClient.Resume();
         _finding = true;
+        // Держим ручной режим на весь прогон (включая перепроверку рабочих после
+        // партий новых): иначе фон успевает занять :probe между вызовами.
+        var previousManualRun = ProbeClient.BeginManualRun();
         // Ручная проверка перепроверяет и ранее рабочие: на время прогона показываем
         // их в счётчиках (окно продлевается перед каждой партией ниже), чтобы они
         // не выпадали из шапки просто из-за возраста проверки, пока идёт очередь.
@@ -2027,6 +2030,7 @@ public sealed partial class MainActivity : BaseActivity
                 RefreshHeader();
             }
 
+            ProbeClient.EndManualRun(previousManualRun);
             cts.Dispose();
         }
     }

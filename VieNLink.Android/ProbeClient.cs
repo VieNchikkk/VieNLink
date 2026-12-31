@@ -565,6 +565,9 @@ internal static class ProbeClient
     /// старого RunAsync (освобождения <see cref="Gate"/>) и фонового StopProbeProcess,
     /// затем снимаем паузу, которую ставит <see cref="Cancel"/>.
     /// </summary>
+    internal static Task TakeOverForManualAsync(CancellationToken cancellationToken) =>
+        TakeOverProbeAsync(cancellationToken);
+
     private static async Task TakeOverProbeAsync(CancellationToken cancellationToken)
     {
         Resume();
@@ -1041,6 +1044,15 @@ internal static class ProbeClient
         if (_paused)
         {
             return new NodeTestSummary(0, 0, 0, StoppedError);
+        }
+
+        // В TUN-обходе проверка серверов запрещена (как в RunBatchAsync): иначе ручные
+        // проверки в обход этого запрета запускали :probe, а трафик обхода режет
+        // провайдер, и серверы получали ложные провалы.
+        if (TunnelService.IsBypassMode)
+        {
+            return new NodeTestSummary(0, 0, 0,
+                "В TUN-обходе проверка серверов недоступна: он перехватывает весь трафик.");
         }
 
         if (!await Gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
@@ -1641,6 +1653,8 @@ internal static class ProbeClient
     /// теряет значок Discord у работающего сервера.
     /// </summary>
     private static bool IsLiveTunnelNode(ProxyNode node) =>
+        !TunnelService.IsBypassMode &&
+        !TunnelService.IsTestTunnel &&
         NodeStore.Selected?.Id is { } selectedId &&
         selectedId.Equals(node.Id, StringComparison.OrdinalIgnoreCase) &&
         (TunnelService.State == TunnelState.Running || CoreRuntime.IsRunning);

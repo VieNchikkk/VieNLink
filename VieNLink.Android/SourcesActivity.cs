@@ -555,9 +555,21 @@ public sealed class SourcesActivity : BaseActivity
             if (NodeStore.Settings.TestAfterRefresh)
             {
                 SetProgress("Проверяю новые серверы в :probe…");
-                var tested = await ProbeClient.RunBatchAsync(NodeTester.MaxBatch, CancellationToken.None);
-                SetProgress(tested.Error ?? $"Источники обновлены; проверено {tested.Tested}, " +
-                                            $"рабочих {tested.Working}");
+                // Ручное обновление источников с проверкой вытесняет фоновую партию,
+                // иначе при занятом :probe проверка не выполнится («Проверка уже идёт»).
+                var previousManualRun = ProbeClient.BeginManualRun();
+                try
+                {
+                    await ProbeClient.TakeOverForManualAsync(CancellationToken.None);
+                    var tested = await ProbeClient.RunBatchAsync(
+                        NodeTester.MaxBatch, CancellationToken.None, manual: true);
+                    SetProgress(tested.Error ?? $"Источники обновлены; проверено {tested.Tested}, " +
+                                                $"рабочих {tested.Working}");
+                }
+                finally
+                {
+                    ProbeClient.EndManualRun(previousManualRun);
+                }
             }
         }
         catch (Exception exception)

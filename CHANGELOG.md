@@ -1,5 +1,34 @@
 ﻿# История изменений
 
+## 1.4.89 — Windows и Android, 31.12.2026
+
+- **Продолжение аудита конфликтов ядер и проверок: TUN-обход, ручной поиск и
+  обновление источников больше не запускают :probe в обход запрета и не проигрывают фону.**
+  - Android (`ProbeClient.cs`): проверка `TunnelService.IsBypassMode` перенесена в
+    `RunAsync` — раньше её обходили `RunUserAsync` (кнопка «Проверить»),
+    `RecheckRejectedAsync` (перепроверка отсева), `RunHiddenBatchAsync` и
+    `PickVerifiedAsync`: :probe запускался в TUN-обходе, где провайдер режет трафик,
+    и серверы получали ложные провалы. Теперь все пути возвращают «В TUN-обходе
+    проверка серверов недоступна: он перехватывает весь трафик».
+    `IsLiveTunnelNode` больше не считает TUN-обход и тестовый VPN «живым трафиком
+    выбранного сервера» (не защищает флаги в обходе и в тестовом туннеле отсева).
+  - Android (`MainActivity.cs`): `FindNodesAsync` («Проверить серверы») держит ручной
+    режим (`BeginManualRun`/`EndManualRun`) на весь прогон, включая перепроверку
+    рабочих после партий новых, — фон не занимает :probe между
+    `RunBatchesAsync` и `RunBatchAsync(workingOnly, manual: true)`.
+  - Android (`SourcesActivity.cs`): ручное «Обновить источники» с проверкой
+    вытесняет фоновую партию (`TakeOverForManualAsync` + `RunBatchAsync(manual: true)`),
+    а не завершается «Проверка уже идёт».
+- Дополнительно проверено (конфликтов нет): `Maintenance`/`ProbeScheduler` уважают
+  `IsManualRun`/`IsPaused` и `Gate`; `NodeStore.SaveNodes` под `Gate`; ПК — скрытое
+  ядро на `probe-config.json`/портах 22000+, свой `SingBoxRunner`, ручная проверка
+  `waitForGate: true`, фон — `false`, `RunIdleTestAsync` не идёт при TUN-обходе;
+  `Apply`/`ApplyLiveResults` — под актуальный снимок и live-флаги выбранного; DNS
+  :probe явный; порты/конфиги процессов разведены.
+- SelfTest `statuslogic` — «ИТОГ: всё в порядке»; Windows Release / Android Debug —
+  0 ошибок.
+- `versionCode` 10534.
+
 ## 1.4.88 — Windows и Android, 31.12.2026
 
 - **Аудит конфликтов между ядрами и проверками: ручные проверки вытесняют фоновую,

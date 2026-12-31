@@ -214,6 +214,10 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
   `files/probe` и temp `cache/probe`, свой секрет; приложение исключено из TUN
   (`AddDisallowedApplication(PackageName)`); ПК — `probe-config.json`, порты 22000+,
   свой `SingBoxRunner`, ручная проверка ждёт gate (`waitForGate: true`).
+  В 1.4.89: запрет TUN-обхода (`TunnelService.IsBypassMode`) перенесён в
+  `ProbeClient.RunAsync` (все пути); `IsLiveTunnelNode` исключает `IsBypassMode` и
+  `IsTestTunnel`; `FindNodesAsync` держит `BeginManualRun/EndManualRun` на весь прогон;
+  `SourcesActivity` вытесняет фон (`TakeOverForManualAsync` + `manual: true`).
 - **Скрытая проверка не стирает live-флаги выбранного сервера (1.4.86):**
   `ProbeClient.Apply`/`ApplyLiveResults` не сбрасывают уже подтверждённые `YoutubeOk`/
   `TelegramOk`/`DiscordOk`/`UniversalOk` у сервера, через который идёт трафик туннеля
