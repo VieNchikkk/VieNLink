@@ -94,13 +94,18 @@ internal sealed class HiddenProbeService : IAsyncDisposable
 
                     var aliveIds = new HashSet<string>(
                         alive.Select(node => node.Id), StringComparer.OrdinalIgnoreCase);
+                    var missedWorkingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var node in ordered.Where(node => !aliveIds.Contains(node.Id)))
                     {
                         // Грубый TCP-опрос не должен наказывать уже проверенный сервер:
                         // мобильная/домашняя сеть может не дать соединения просто так.
+                        // Но и исключать его из партии нельзя: иначе рабочий сервер не
+                        // проверяется, через 30 минут выпадает из счётчика и пропадает
+                        // из отсева. Отдаём его пробному ядру — оно и решит судьбу.
                         if (node.Status == NodeStatus.Working)
                         {
                             node.TriedAtUtc = DateTime.UtcNow;
+                            missedWorkingIds.Add(node.Id);
                             continue;
                         }
 
@@ -110,10 +115,12 @@ internal sealed class HiddenProbeService : IAsyncDisposable
                     }
 
                     NodeNegativeCache.Flush();
+                    ordered = ordered
+                        .Where(node => aliveIds.Contains(node.Id) || missedWorkingIds.Contains(node.Id))
+                        .ToList();
                     progress?.Report(
-                        $"TCP-отсев: проверено {originalCount - alive.Count} из {originalCount} не отвечают, " +
-                        $"дальше проверяются {alive.Count}");
-                    ordered = alive;
+                        $"TCP-отсев: из {originalCount} не отвечают {originalCount - alive.Count}, " +
+                        $"дальше проверяются {ordered.Count}");
                     if (ordered.Count == 0)
                     {
                         return new TestSummary(originalCount, 0, 0, 0);

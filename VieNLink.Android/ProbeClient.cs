@@ -21,6 +21,14 @@ internal static class ProbeClient
 
     private static CancellationTokenSource? _current;
     private static volatile bool _paused;
+    /// <summary>Фоновая остановка :probe; новый ручной запуск ждёт её, чтобы старый
+    /// StopProbeProcess не убил только что запущенный процесс проверки.</summary>
+    private static Task _stopTask = Task.CompletedTask;
+
+    private static void RequestStopProbe()
+    {
+        _stopTask = Task.Run(StopProbeProcess);
+    }
 
     /// <summary>
     /// Поиск остановлен пользователем: фоновые партии не запускаются, пока он сам
@@ -48,7 +56,7 @@ internal static class ProbeClient
         // Не блокируем UI: если :probe завис в native-коде, ожидание системного
         // сервиса или остановки процесса может занять секунды. Журнал тоже пишем в фоне:
         // запись файла на UI-потоке — лишняя задержка нажатия.
-        _ = Task.Run(() =>
+        _stopTask = Task.Run(() =>
         {
             StopProbeProcess();
             AppLog.Write("probe", "Поиск серверов остановлен пользователем");
@@ -73,7 +81,7 @@ internal static class ProbeClient
             // Проверка уже завершилась.
         }
 
-        _ = Task.Run(StopProbeProcess);
+        RequestStopProbe();
     }
 
     /// <summary>Снова разрешает поиск: пользователь нажал «Проверить» или кнопку сервиса.</summary>
@@ -551,7 +559,9 @@ internal static class ProbeClient
     public static async Task<NodeTestSummary> RunUserAsync(
         IReadOnlyList<ProxyNode> nodes,
         CancellationToken cancellationToken,
-        IProgress<ProbeProgress>? progress = null)
+        IProgress<ProbeProgress>? progress = null,
+        bool fullDomains = true,
+        string? onlyService = null)
     {
         var previousManualRun = _manualRun;
         _manualRun = true;
@@ -567,11 +577,23 @@ internal static class ProbeClient
                 }
             }
 
+            // Старый StopProbeProcess из Cancel() ещё может работать: дожидаемся
+            // его, иначе он способен убить только что запущенный новый :probe.
+            try
+            {
+                await _stopTask.WaitAsync(TimeSpan.FromSeconds(4), cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Завис на завершении — дальше RunAsync сам погасит прошлый :probe.
+            }
+
             // Cancel() прежней фоновой партии ставит паузу — снимаем её для своей проверки.
             Resume();
             for (var attempt = 0; ; attempt++)
             {
-                var summary = await RunAsync(nodes, cancellationToken, progress).ConfigureAwait(false);
+                var summary = await RunAsync(nodes, cancellationToken, progress, fullDomains,
+                    onlyService: onlyService).ConfigureAwait(false);
                 if (summary.Error != BusyError || attempt >= 8)
                 {
                     return summary;
@@ -585,6 +607,20 @@ internal static class ProbeClient
             _manualRun = previousManualRun;
         }
     }
+
+    /// <summary>
+    /// Начать ручную проверку на несколько партий: пока она идёт, фоновый планировщик
+    /// не должен вклиниваться между партиями и отбирать :probe. Возвращает прежнее
+    /// состояние для <see cref="EndManualRun"/>.
+    /// </summary>
+    public static bool BeginManualRun()
+    {
+        var previous = _manualRun;
+        _manualRun = true;
+        return previous;
+    }
+
+    public static void EndManualRun(bool previous) => _manualRun = previous;
 
     public static async Task<(NodeTestSummary Summary, int Batches)> RunBatchesAsync(
         int batches,
@@ -909,7 +945,7 @@ internal static class ProbeClient
     /// </summary>
     public static int ApplyPendingResults()
     {
-        if (ProbeScheduler.IsProbeProcess() || IsRunning)
+        if (ProbeScheduler.IsProbeProcess() || IsRunning || _manualRun)
         {
             return 0;
         }
@@ -1031,14 +1067,19 @@ internal static class ProbeClient
                         .Select(node => node.Id)
                         .ToHashSet(StringComparer.OrdinalIgnoreCase);
                     var precheckDead = new List<ProxyNode>();
+                    var missedWorking = new List<ProxyNode>();
                     foreach (var node in nodes.Where(node => !aliveIds.Contains(node.Id)))
                     {
                         // TCP-опрос — грубая проверка: мобильная сеть может не дать
                         // соединения просто так. Рабочему серверу это не засчитываем
-                        // как провал — его судьбу решает проверка через прокси.
+                        // как провал, но и не выбрасываем его из партии — его судьбу
+                        // решает проверка через прокси. Иначе не ответивший по TCP
+                        // рабочий не проверялся вовсе, через 30 минут выпадал из
+                        // счётчика и не попадал в отсев (исчезал бесследно).
                         if (node.Status == NodeStatus.Working)
                         {
                             node.TriedAtUtc = DateTime.UtcNow;
+                            missedWorking.Add(node);
                             continue;
                         }
 
@@ -1052,7 +1093,12 @@ internal static class ProbeClient
                     // висят в кэше мёртвыми и раздувают «В списке» до перезагрузки.
                     NodeStore.DropDeadNodes(precheckDead, negativeCache: false);
                     NodeStore.SaveNodes();
-                    toTest = alive;
+                    var missedIds = missedWorking
+                        .Select(node => node.Id)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    toTest = nodes
+                        .Where(node => aliveIds.Contains(node.Id) || missedIds.Contains(node.Id))
+                        .ToList();
                     if (toTest.Count == 0)
                     {
                         ReportActivity($"TCP-отсев: {dropped} серверов не отвечают", 10);
@@ -1170,7 +1216,7 @@ internal static class ProbeClient
                     // При «Остановить поиск» (_paused) процесс уже гасит ProbeClient.Cancel.
                     if (!_paused)
                     {
-                        _ = Task.Run(StopProbeProcess);
+                        RequestStopProbe();
                     }
 
                     RestoreLiveBackups(liveBackups);
@@ -1294,7 +1340,7 @@ internal static class ProbeClient
         {
             if (!_paused)
             {
-                _ = Task.Run(StopProbeProcess);
+                RequestStopProbe();
             }
 
             RestoreLiveBackups(liveBackups);
@@ -1455,6 +1501,7 @@ internal static class ProbeClient
         // в :probe: за время партии NodeStore.Merge мог пересобрать список
         // (обновление источников), и запись в старый объект терялась бы.
         var current = NodeStore.IndexById();
+        var changed = false;
         foreach (var item in live.Nodes)
         {
             if (!applied.Add(item.Id) || !current.TryGetValue(item.Id, out var node))
@@ -1482,6 +1529,12 @@ internal static class ProbeClient
             node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
             node.FailCount = item.FailCount;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            NodeStore.InvalidateCountsNow();
         }
     }
 
@@ -1734,6 +1787,9 @@ internal static class ProbeClient
             HiddenNodeStore.Save(hiddenItems);
         }
 
+        // Кэш сводок мог быть посчитан до применения результатов: сбрасываем,
+        // чтобы счётчик в шапке и итоговые числа совпадали сразу.
+        NodeStore.InvalidateCountsNow();
         var removed = NodeStore.DropDeadNodes(result.Nodes
             .Select(item => byId.TryGetValue(item.Id, out var node) ? node : null)
             .Where(node => node is not null)

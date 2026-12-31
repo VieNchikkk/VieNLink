@@ -33,6 +33,13 @@ internal static class ProbeScheduler
     /// <summary>Искать новые серверы в ближайшем такте (например, сразу после обновления источников).</summary>
     public static void RequestSearchNow() => Interlocked.Exchange(ref _searchNow, 1);
 
+    /// <summary>
+    /// Пользователь только что перепроверил рабочие серверы вручную: не запускаем
+    /// автоматическую перепроверку рабочих сразу следом (счётчик не должен прыгать
+    /// «35 → 32 → 35»); следующая плановая — через обычные 10 минут.
+    /// </summary>
+    public static void NotifyManualWorkingCheck() => _lastRecheckUtc = DateTime.UtcNow;
+
     public static void Start(Android.Content.Context context)
     {
         // На ТВ фонового поиска и проверки нет вообще: рабочие серверы приходят с ПК

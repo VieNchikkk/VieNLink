@@ -44,7 +44,12 @@ public partial class MainWindow
     {
         // В отсев попадают только те, кто раньше реально работал. Мусорные
         // непроверенные серверы просто удаляются и не занимают место.
-        if (!NodeAvailability.HasSuccess(node))
+        // FailCount >= RemoveAfterFailures бывает только у рабочего сервера:
+        // непроверенный отсеивается уже на втором провале. Это страхует случай,
+        // когда быстрая проверка одного сервиса стёрла флаги успеха, — иначе
+        // сервер исчезал бы и из «Рабочих», и из «Отсева».
+        if (!NodeAvailability.HasSuccess(node) &&
+            node.FailCount < NodeLimits.RemoveAfterFailures)
         {
             return;
         }

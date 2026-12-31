@@ -256,15 +256,44 @@ public partial class MainWindow
         }
     }
 
+    private bool _checkingWorkingHeader;
+
     /// <summary>
-    /// Нажатие на щит «рабочие серверы» в шапке: ручная проверка только рабочих
-    /// серверов (включая устаревшие и с провалом, но ещё не удалённые) — без поиска
-    /// новых. Показывает ход в строке состояния, можно отменить кнопкой «Отменить».
+    /// Нажатие на кнопку «Проверить» рядом со счётчиком рабочих серверов в шапке:
+    /// ручная проверка только серверов, показанных в счётчике, — без поиска новых.
+    /// Во время проверки кнопка оранжевая «Остановить», повторное нажатие отменяет её.
     /// </summary>
-    private async void OnHeaderWorkingChipClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private async void OnHeaderWorkingChipClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        if (_checkingWorkingHeader)
+        {
+            _operation?.Cancel();
+            return;
+        }
+
         await RecheckWorkingServersAsync();
+    }
+
+    /// <summary>Вид кнопки «Проверить · рабочих» во время ручной проверки.</summary>
+    private void SetHeaderWorkingChecking(bool checking)
+    {
+        _checkingWorkingHeader = checking;
+        if (HeaderWorkingChip is null)
+        {
+            return;
+        }
+
+        HeaderWorkingChip.Style = (Style)FindResource(checking
+            ? "HeaderWorkingActiveButton"
+            : "HeaderWorkingButton");
+        HeaderWorkingChip.ToolTip = checking
+            ? "Идёт проверка рабочих серверов. Нажмите, чтобы остановить"
+            : "Нажмите, чтобы вручную проверить рабочие серверы. Число — сколько рабочих серверов сейчас в списке";
+        if (HeaderWorkingActionText is not null)
+        {
+            HeaderWorkingActionText.Text = checking ? "Остановить" : "Проверить";
+        }
     }
 
     private async Task RecheckWorkingServersAsync()
@@ -279,6 +308,7 @@ public partial class MainWindow
             return;
         }
 
+        SetHeaderWorkingChecking(true);
         try
         {
             // Ровно те серверы, что сейчас в счётчике «рабочих серверов» (как в
@@ -332,6 +362,7 @@ public partial class MainWindow
         }
         finally
         {
+            SetHeaderWorkingChecking(false);
             EndOperation();
             if (_startupGraceActive && !HasStaleWorkingNodes())
             {

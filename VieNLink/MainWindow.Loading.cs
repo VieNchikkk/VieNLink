@@ -597,7 +597,7 @@ public partial class MainWindow
 
         if (HeaderNodesText is not null)
         {
-            HeaderNodesText.Text = $"рабочих из {total} серверов";
+            HeaderNodesText.Text = $"из {total} серверов";
         }
 
         if (HeaderYoutubeText is not null)

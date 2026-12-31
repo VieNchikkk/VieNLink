@@ -59,6 +59,10 @@ public sealed partial class MainActivity : BaseActivity
     private TextView? _workingCount;
     private TextView? _workingDelta;
     private ImageView? _workingRefreshIcon;
+    private LinearLayout? _workingCheckButton;
+    private TextView? _workingCheckLabel;
+    private bool _workingCheckRunning;
+    private bool _workingSpin;
 
     /// <summary>Сколько рабочих было перед текущим (или последним) прогоном.</summary>
     private int _workingBaseline = -1;
@@ -811,8 +815,9 @@ public sealed partial class MainActivity : BaseActivity
         _serverServicesRow.Visibility = ViewStates.Visible;
         nodeCard.AddView(_serverServicesRow);
 
-        // Одна общая рамка: слева «Быстрое подключение», справа — рабочие серверы
-        // (щит, число, дельта, подпись) без отдельных вложенных плашек.
+        // Заголовок «Быстрое подключение» с дельтой изменения числа рабочих —
+        // отдельная строка; кнопка проверки рабочих идёт ниже во всю ширину, чтобы
+        // ничего не перекрывать на узком экране (31.12.2026).
         var servicesHeaderRow = Ui.Row(this);
         servicesHeaderRow.SetPadding(Ui.Dp(this, 10), Ui.Dp(this, 3), Ui.Dp(this, 10), Ui.Dp(this, 3));
         servicesHeaderRow.Background = Ui.Rounded(Color.Argb(36, P.Accent.R, P.Accent.G, P.Accent.B), 10, this,
@@ -825,20 +830,30 @@ public sealed partial class MainActivity : BaseActivity
         servicesTitle.LetterSpacing = 0f;
         servicesTitle.SetSingleLine(true);
         servicesTitle.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        // Заголовок занимает свободное место: счётчик и подпись справа не сжимаются
-        // и не переносятся на узком экране.
         servicesHeaderRow.AddView(servicesTitle, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WrapContent, 1f));
 
+        // Дельта изменения числа рабочих — справа в строке заголовка; слот
+        // зарезервирован, чтобы заголовок не прыгал.
+        _workingDelta = Ui.Text(this, string.Empty, 11f, P.Muted, bold: true);
+        _workingDelta.SetPadding(Ui.Dp(this, 6), 0, 0, 0);
+        _workingDelta.SetMinWidth(Ui.Dp(this, Ui.IsCompactLayout ? 16 : 22));
+        _workingDelta.Gravity = GravityFlags.End;
+        _workingDelta.Visibility = ViewStates.Invisible;
+        servicesHeaderRow.AddView(_workingDelta, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+        card.AddView(servicesHeaderRow, servicesHeaderLayout);
+
         // Кнопка «Проверить рабочие серверы»: щит, число, подпись и явное действие
-        // со значком обновления. Заполненная зелёная кнопка с рамкой, тенью и
-        // анимацией нажатия — видно, что это кнопка (31.12.2026). По нажатию
+        // со значком обновления. Заполненная зелёная кнопка во всю ширину с рамкой,
+        // тенью и анимацией нажатия — видно, что это кнопка (31.12.2026). По нажатию
         // запускается ручная перепроверка рабочих серверов.
         var onChip = P.AccentContrast;
         var chipTone = P.Positive;
         var workingChip = Ui.Row(this);
-        workingChip.SetPadding(Ui.Dp(this, 8), Ui.Dp(this, 3), Ui.Dp(this, 7), Ui.Dp(this, 3));
-        workingChip.SetMinimumHeight(Ui.Dp(this, 36));
+        workingChip.SetGravity(GravityFlags.CenterVertical);
+        workingChip.SetPadding(Ui.Dp(this, 10), Ui.Dp(this, 4), Ui.Dp(this, 10), Ui.Dp(this, 4));
+        workingChip.SetMinimumHeight(Ui.Dp(this, 40));
         workingChip.Background = Ui.PressableGradient(
             this,
             chipTone,
@@ -895,21 +910,26 @@ public sealed partial class MainActivity : BaseActivity
         _workingCount.SetPadding(Ui.Dp(this, 4), 0, 0, 0);
         workingChip.AddView(_workingCount, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
-        // Подпись «рабочих серверов»: на узком экране короче.
-        var workingLabel = Ui.Text(this, Ui.IsCompactLayout ? "рабочих" : "рабочих серверов",
-            10f, onChip, bold: true);
+        // Подпись «рабочих серверов»: кнопка на всю ширину, места хватает и на
+        // узком экране.
+        var workingLabel = Ui.Text(this, "рабочих серверов", 10.5f, onChip, bold: true);
         workingLabel.SetSingleLine(true);
         workingLabel.SetPadding(Ui.Dp(this, 4), 0, 0, 0);
         workingChip.AddView(workingLabel, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
 
+        // Распорка: действие и значок — у правого края кнопки.
+        workingChip.AddView(new Space(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
         // Явная надпись действия и значок обновления — чтобы было понятно,
-        // что это кнопка «Проверить», а не просто счётчик.
-        var workingAction = Ui.Text(this, "Проверить", 9.5f, onChip, bold: true);
+        // что это кнопка «Проверить», а не просто счётчик. Во время проверки
+        // кнопка становится оранжевой, надпись — «Остановить», значок крутится.
+        var workingAction = Ui.Text(this, "Проверить", 10.5f, onChip, bold: true);
         workingAction.SetSingleLine(true);
-        workingAction.SetPadding(Ui.Dp(this, 6), 0, 0, 0);
         workingChip.AddView(workingAction, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+        _workingCheckButton = workingChip;
+        _workingCheckLabel = workingAction;
 
         _workingRefreshIcon = new ImageView(this);
         var refreshDrawable = Ui.Icon(this, Resource.Drawable.ic_refresh);
@@ -919,21 +939,14 @@ public sealed partial class MainActivity : BaseActivity
             _workingRefreshIcon.SetImageDrawable(refreshDrawable);
         }
 
-        var refreshLayout = new LinearLayout.LayoutParams(Ui.Dp(this, 13), Ui.Dp(this, 13));
-        refreshLayout.LeftMargin = Ui.Dp(this, 4);
+        var refreshLayout = new LinearLayout.LayoutParams(Ui.Dp(this, 14), Ui.Dp(this, 14));
+        refreshLayout.LeftMargin = Ui.Dp(this, 5);
         workingChip.AddView(_workingRefreshIcon, refreshLayout);
-        servicesHeaderRow.AddView(workingChip, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
-
-        // Дельта изменения числа рабочих — рядом с кнопкой, а не на цветном фоне.
-        _workingDelta = Ui.Text(this, string.Empty, 11f, P.Muted, bold: true);
-        _workingDelta.SetPadding(Ui.Dp(this, 6), 0, 0, 0);
-        _workingDelta.SetMinWidth(Ui.Dp(this, Ui.IsCompactLayout ? 16 : 22));
-        _workingDelta.Gravity = GravityFlags.Left;
-        _workingDelta.Visibility = ViewStates.Invisible;
-        servicesHeaderRow.AddView(_workingDelta, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
-        card.AddView(servicesHeaderRow, servicesHeaderLayout);
+        var workingChipLayout = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        workingChipLayout.TopMargin = Ui.Dp(this, 6);
+        card.AddView(workingChip, workingChipLayout);
+        ApplyWorkingCheckState(_workingCheckRunning);
         var tv = DeviceProfile.IsTelevision;
         var serviceRow1 = Ui.Row(this);
         serviceRow1.SetPadding(0, Ui.Dp(this, 6), 0, 0);
@@ -2038,7 +2051,7 @@ public sealed partial class MainActivity : BaseActivity
     /// </summary>
     private async Task RecheckWorkingServersAsync()
     {
-        if (_finding)
+        if (_workingCheckRunning)
         {
             try
             {
@@ -2049,14 +2062,40 @@ public sealed partial class MainActivity : BaseActivity
                 // Прогон уже закончился.
             }
 
-            ProbeClient.Cancel();
-            _finding = false;
-            _headerDetail = "Проверка рабочих серверов остановлена";
-            _headerDetailUntil = DateTime.UtcNow.AddSeconds(15);
-            UpdateFindButton("Проверить серверы");
-            UpdateProbeBadge();
+            // Не ставим всю фоновую автоматику на паузу из-за остановки ручной
+            // проверки: гасим только текущий прогон, состояние кнопки сбросит
+            // завершение задачи.
+            ProbeClient.StopCurrent();
+            _headerDetail = "Останавливаю проверку рабочих…";
+            _headerDetailUntil = DateTime.MaxValue;
             RefreshHeader();
             return;
+        }
+
+        if (_finding)
+        {
+            // Идёт другой ручной поиск (например, «Проверить серверы»): не запускаем
+            // две проверки одновременно — останавливаем его и ждём завершения.
+            try
+            {
+                _findCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Прогон уже закончился.
+            }
+
+            ProbeClient.StopCurrent();
+            for (var wait = 0; wait < 20 && _finding; wait++)
+            {
+                await Task.Delay(150);
+            }
+
+            if (_finding)
+            {
+                Ui.Toast(this, "Дождитесь окончания текущей проверки");
+                return;
+            }
         }
 
         if (_connecting)
@@ -2065,15 +2104,15 @@ public sealed partial class MainActivity : BaseActivity
             return;
         }
 
-        // Фоновая партия уступает место ручной проверке рабочих.
-        if (ProbeClient.IsRunning)
-        {
-            ProbeClient.Cancel();
-            await Task.Delay(800);
-        }
-
-        ProbeClient.Resume();
+        // Пока идёт ручная проверка рабочих, фоновый планировщик не вклинивается
+        // между партиями: иначе :probe занят другой партией и ручная проверка
+        // обрывается с «Проверка уже идёт» (конфликт двух проверок).
+        var previousManualRun = ProbeClient.BeginManualRun();
         _finding = true;
+        ApplyWorkingCheckState(true);
+        // Автоматический такт не должен перепроверять рабочих сразу после ручной:
+        // иначе счётчик в шапке «прыгает» (было 35 → 32 → 35).
+        ProbeScheduler.NotifyManualWorkingCheck();
         NodeStore.ExtendStartupGrace();
         UpdateProbeBadge();
         _workingBaseline = NodeStore.HeaderSummary().Working;
@@ -2138,10 +2177,11 @@ public sealed partial class MainActivity : BaseActivity
                             : "Проверка рабочих серверов…";
                     RefreshHeader();
                 }));
-                // TCP-предпроверка как раньше: она не считает провалом недоступный
-                // по TCP рабочий сервер (мобильная сеть может не дать соединение),
-                // поэтому одна ручная проверка не обнуляет счётчик «рабочих».
-                var summary = await ProbeClient.RunAsync(
+                // Явное действие пользователя: RunUserAsync сам отменяет фоновую
+                // партию, дожидается освобождения :probe и повторяет попытку при
+                // «Проверка уже идёт». TCP-предпроверка внутри не считает провалом
+                // недоступный по TCP рабочий сервер, но и не выбрасывает его из партии.
+                var summary = await ProbeClient.RunUserAsync(
                     chunk,
                     cts.Token,
                     progress,
@@ -2159,6 +2199,8 @@ public sealed partial class MainActivity : BaseActivity
             }
 
             NodeStore.EndStartupGraceIfNoStale();
+            NodeStore.InvalidateCountsNow();
+            ProbeScheduler.NotifyManualWorkingCheck();
             var live = NodeStore.HeaderSummary().Working;
             var change = live - _workingBaseline;
             var changeText = change == 0
@@ -2190,14 +2232,88 @@ public sealed partial class MainActivity : BaseActivity
             {
                 _findCts = null;
                 _finding = false;
+                ApplyWorkingCheckState(false);
                 UpdateProbeBadge();
                 _ = Task.Run(() => NodeStore.SaveNodes(force: true));
                 UpdateFindButton("Проверить серверы");
                 RefreshHeader();
             }
 
+            ProbeClient.EndManualRun(previousManualRun);
             cts.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Вид кнопки «Проверить» в зависимости от хода ручной проверки рабочих серверов:
+    /// обычно зелёная «Проверить», во время проверки — оранжевая «Остановить» с
+    /// вращающимся значком обновления.
+    /// </summary>
+    private void ApplyWorkingCheckState(bool checking)
+    {
+        _workingCheckRunning = checking;
+        if (_workingCheckButton is null)
+        {
+            return;
+        }
+
+        var tone = checking ? P.Warning : P.Positive;
+        _workingCheckButton.Background = Ui.PressableGradient(
+            this,
+            tone,
+            Ui.Blend(tone, Color.Black, 0.28f),
+            Ui.Blend(tone, Color.White, 0.16f),
+            Ui.Blend(tone, Color.Black, 0.12f),
+            12,
+            Ui.Blend(tone, Color.White, 0.34f),
+            1.2f);
+        _workingCheckButton.ContentDescription = checking
+            ? "Идёт проверка рабочих серверов. Нажмите, чтобы остановить"
+            : "Проверить рабочие серверы";
+        if (_workingCheckLabel is not null)
+        {
+            _workingCheckLabel.Text = checking ? "Остановить" : "Проверить";
+        }
+
+        if (checking)
+        {
+            StartWorkingSpin();
+        }
+        else
+        {
+            _workingSpin = false;
+            _workingRefreshIcon?.Animate()?.Cancel();
+            if (_workingRefreshIcon is not null)
+            {
+                _workingRefreshIcon.Rotation = 0f;
+            }
+        }
+    }
+
+    /// <summary>Непрерывное вращение значка обновления, пока идёт проверка рабочих.</summary>
+    private void StartWorkingSpin()
+    {
+        var icon = _workingRefreshIcon;
+        if (icon is null || !_workingCheckRunning)
+        {
+            _workingSpin = false;
+            return;
+        }
+
+        _workingSpin = true;
+        icon.Rotation = 0f;
+        icon.Animate().Rotation(360f).SetDuration(900).Start();
+        new Handler(Looper.MainLooper!).PostDelayed(() =>
+        {
+            if (_workingSpin && ReferenceEquals(icon, _workingRefreshIcon))
+            {
+                StartWorkingSpin();
+            }
+            else if (ReferenceEquals(icon, _workingRefreshIcon))
+            {
+                icon.Rotation = 0f;
+            }
+        }, 900);
     }
 
     /// <summary>

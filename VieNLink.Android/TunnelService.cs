@@ -188,6 +188,13 @@ public sealed class TunnelService : VpnService
     /// </summary>
     private static volatile bool _confirmed;
 
+    // Уточнение служб выбранного сервера по реальному трафику через туннель:
+    // карточка «СЕРВЕР ОТКРЫВАЕТ» не должна показывать неполный набор (например,
+    // только YT и TG, хотя Discord тоже работает).
+    private static readonly SemaphoreSlim _serviceBadgeGate = new(1, 1);
+    private static string? _serviceBadgesNodeId;
+    private static DateTime _serviceBadgesCheckedAtUtc = DateTime.MinValue;
+
     /// <summary>Подключение подтверждено проверкой через активный туннель.</summary>
     public static bool IsConfirmed => _confirmed;
 
@@ -980,6 +987,122 @@ public sealed class TunnelService : VpnService
     /// <summary>Запрошена немедленная проверка; если такт уже шёл, повторим его после завершения.</summary>
     private static int _healthRequested;
 
+    /// <summary>
+    /// Проверяет через туннель те службы выбранного сервера, которые ещё не отмечены,
+    /// и дописывает подтверждённые (только true — ранее проверенные не стираем).
+    /// Работает в фоне после подтверждения подключения и не чаще раза в 10 минут
+    /// на сервер; при выборочной маршрутизации сайтов не применяется (там успех
+    /// запроса не доказывает, что он шёл через сервер).
+    /// </summary>
+    private static async Task RefreshSelectedServiceBadgesAsync(ProxyNode selected)
+    {
+        if (SettingsStore.Current.SiteRouteMode != SiteRouteMode.All)
+        {
+            return;
+        }
+
+        if (!await _serviceBadgeGate.WaitAsync(0).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        try
+        {
+            var now = DateTime.UtcNow;
+            if (string.Equals(_serviceBadgesNodeId, selected.Id, StringComparison.OrdinalIgnoreCase) &&
+                now - _serviceBadgesCheckedAtUtc < TimeSpan.FromMinutes(10))
+            {
+                return;
+            }
+
+            if (State != TunnelState.Running || IsBypassMode || _testTunnel || !CoreRuntime.IsRunning)
+            {
+                return;
+            }
+
+            var missing = new List<NodeStore.QuickService>();
+            if (selected.YoutubeOk != true)
+            {
+                missing.Add(NodeStore.QuickService.YouTube);
+            }
+
+            if (selected.TelegramOk != true)
+            {
+                missing.Add(NodeStore.QuickService.Telegram);
+            }
+
+            if (selected.DiscordOk != true)
+            {
+                missing.Add(NodeStore.QuickService.Discord);
+            }
+
+            if (selected.UniversalOk != true)
+            {
+                missing.Add(NodeStore.QuickService.Universal);
+            }
+
+            if (missing.Count == 0)
+            {
+                _serviceBadgesNodeId = selected.Id;
+                _serviceBadgesCheckedAtUtc = now;
+                return;
+            }
+
+            var changed = false;
+            foreach (var service in missing)
+            {
+                if (NodeStore.Selected?.Id != selected.Id || State != TunnelState.Running ||
+                    _testTunnel || !CoreRuntime.IsRunning)
+                {
+                    return;
+                }
+
+                var ok = await NetworkProbe.HasServiceTrafficAsync(service, CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (!ok)
+                {
+                    continue;
+                }
+
+                switch (service)
+                {
+                    case NodeStore.QuickService.YouTube:
+                        selected.YoutubeOk = true;
+                        break;
+                    case NodeStore.QuickService.Telegram:
+                        selected.TelegramOk = true;
+                        break;
+                    case NodeStore.QuickService.Discord:
+                        selected.DiscordOk = true;
+                        break;
+                    case NodeStore.QuickService.Universal:
+                        selected.UniversalOk = true;
+                        break;
+                }
+
+                changed = true;
+                AppLog.Write("health",
+                    $"«{NodeDisplay.Name(selected)}»: подтверждена служба " +
+                    $"{NodeStore.ServiceKey(service)} по реальному трафику");
+            }
+
+            _serviceBadgesNodeId = selected.Id;
+            _serviceBadgesCheckedAtUtc = DateTime.UtcNow;
+            if (changed)
+            {
+                NodeStore.SaveNodes();
+            }
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("health", "Не удалось уточнить службы выбранного сервера", exception);
+        }
+        finally
+        {
+            _serviceBadgeGate.Release();
+        }
+    }
+
     private async Task HealthTickAsync()
     {
         if (Interlocked.CompareExchange(ref _healthBusy, 1, 0) != 0)
@@ -1186,6 +1309,10 @@ public sealed class TunnelService : VpnService
                     TunnelWidget.Update(Android.App.Application.Context);
                 }
 
+                // Дополняем отметки служб выбранного сервера по факту: раньше при
+                // подключении к серверу, найденному под YouTube/Telegram, карточка
+                // показывала только YT/TG, хотя Discord через него тоже работал.
+                _ = RefreshSelectedServiceBadgesAsync(selected);
                 return;
             }
 

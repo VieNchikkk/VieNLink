@@ -180,6 +180,52 @@
         <Setter Property="BorderBrush" Value="{DynamicResource DangerSurfaceBrush}" />
     </Style>
 
+    <!-- Компактные кликабельные счётчики в шапке: выглядят как бейджи,
+         но являются кнопками (нажатие подключает нужный сервис). -->
+    <Style x:Key="HeaderServiceButton" TargetType="Button" BasedOn="{StaticResource SmallButton}">
+        <Setter Property="Padding" Value="7,3" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Margin" Value="0,0,5,0" />
+    </Style>
+
+    <Style x:Key="HeaderWorkingButton" TargetType="Button" BasedOn="{StaticResource HeaderServiceButton}">
+        <Setter Property="Background" Value="{DynamicResource AccentSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+    </Style>
+
+    <!-- Кнопка ручной проверки рабочих во время работы: оранжевая, «Остановить». -->
+    <Style x:Key="HeaderWorkingActiveButton" TargetType="Button" BasedOn="{StaticResource HeaderWorkingButton}">
+        <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+    </Style>
+
+    <Style x:Key="HeaderYouTubeButton" TargetType="Button" BasedOn="{StaticResource HeaderServiceButton}">
+        <Setter Property="Background" Value="{DynamicResource YouTubeSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource YouTubeBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource YouTubeBorderBrush}" />
+    </Style>
+
+    <Style x:Key="HeaderDiscordButton" TargetType="Button" BasedOn="{StaticResource HeaderServiceButton}">
+        <Setter Property="Background" Value="{DynamicResource DiscordSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource DiscordBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource DiscordBorderBrush}" />
+    </Style>
+
+    <Style x:Key="HeaderTelegramButton" TargetType="Button" BasedOn="{StaticResource HeaderServiceButton}">
+        <Setter Property="Background" Value="{DynamicResource TelegramSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TelegramBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource TelegramBorderBrush}" />
+    </Style>
+
+    <Style x:Key="HeaderUniversalButton" TargetType="Button" BasedOn="{StaticResource HeaderServiceButton}">
+        <Setter Property="Background" Value="{DynamicResource UniversalSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource UniversalBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource UniversalBorderBrush}" />
+    </Style>
+
     <!-- Сервисные кнопки: тонированная плашка и значок в цвете бренда. -->
     <Style x:Key="YouTubeSmallButton" TargetType="Button" BasedOn="{StaticResource SmallButton}">
         <Setter Property="Background" Value="{DynamicResource YouTubeSurfaceBrush}" />

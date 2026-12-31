@@ -534,6 +534,9 @@ internal static class NodeStore
         _headerStamp = 0;
     }
 
+    /// <summary>Сбросить кэш сводок после изменения статусов в :probe (без слияния списка).</summary>
+    public static void InvalidateCountsNow() => InvalidateCounts();
+
     public static (int Total, int Working, int Universal, int Youtube, int Telegram, int Discord) Summary(
         bool requireFresh = false)
     {
@@ -1687,7 +1690,13 @@ internal static class NodeStore
             // мёртвый адрес, его в скрытые не берём.
             foreach (var node in tested.Where(node => node.Status == NodeStatus.Dead))
             {
-                if (NodeAvailability.HasSuccess(node))
+                // FailCount >= RemoveAfterFailures бывает только у сервера, который
+                // раньше был рабочим (непроверенный отсеивается уже на втором провале).
+                // Это нужно, даже если быстрая проверка одного сервиса стёрла флаги
+                // успеха: такой сервер обязан попасть в отсев, а не в скрытый список,
+                // иначе он исчезает и из «Рабочих», и из «Отсева».
+                if (NodeAvailability.HasSuccess(node) ||
+                    node.FailCount >= NodeLimits.RemoveAfterFailures)
                 {
                     RejectedNodeStore.Add(node, RejectedNode.Describe(node));
                 }
