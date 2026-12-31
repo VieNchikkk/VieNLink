@@ -21,8 +21,17 @@
   «Универсального» (Zona) проверяет адреса Zona. ПК `ProbeBlockedDomainsAsync` больше не
   перезаписывает `DiscordOk` и проверяет `discord.com` через API-шлюз; Android
   `BuildFullProbes` — так же. SelfTest `parsers`, `checkconfigs` — «ИТОГ: всё в порядке»,
-  `statuslogic` — после повтора (2 сетевых теста gstatic/google); Windows/Android — 0 ошибок.
-  Версия 1.4.96 / 10541.
+  `statuslogic` — 2 сетевых теста gstatic/google не прошли (таймаут внешней сети),
+  `parsers`/`checkconfigs` — «ИТОГ: всё в порядке»; Windows Release/Android Debug — 0 ошибок.
+  Собрано: setup 97 006 128 б (`F6104862…`), ZIP 104 952 062 б (`E41818B9…`), phone APK
+  45 868 775 б (`84F8B8C4…`), TV APK 40 805 319 б (`615188D8…`). Установлено: ПК 1.4.96.0
+  (`ProductVersion 1.4.96-beta+42ca1a7…`, `%LOCALAPPDATA%\Programs\VieNLink`, установщик
+  exit=0, запущен `--minimized`), RMX5120 1.4.96/10541 (`adb install -r`, запускается,
+  MainActivity на переднем плане); на ТВ не устанавливалось (просьба владельца). Опубликованы
+  pre-release `v1.4.96-beta`, `v1.4.96-android`, `v1.4.96-android-tv` на коммите `c843807`
+  (ассеты сверены по размерам и SHA-256); удалены `v1.4.92-android`, `v1.4.92-android-tv`,
+  `v1.4.93-beta`; на GitHub остались Android/ТВ 1.4.89 (защищённая) и 1.4.93–1.96 (5),
+  Windows 1.4.89 (Latest, защищена) + 1.4.94–1.96 (три последних). Версия 1.4.96 / 10541.
 - **1.4.95 (31.12.2026): серверы не удаляются при провале, скрытые возвращаются, TUN-проверка
   снова работает.** `NodeHealth.RegisterFailure` не ставит `Dead` (ни рабочим после 5, ни
   непроверенным) — запись остаётся в списке с `FailCount` и перепроверяется; в счётчиках

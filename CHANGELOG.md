@@ -26,8 +26,16 @@
     сначала пробует API-шлюз, затем корень. `TunnelService.RefreshSelectedServiceBadgesAsync`
     на ТВ для «Универсального» (Zona) проверяет адреса Zona, а не Cloudflare.
 - Проверки: SelfTest `parsers`, `checkconfigs` — «ИТОГ: всё в порядке»; `statuslogic` —
-  после повтора (две сетевые проверки gstatic/google зависят от внешней сети); Windows и
-  Android — 0 ошибок. `versionCode` 10541.
+  два сетевых теста gstatic/google не прошли из-за таймаута внешней сети (проверено
+  `Invoke-WebRequest`: хосты недоступны с ПК), остальные проверки — ok. Windows Release и
+  Android Debug — 0 ошибок. Собрано: setup 97 006 128 б (`F6104862…`), ZIP 104 952 062 б
+  (`E41818B9…`), phone APK 45 868 775 б (`84F8B8C4…`), TV APK 40 805 319 б (`615188D8…`).
+  Установлено: ПК 1.4.96.0 (`ProductVersion 1.4.96-beta+42ca1a7…`, запущен `--minimized`);
+  RMX5120 1.4.96/10541 (`adb install -r`, запускается без ошибок); на ТВ не устанавливалось.
+  Опубликованы pre-release `v1.4.96-beta`, `v1.4.96-android`, `v1.4.96-android-tv` на коммите
+  `c843807`; удалены `v1.4.92-android`, `v1.4.92-android-tv`, `v1.4.93-beta`. На GitHub:
+  Android/ТВ 1.4.89 (защищённая) и 1.4.93–1.96 (5 версий), Windows 1.4.89 (Latest, защищена)
+  + 1.4.94–1.96 (три последних). `versionCode` 10541.
 
 ## 1.4.95 — Windows и Android, 31.12.2026
 
