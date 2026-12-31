@@ -1517,6 +1517,24 @@ internal static class ProbeClient
                 backups[item.Id] = CaptureBackup(node);
             }
 
+            // Через выбранный сервер прямо сейчас идёт трафик: не даём промежуточному
+            // результату скрытого ядра стереть уже подтверждённые службы (см. Apply).
+            var liveTunnel = IsLiveTunnelNode(node);
+            var keepYoutube = liveTunnel && node.YoutubeOk == true;
+            var keepYoutubeDelay = node.YoutubeDelayMs;
+            var keepTelegram = liveTunnel && node.TelegramOk == true;
+            var keepTelegramDelay = node.TelegramDelayMs;
+            var keepUniversal = liveTunnel && node.UniversalOk == true;
+            var keepDiscord = liveTunnel && node.DiscordOk == true;
+            var keepDiscordDelay = node.DiscordDelayMs;
+            if (node.DiscordOk == true && item.DiscordOk != true)
+            {
+                AppLog.Write("probe",
+                    $"«{node.Name}»: :probe не подтвердил Discord (live={liveTunnel}, state={TunnelService.State}, " +
+                    $"core={CoreRuntime.IsRunning}, selected={NodeStore.Selected?.Id}, node={node.Id}) — " +
+                    (liveTunnel ? "оставляю подтверждённый" : "сбрасываю"));
+            }
+
             node.Status = item.Status;
             node.DelayMs = item.DelayMs;
             node.CheckedAtUtc = item.CheckedAtUtc;
@@ -1525,9 +1543,35 @@ internal static class ProbeClient
             node.TelegramOk = item.TelegramOk;
             node.UniversalOk = item.UniversalOk;
             node.DiscordOk = item.DiscordOk;
-            node.YoutubeDelayMs = item.YoutubeDelayMs;
-            node.TelegramDelayMs = item.TelegramDelayMs;
-            node.DiscordDelayMs = item.DiscordDelayMs;
+            node.YoutubeDelayMs = keepYoutube
+                ? keepYoutubeDelay ?? item.YoutubeDelayMs
+                : item.YoutubeDelayMs;
+            node.TelegramDelayMs = keepTelegram
+                ? keepTelegramDelay ?? item.TelegramDelayMs
+                : item.TelegramDelayMs;
+            node.DiscordDelayMs = keepDiscord
+                ? keepDiscordDelay ?? item.DiscordDelayMs
+                : item.DiscordDelayMs;
+            if (keepYoutube)
+            {
+                node.YoutubeOk = true;
+            }
+
+            if (keepTelegram)
+            {
+                node.TelegramOk = true;
+            }
+
+            if (keepUniversal)
+            {
+                node.UniversalOk = true;
+            }
+
+            if (keepDiscord)
+            {
+                node.DiscordOk = true;
+            }
+
             node.GooglevideoOk = item.GooglevideoOk;
             node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
@@ -1567,6 +1611,19 @@ internal static class ProbeClient
 
         NodeStore.SaveNodes();
     }
+
+    /// <summary>
+    /// Через этот сервер прямо сейчас идёт трафик туннеля. Скрытая проверка идёт
+    /// отдельным ядром через Clash API и может не подтвердить службу, которая реально
+    /// работает через выбранный исходящий (например, Discord открывается в приложении,
+    /// а одиночный запрос Clash API не проходит). Её результату нельзя стирать уже
+    /// подтверждённые флаги служб выбранного сервера: иначе карточка «СЕРВЕР ОТКРЫВАЕТ»
+    /// теряет значок Discord у работающего сервера.
+    /// </summary>
+    private static bool IsLiveTunnelNode(ProxyNode node) =>
+        NodeStore.Selected?.Id is { } selectedId &&
+        selectedId.Equals(node.Id, StringComparison.OrdinalIgnoreCase) &&
+        (TunnelService.State == TunnelState.Running || CoreRuntime.IsRunning);
 
     /// <summary>Переносит результаты из :probe в NodeStore и сохраняет кэш.</summary>
     private static NodeTestSummary Apply(ProbeResultFile result, IReadOnlySet<string>? workingBefore = null)
@@ -1702,6 +1759,25 @@ internal static class ProbeClient
                 ? workingBefore.Contains(node.Id)
                 : node.Status == NodeStatus.Working;
             var failuresBefore = node.FailCount;
+            // Подтверждённые службы выбранного сервера, через который идёт трафик,
+            // скрытая проверка не стирает (см. IsLiveTunnelNode): ложный Discord
+            // через Clash API не должен убирать DS с карточки работающего сервера.
+            var liveTunnel = IsLiveTunnelNode(node);
+            var keepYoutube = liveTunnel && node.YoutubeOk == true;
+            var keepYoutubeDelay = node.YoutubeDelayMs;
+            var keepTelegram = liveTunnel && node.TelegramOk == true;
+            var keepTelegramDelay = node.TelegramDelayMs;
+            var keepUniversal = liveTunnel && node.UniversalOk == true;
+            var keepDiscord = liveTunnel && node.DiscordOk == true;
+            var keepDiscordDelay = node.DiscordDelayMs;
+            if (node.DiscordOk == true && item.DiscordOk != true)
+            {
+                AppLog.Write("probe",
+                    $"«{node.Name}»: :probe не подтвердил Discord (live={liveTunnel}, state={TunnelService.State}, " +
+                    $"core={CoreRuntime.IsRunning}, selected={NodeStore.Selected?.Id}, node={node.Id}) — " +
+                    (liveTunnel ? "оставляю подтверждённый" : "сбрасываю"));
+            }
+
             node.Status = item.Status;
             node.DelayMs = item.DelayMs;
             node.CheckedAtUtc = item.CheckedAtUtc;
@@ -1710,9 +1786,35 @@ internal static class ProbeClient
             node.TelegramOk = item.TelegramOk;
             node.UniversalOk = item.UniversalOk;
             node.DiscordOk = item.DiscordOk;
-            node.YoutubeDelayMs = item.YoutubeDelayMs;
-            node.TelegramDelayMs = item.TelegramDelayMs;
-            node.DiscordDelayMs = item.DiscordDelayMs;
+            node.YoutubeDelayMs = keepYoutube
+                ? keepYoutubeDelay ?? item.YoutubeDelayMs
+                : item.YoutubeDelayMs;
+            node.TelegramDelayMs = keepTelegram
+                ? keepTelegramDelay ?? item.TelegramDelayMs
+                : item.TelegramDelayMs;
+            node.DiscordDelayMs = keepDiscord
+                ? keepDiscordDelay ?? item.DiscordDelayMs
+                : item.DiscordDelayMs;
+            if (keepYoutube)
+            {
+                node.YoutubeOk = true;
+            }
+
+            if (keepTelegram)
+            {
+                node.TelegramOk = true;
+            }
+
+            if (keepUniversal)
+            {
+                node.UniversalOk = true;
+            }
+
+            if (keepDiscord)
+            {
+                node.DiscordOk = true;
+            }
+
             node.GooglevideoOk = item.GooglevideoOk;
             node.GooglevideoDelayMs = item.GooglevideoDelayMs;
             node.OpenDomains = item.OpenDomains;
@@ -1721,10 +1823,7 @@ internal static class ProbeClient
             // Через этот сервер прямо сейчас идёт трафик: провал скрытой проверки
             // (занятость, лимит соединений, разовый сбой) не повод убирать его.
             // Реальную смерть заметит health-check и переключит на запасной.
-            if (node.Status == NodeStatus.Dead &&
-                TunnelService.State == TunnelState.Running &&
-                NodeStore.Selected?.Id is { } selectedId &&
-                selectedId.Equals(node.Id, StringComparison.OrdinalIgnoreCase))
+            if (node.Status == NodeStatus.Dead && liveTunnel)
             {
                 node.Status = NodeStatus.Working;
                 node.FailCount = 0;

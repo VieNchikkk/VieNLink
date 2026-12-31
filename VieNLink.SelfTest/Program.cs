@@ -4478,6 +4478,28 @@ internal static class Program
                 },
                 NodeLimits.WorkingRecheckMinutes, onlyMine: false, now),
             "подтверждённый провал исключает узел из выбора для подключения");
+        Check(NodeAvailability.IsCountable(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    CheckedAtUtc = now.AddMinutes(-4),
+                    DiscordOk = true,
+                    FailCount = 1,
+                },
+                onlyMine: false, now),
+            "один подтверждённый провал оставляет свежий рабочий узел в счётчиках");
+        Check(!NodeAvailability.IsCountable(
+                new ProxyNode
+                {
+                    Status = NodeStatus.Working,
+                    DelayMs = 120,
+                    CheckedAtUtc = now.AddMinutes(-35),
+                    YoutubeOk = true,
+                    FailCount = 1,
+                },
+                onlyMine: false, now),
+            "с одним провалом узел с успехом старше 30 минут в счётчиках не показывается");
         Check(!NodeAvailability.IsCountable(
                 new ProxyNode
                 {

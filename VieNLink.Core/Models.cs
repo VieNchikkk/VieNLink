@@ -397,9 +397,9 @@ internal static class NodeHealth
         // Счётчик провалов только растёт; удаляем после RemoveAfterFailures провалов
         // подряд, но не раньше, чем с последнего успеха пройдёт WorkingDeadAfterMinutes:
         // иначе «моргающий» VLESS/Reality-сервер уезжает в отсев, хотя ещё жив.
-        // Свежесть проверки (CheckedAtUtc) не обновляем — сервер сам выпадает из рабочих
-        // (IsCountable: FailCount > 0 и возраст больше WorkingDeadAfterMinutes), поэтому
-        // в счётчиках и списке «Рабочие» он больше не показывается.
+        // Свежесть проверки (CheckedAtUtc) не обновляем — это время последнего успеха:
+        // сервер с одним провалом (GraceFailures) остаётся в счётчиках, пока успех не
+        // старше WorkingDeadAfterMinutes, и скрывается со второго подтверждённого провала.
         var deadEnough = node.CheckedAtUtc is null ||
                          DateTime.UtcNow - node.CheckedAtUtc.Value >=
                          TimeSpan.FromMinutes(NodeLimits.WorkingDeadAfterMinutes);

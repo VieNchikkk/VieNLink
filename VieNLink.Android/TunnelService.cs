@@ -1006,8 +1006,12 @@ public sealed class TunnelService : VpnService
         try
         {
             var now = DateTime.UtcNow;
+            // Повторная проверка недостающих служб — не чаще раза в минуту: если
+            // отметка пропала (например, скрытая проверка не подтвердила Discord через
+            // Clash API), карточка восстановит значок на ближайшем health-check, а не
+            // через 10 минут.
             if (string.Equals(_serviceBadgesNodeId, selected.Id, StringComparison.OrdinalIgnoreCase) &&
-                now - _serviceBadgesCheckedAtUtc < TimeSpan.FromMinutes(10))
+                now - _serviceBadgesCheckedAtUtc < TimeSpan.FromMinutes(1))
             {
                 return;
             }
@@ -1052,8 +1056,12 @@ public sealed class TunnelService : VpnService
 
             if (missing.Count == 0)
             {
+                // Все службы уже подтверждены — не ставим десятиминутную паузу:
+                // если флаг позже сбросится (например, скрытой проверкой), следующий
+                // же health-check перепроверит службу смешанным трафиком, а не через
+                // 10 минут.
                 _serviceBadgesNodeId = node.Id;
-                _serviceBadgesCheckedAtUtc = now;
+                _serviceBadgesCheckedAtUtc = DateTime.MinValue;
                 return;
             }
 
@@ -1163,12 +1171,9 @@ public sealed class TunnelService : VpnService
             }
 
             _serviceBadgesNodeId = selected.Id;
-            // Если что-то подтвердилось — не чаще раза в 10 минут на сервер;
-            // если ничего не добавилось, повторим через минуту (сервер мог быть
-            // занят/не ответил в этот момент, а служба уже работает).
-            _serviceBadgesCheckedAtUtc = changed
-                ? DateTime.UtcNow
-                : DateTime.UtcNow.AddMinutes(-9);
+            // Повтор — не раньше чем через минуту (сервер мог быть занят/не ответил
+            // в этот момент, а служба уже работает).
+            _serviceBadgesCheckedAtUtc = DateTime.UtcNow;
             if (changed)
             {
                 NodeStore.InvalidateCountsNow();
