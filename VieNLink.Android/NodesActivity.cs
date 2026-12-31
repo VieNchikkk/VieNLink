@@ -355,7 +355,7 @@ public sealed class NodesActivity : BaseActivity
                         // Пока идёт подтверждение провалов, показываем его стадию с номером
                         // партии, а не застывшее «Партия N из 5: 123 из 123 · рабочих 0».
                         Stage = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
-                            ? $"Партия {batch} из {ProbeClient.ManualBatches}: {state.Stage}"
+                            ? $"Партия {batch} из {ProbeClient.ManualBatches}: уточняю результаты…"
                             : $"Партия {batch} из {ProbeClient.ManualBatches}",
                     }));
             NodeStore.EndStartupGraceIfNoStale();

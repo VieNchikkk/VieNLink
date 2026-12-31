@@ -451,8 +451,8 @@ public sealed class TelegramActivity : BaseActivity
 
             if (node is null)
             {
-                Ui.Toast(this, "Нет живых серверов с доступом к Telegram");
-                SetStatus("Нет живых серверов с доступом к Telegram");
+                Ui.Toast(this, "Нет рабочих серверов с доступом к Telegram");
+                SetStatus("Нет рабочих серверов с доступом к Telegram");
                 return;
             }
 

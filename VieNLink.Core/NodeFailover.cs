@@ -223,11 +223,16 @@ internal static class NodeFailover
         bool onlyMine,
         string? failedFamily = null,
         bool preferTelegram = false,
-        Func<ProxyNode, bool>? filter = null)
+        Func<ProxyNode, bool>? filter = null,
+        int? recheckMinutes = null)
     {
+        // Платформа может передать своё окно выбора: на Android фон проверяет
+        // рабочих каждые 10 минут, поэтому свежесть для немедленного выбора шире
+        // (15 минут), чем у Windows, где перепроверка идёт каждые 5 минут.
+        var minutes = recheckMinutes ?? NetworkProfile.WorkingRecheckMinutes;
         return Order(
             nodes.Where(node => NodeAvailability.IsUsable(
-                node, NetworkProfile.WorkingRecheckMinutes, onlyMine, nowUtc)),
+                node, minutes, onlyMine, nowUtc)),
             service, nowUtc, onlyMine, failedFamily, preferTelegram, filter);
     }
 

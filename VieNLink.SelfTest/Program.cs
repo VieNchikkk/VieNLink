@@ -6040,6 +6040,18 @@ internal static class Program
         Check(NodeAvailability.IsUsable(fresh, NodeLimits.WorkingRecheckMinutes, false, now),
             "свежий рабочий доступен для подключения");
 
+        // 31.12.2026: на Android фон перепроверяет рабочих каждые 10 минут, поэтому
+        // окно выбора для немедленного подключения шире (15 минут) обычного окна 5/10.
+        var tenMinutesOld = Node("ten-min", 90, now.AddMinutes(-10));
+        Check(!NodeAvailability.IsUsable(tenMinutesOld, NodeLimits.WorkingRecheckMinutes, false, now),
+            "10-минутный рабочий не в обычном 5-минутном окне выбора");
+        Check(NodeAvailability.IsUsable(tenMinutesOld, 15, false, now),
+            "10-минутный рабочий в 15-минутном окне выбора при 10-минутном фоне");
+        Check(NodeFailover.Rank(new[] { tenMinutesOld }, "universal", now, onlyMine: false).Count == 0 &&
+              NodeFailover.Rank(new[] { tenMinutesOld }, "universal", now, onlyMine: false,
+                  recheckMinutes: 15).Count == 1,
+            "ранжирование учитывает переданное окно выбора (15 минут)");
+
         // 4. Лучший сервер именно для нужного сервиса: задержка сервиса и качество
         // трафика важнее общей задержки Cloudflare.
         var youtubeFast = new ProxyNode

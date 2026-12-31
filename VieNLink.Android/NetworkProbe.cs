@@ -299,6 +299,64 @@ internal static class NetworkProbe
     }
 
     /// <summary>
+    /// Реальные данные через сервер именно для выбранного сервиса (31.12.2026).
+    /// Раньше health-check для кнопки Telegram/Discord проверял Cloudflare и считал
+    /// подключение подтверждённым, даже если нужный сервис через сервер не открывается.
+    /// Для YouTube, Telegram, Discord проверяем только адреса этого сервиса; для
+    /// универсального режима — прежний набор (Cloudflare, YouTube, jsDelivr).
+    /// </summary>
+    public static async Task<bool> HasServiceTrafficAsync(
+        NodeStore.QuickService service,
+        CancellationToken cancellationToken,
+        string? preferredUrl = null)
+    {
+        if (!CoreRuntime.IsRunning)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(preferredUrl))
+        {
+            return await HasRealTrafficFromUrlAsync(preferredUrl, cancellationToken, acceptHttpAnswer: true)
+                .ConfigureAwait(false);
+        }
+
+        var urls = service switch
+        {
+            NodeStore.QuickService.YouTube => new[]
+            {
+                "https://www.youtube.com/",
+                "https://www.youtube.com/robots.txt",
+            },
+            NodeStore.QuickService.Telegram => new[]
+            {
+                "https://t.me/",
+                "https://web.telegram.org/",
+            },
+            NodeStore.QuickService.Discord => new[]
+            {
+                "https://discord.com/",
+            },
+            _ => new[]
+            {
+                "https://cp.cloudflare.com/cdn-cgi/trace",
+                "https://www.youtube.com/",
+                "https://cdn.jsdelivr.net/npm/three@0.160.0/package.json",
+            },
+        };
+
+        foreach (var url in urls)
+        {
+            if (await HasRealTrafficFromUrlAsync(url, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Один адрес через mixed-порт: прочитать хотя бы 256 байт тела за 5 секунд.
     /// <paramref name="acceptHttpAnswer"/> — для сайта из пользовательского списка:
     /// достаточно любого HTTP-ответа (включая 204/403/404 и короткое тело), лишь бы

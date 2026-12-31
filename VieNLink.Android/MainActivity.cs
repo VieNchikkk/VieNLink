@@ -58,6 +58,7 @@ public sealed partial class MainActivity : BaseActivity
     private TextView? _youtubeCount;
     private TextView? _workingCount;
     private TextView? _workingDelta;
+    private ImageView? _workingRefreshIcon;
 
     /// <summary>Сколько рабочих было перед текущим (или последним) прогоном.</summary>
     private int _workingBaseline = -1;
@@ -829,32 +830,105 @@ public sealed partial class MainActivity : BaseActivity
         servicesHeaderRow.AddView(servicesTitle, new LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WrapContent, 1f));
 
+        // Кнопка «Проверить рабочие серверы»: щит, число, подпись и явное действие
+        // со значком обновления. Заполненная зелёная кнопка с рамкой, тенью и
+        // анимацией нажатия — видно, что это кнопка (31.12.2026). По нажатию
+        // запускается ручная перепроверка рабочих серверов.
+        var onChip = P.AccentContrast;
+        var chipTone = P.Positive;
+        var workingChip = Ui.Row(this);
+        workingChip.SetPadding(Ui.Dp(this, 8), Ui.Dp(this, 3), Ui.Dp(this, 7), Ui.Dp(this, 3));
+        workingChip.SetMinimumHeight(Ui.Dp(this, 36));
+        workingChip.Background = Ui.PressableGradient(
+            this,
+            chipTone,
+            Ui.Blend(chipTone, Color.Black, 0.28f),
+            Ui.Blend(chipTone, Color.White, 0.16f),
+            Ui.Blend(chipTone, Color.Black, 0.12f),
+            12,
+            Ui.Blend(chipTone, Color.White, 0.34f),
+            1.2f);
+        workingChip.Elevation = Ui.Dp(this, 2);
+        workingChip.Clickable = true;
+        workingChip.Focusable = true;
+        workingChip.ContentDescription = "Проверить рабочие серверы";
+        workingChip.Click += (_, _) =>
+        {
+            // Оборот значка обновления при нажатии (масштаб делает Touch ниже).
+            _workingRefreshIcon?.Animate().RotationBy(360f).SetDuration(550).Start();
+            _ = RecheckWorkingServersAsync();
+        };
+        workingChip.Touch += (_, e) =>
+        {
+            if (e.Event?.ActionMasked == MotionEventActions.Down)
+            {
+                workingChip.Animate().ScaleX(0.95f).ScaleY(0.95f).SetDuration(70).Start();
+            }
+            else if (e.Event?.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)
+            {
+                workingChip.Animate().ScaleX(1f).ScaleY(1f).SetDuration(140).Start();
+            }
+
+            // Не перехватываем событие: обычный Click должен сработать.
+            e.Handled = false;
+        };
+        if (Ui.IsTelevision)
+        {
+            workingChip.FocusChange += (_, e) =>
+            {
+                workingChip.ScaleX = e.HasFocus ? 1.06f : 1f;
+                workingChip.ScaleY = e.HasFocus ? 1.06f : 1f;
+            };
+        }
+
         var shield = new ImageView(this);
         var shieldDrawable = Ui.Icon(this, Resource.Drawable.ic_nodes);
         if (shieldDrawable is not null)
         {
-            shieldDrawable.SetTint(P.Positive);
+            shieldDrawable.SetTint(onChip);
             shield.SetImageDrawable(shieldDrawable);
         }
 
-        servicesHeaderRow.AddView(shield,
+        workingChip.AddView(shield,
             new LinearLayout.LayoutParams(Ui.Dp(this, 15), Ui.Dp(this, 15)));
-        _workingCount = Ui.Text(this, "—", 12f, P.Positive, bold: true);
-        _workingCount.SetPadding(Ui.Dp(this, 5), 0, 0, 0);
-        servicesHeaderRow.AddView(_workingCount, new LinearLayout.LayoutParams(
+        _workingCount = Ui.Text(this, "—", 12f, onChip, bold: true);
+        _workingCount.SetPadding(Ui.Dp(this, 4), 0, 0, 0);
+        workingChip.AddView(_workingCount, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
-        // Подпись «рабочих серверов», затем дельта — вплотную за подписью.
-        // На узком экране подпись короче: иначе она выдавливала заголовок.
+        // Подпись «рабочих серверов»: на узком экране короче.
         var workingLabel = Ui.Text(this, Ui.IsCompactLayout ? "рабочих" : "рабочих серверов",
-            10f, P.Positive, bold: true);
+            10f, onChip, bold: true);
         workingLabel.SetSingleLine(true);
-        workingLabel.SetPadding(Ui.Dp(this, 5), 0, 0, 0);
-        servicesHeaderRow.AddView(workingLabel, new LinearLayout.LayoutParams(
+        workingLabel.SetPadding(Ui.Dp(this, 4), 0, 0, 0);
+        workingChip.AddView(workingLabel, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
 
-        _workingDelta = Ui.Text(this, string.Empty, 11.5f, P.Muted, bold: true);
-        _workingDelta.SetPadding(Ui.Dp(this, 4), 0, 0, 0);
-        _workingDelta.SetMinWidth(Ui.Dp(this, Ui.IsCompactLayout ? 18 : 24));
+        // Явная надпись действия и значок обновления — чтобы было понятно,
+        // что это кнопка «Проверить», а не просто счётчик.
+        var workingAction = Ui.Text(this, "Проверить", 9.5f, onChip, bold: true);
+        workingAction.SetSingleLine(true);
+        workingAction.SetPadding(Ui.Dp(this, 6), 0, 0, 0);
+        workingChip.AddView(workingAction, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+
+        _workingRefreshIcon = new ImageView(this);
+        var refreshDrawable = Ui.Icon(this, Resource.Drawable.ic_refresh);
+        if (refreshDrawable is not null)
+        {
+            refreshDrawable.SetTint(onChip);
+            _workingRefreshIcon.SetImageDrawable(refreshDrawable);
+        }
+
+        var refreshLayout = new LinearLayout.LayoutParams(Ui.Dp(this, 13), Ui.Dp(this, 13));
+        refreshLayout.LeftMargin = Ui.Dp(this, 4);
+        workingChip.AddView(_workingRefreshIcon, refreshLayout);
+        servicesHeaderRow.AddView(workingChip, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+
+        // Дельта изменения числа рабочих — рядом с кнопкой, а не на цветном фоне.
+        _workingDelta = Ui.Text(this, string.Empty, 11f, P.Muted, bold: true);
+        _workingDelta.SetPadding(Ui.Dp(this, 6), 0, 0, 0);
+        _workingDelta.SetMinWidth(Ui.Dp(this, Ui.IsCompactLayout ? 16 : 22));
         _workingDelta.Gravity = GravityFlags.Left;
         _workingDelta.Visibility = ViewStates.Invisible;
         servicesHeaderRow.AddView(_workingDelta, new LinearLayout.LayoutParams(
@@ -1528,12 +1602,31 @@ public sealed partial class MainActivity : BaseActivity
                 // Во время подключения показываем ход поиска сервера, а не сводку.
                 // Фоновая проверка тоже видна: без этого казалось, что приложение молчит.
                 var countText = $"В списке {summary.Total} серверов · рабочих {workingServers}";
-                var probeActivity = ProbeClient.ActivityText;
+                // В строке состояния не показываем внутренние технические этапы
+                // («TCP-отсев», «уточняю», «N из M», «живых…»): во время фоновой работы
+                // пишем спокойно «Фоновая проверка серверов…», а ошибки — как есть.
+                var rawActivity = ProbeClient.ActivityText;
+                string? activityLine = null;
+                if (!string.IsNullOrWhiteSpace(rawActivity))
+                {
+                    var isProblem = rawActivity.Contains("Нет сети", StringComparison.Ordinal) ||
+                                    rawActivity.Contains("не отвечает", StringComparison.Ordinal) ||
+                                    rawActivity.Contains("Ошибка", StringComparison.Ordinal) ||
+                                    rawActivity.Contains("Не удалось", StringComparison.Ordinal) ||
+                                    rawActivity.Contains("не удалась", StringComparison.Ordinal) ||
+                                    rawActivity.Contains("остановлен", StringComparison.OrdinalIgnoreCase);
+                    activityLine = isProblem
+                        ? rawActivity
+                        : ProbeClient.IsRunning
+                            ? "Фоновая проверка серверов…"
+                            : null;
+                }
+
                 SetText(_connectionStatus, _connecting && _connectText is not null
                     ? _connectText
                     : _headerDetail is not null && (_finding || DateTime.UtcNow < _headerDetailUntil)
                         ? _headerDetail
-                        : probeActivity ?? countText);
+                        : activityLine ?? countText);
                 if (_findButton is not null && !_connecting)
                 {
                     // «Остановить поиск» — только для ручного прогона: фоновая проверка
@@ -1840,29 +1933,27 @@ public sealed partial class MainActivity : BaseActivity
                 recheckWorking: false,
                 batchStarted: (batch, total) => RunOnUiThread(() =>
                 {
-                    _headerDetail = $"Проверяю серверы: партия {batch} из {total}…";
+                    _headerDetail = $"Проверка серверов: партия {batch} из {total}…";
                     RefreshHeader();
                 }),
                 progress: (batch, state) => RunOnUiThread(() =>
                 {
-                    // «Нашёл» — сколько НОВЫХ серверов открылось в этой партии,
-                    // а не число повторно подтверждённых рабочих. Пока идёт подтверждение
-                    // провалов (десятки секунд), показываем его стадию, а не застывшее «N из N».
+                    // Уточнение результатов показываем понятным текстом, без внутренней
+                    // стадии «Подтверждаю провал» и без скачущих технических строк.
                     _headerDetail = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
-                        ? $"Партия {batch} из {ProbeClient.ManualBatches}: {state.Stage}"
+                        ? $"Партия {batch} из {ProbeClient.ManualBatches}: уточняю результаты…"
                         : state.Total > 0
                             ? $"Партия {batch} из {ProbeClient.ManualBatches}: " +
-                              $"{state.Tested} из {state.Total} · нашёл {state.NewWorking}"
-                            : $"Проверяю серверы: партия {batch} из {ProbeClient.ManualBatches}…";
+                              $"проверено {state.Tested} из {state.Total}" +
+                              (state.NewWorking > 0 ? $", новых рабочих {state.NewWorking}" : string.Empty)
+                            : $"Проверка серверов: партия {batch} из {ProbeClient.ManualBatches}…";
                     RefreshHeader();
                 }),
                 batchFinished: (batch, totalBatches, result) => RunOnUiThread(() =>
                 {
-                    // Итог партии: сколько проверено и сколько НОВЫХ в ней нашлось.
-                    // Общее число и прибавка видны на значке под шапкой.
                     _headerDetail = result.Tested > 0
-                        ? $"Партия {batch} из {totalBatches}: проверено {result.Tested}, " +
-                          $"новых {result.NewWorking}"
+                        ? $"Партия {batch} из {totalBatches}: проверено {result.Tested}" +
+                          (result.NewWorking > 0 ? $", новых рабочих {result.NewWorking}" : string.Empty)
                         : $"Партия {batch} из {totalBatches}: проверять нечего";
                     RefreshHeader();
                 }));
@@ -1875,16 +1966,17 @@ public sealed partial class MainActivity : BaseActivity
             {
                 RunOnUiThread(() =>
                 {
-                    _headerDetail = "Проверяю рабочие серверы…";
+                    _headerDetail = "Проверка рабочих серверов…";
                     RefreshHeader();
                 });
                 var workingProgress = new Progress<ProbeProgress>(state => RunOnUiThread(() =>
                 {
                     _headerDetail = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
-                        ? state.Stage
+                        ? "Проверка рабочих серверов: уточняю результаты…"
                         : state.Total > 0
-                            ? $"Проверяю рабочие: {state.Tested} из {state.Total} · живых {state.Working}"
-                            : "Проверяю рабочие серверы…";
+                            ? $"Проверка рабочих серверов: {state.Tested} из {state.Total}" +
+                              (state.Working > 0 ? $", работают {state.Working}" : string.Empty)
+                            : "Проверка рабочих серверов…";
                     RefreshHeader();
                 }));
                 NodeStore.ExtendStartupGrace();
@@ -1901,15 +1993,14 @@ public sealed partial class MainActivity : BaseActivity
                 ? string.Empty
                 : change > 0 ? $" (+{change})" : $" (−{-change})";
             _headerDetail = cts.IsCancellationRequested
-                ? "Поиск серверов остановлен"
+                ? "Проверка серверов остановлена"
                 : summary.Tested == 0
                     ? summary.Error ?? "Проверять нечего: все серверы проверены недавно"
-                    : $"Проверено {summary.Tested} серверов за {batches} " +
-                      $"{(batches == 1 ? "партию" : batches < 5 ? "партии" : "партий")}" +
+                    : $"Проверка завершена: проверено {summary.Tested} серверов" +
                       (recheckedWorking > 0
-                          ? $", перепроверено рабочих {recheckedWorking} (живых {recheckedAlive})"
+                          ? $", перепроверено рабочих {recheckedWorking} (работают {recheckedAlive})"
                           : string.Empty) +
-                      $": рабочих {live}{changeText}";
+                      $". Рабочих серверов: {live}{changeText}";
         }
         catch (System.OperationCanceledException)
         {
@@ -1922,19 +2013,190 @@ public sealed partial class MainActivity : BaseActivity
         }
         finally
         {
-            if (ReferenceEquals(_findCts, cts))
+            var mine = ReferenceEquals(_findCts, cts);
+            if (mine)
             {
                 _findCts = null;
+                _finding = false;
+                _headerDetailUntil = DateTime.UtcNow.AddSeconds(20);
+                UpdateProbeBadge();
+                // Итог прогона — в кэш сразу, не дожидаясь пятиминутной очереди.
+                _ = Task.Run(() => NodeStore.SaveNodes(force: true));
+                UpdateFindButton("Проверить серверы");
+                RefreshHeader();
             }
 
             cts.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Ручная перепроверка именно рабочих серверов (нажатие на значок «рабочих серверов»
+    /// в шапке). Проверяет все серверы со статусом «рабочий» партиями по 200, без поиска
+    /// новых: показывает ход в шапке, продлевает стартовое окно на время проходов и
+    /// снимает его, когда устаревших не осталось. Повторное нажатие останавливает.
+    /// </summary>
+    private async Task RecheckWorkingServersAsync()
+    {
+        if (_finding)
+        {
+            try
+            {
+                _findCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Прогон уже закончился.
+            }
+
+            ProbeClient.Cancel();
             _finding = false;
-            _headerDetailUntil = DateTime.UtcNow.AddSeconds(20);
-            UpdateProbeBadge();
-            // Итог прогона — в кэш сразу, не дожидаясь пятиминутной очереди.
-            _ = Task.Run(() => NodeStore.SaveNodes(force: true));
+            _headerDetail = "Проверка рабочих серверов остановлена";
+            _headerDetailUntil = DateTime.UtcNow.AddSeconds(15);
             UpdateFindButton("Проверить серверы");
+            UpdateProbeBadge();
             RefreshHeader();
+            return;
+        }
+
+        if (_connecting)
+        {
+            Ui.Toast(this, "Дождитесь окончания подключения");
+            return;
+        }
+
+        // Фоновая партия уступает место ручной проверке рабочих.
+        if (ProbeClient.IsRunning)
+        {
+            ProbeClient.Cancel();
+            await Task.Delay(800);
+        }
+
+        ProbeClient.Resume();
+        _finding = true;
+        NodeStore.ExtendStartupGrace();
+        UpdateProbeBadge();
+        _workingBaseline = NodeStore.HeaderSummary().Working;
+        var cts = new CancellationTokenSource();
+        _findCts = cts;
+        _headerDetail = "Проверка рабочих серверов…";
+        _headerDetailUntil = DateTime.MaxValue;
+        UpdateFindButton("Остановить поиск");
+        RefreshHeader();
+
+        try
+        {
+            // Проверяем ровно те серверы, которые сейчас показаны в счётчике
+            // «рабочих серверов» (IsCountableForDisplay, как в HeaderSummary), а не
+            // все записи со статусом Working (там ещё старые и с провалом — их было
+            // на 40 больше, и в шапке появлялось «0 из 117» при 78 рабочих).
+            var targets = await Task.Run(() =>
+            {
+                NodeStore.EnsureLoaded();
+                var now = DateTime.UtcNow;
+                var grace = NodeStore.StartupGraceActive;
+                return NodeStore.Snapshot()
+                    .Where(node => NodeAvailability.IsCountableForDisplay(
+                        node, onlyMine: false, now, grace))
+                    .OrderBy(node => node.CheckedAtUtc ?? DateTime.MinValue)
+                    .ToList();
+            }, cts.Token);
+            if (targets.Count == 0)
+            {
+                _headerDetail = "Рабочих серверов для проверки нет";
+                _headerDetailUntil = DateTime.UtcNow.AddSeconds(20);
+                return;
+            }
+
+            var batches = Math.Max(1,
+                (int)Math.Ceiling(targets.Count / (double)NodeTester.MaxBatch));
+            var tested = 0;
+            var alive = 0;
+            for (var batch = 1; batch <= batches && !cts.IsCancellationRequested; batch++)
+            {
+                var number = batch;
+                var chunk = targets
+                    .Skip((number - 1) * NodeTester.MaxBatch)
+                    .Take(NodeTester.MaxBatch)
+                    .ToList();
+                if (chunk.Count == 0)
+                {
+                    break;
+                }
+
+                _headerDetail = batches > 1
+                    ? $"Проверка рабочих серверов: партия {number} из {batches}…"
+                    : "Проверка рабочих серверов…";
+                RefreshHeader();
+                var progress = new Progress<ProbeProgress>(state => RunOnUiThread(() =>
+                {
+                    _headerDetail = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
+                        ? "Проверка рабочих серверов: уточняю результаты…"
+                        : state.Total > 0
+                            ? $"Проверка рабочих серверов: проверено {state.Tested}" +
+                              (state.Working > 0 ? $", работают {state.Working}" : string.Empty)
+                            : "Проверка рабочих серверов…";
+                    RefreshHeader();
+                }));
+                // TCP-предпроверка как раньше: она не считает провалом недоступный
+                // по TCP рабочий сервер (мобильная сеть может не дать соединение),
+                // поэтому одна ручная проверка не обнуляет счётчик «рабочих».
+                var summary = await ProbeClient.RunAsync(
+                    chunk,
+                    cts.Token,
+                    progress,
+                    fullDomains: false);
+                if (summary.Error is not null && summary.Tested == 0)
+                {
+                    _headerDetail = summary.Error;
+                    _headerDetailUntil = DateTime.UtcNow.AddSeconds(20);
+                    break;
+                }
+
+                tested += summary.Tested;
+                alive += summary.Working;
+                NodeStore.ExtendStartupGrace();
+            }
+
+            NodeStore.EndStartupGraceIfNoStale();
+            var live = NodeStore.HeaderSummary().Working;
+            var change = live - _workingBaseline;
+            var changeText = change == 0
+                ? string.Empty
+                : change > 0 ? $" (+{change})" : $" (−{-change})";
+            _headerDetail = cts.IsCancellationRequested
+                ? "Проверка рабочих серверов остановлена"
+                : tested == 0
+                    ? "Рабочих серверов для проверки нет"
+                    : $"Проверка рабочих серверов завершена: проверено {tested} из {targets.Count}, " +
+                      $"работают {alive}. Рабочих серверов в списке: {live}{changeText}";
+            _headerDetailUntil = DateTime.UtcNow.AddSeconds(20);
+        }
+        catch (System.OperationCanceledException)
+        {
+            _headerDetail = "Проверка рабочих серверов остановлена";
+            _headerDetailUntil = DateTime.UtcNow.AddSeconds(15);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("probe", "Проверка рабочих серверов из шапки не удалась", exception);
+            _headerDetail = "Проверка рабочих не удалась: " + exception.Message;
+            _headerDetailUntil = DateTime.UtcNow.AddSeconds(20);
+        }
+        finally
+        {
+            var mine = ReferenceEquals(_findCts, cts);
+            if (mine)
+            {
+                _findCts = null;
+                _finding = false;
+                UpdateProbeBadge();
+                _ = Task.Run(() => NodeStore.SaveNodes(force: true));
+                UpdateFindButton("Проверить серверы");
+                RefreshHeader();
+            }
+
+            cts.Dispose();
         }
     }
 
@@ -2059,7 +2321,9 @@ public sealed partial class MainActivity : BaseActivity
             {
                 var snapshot = NodeStore.Snapshot();
                 var serviceKey = NodeStore.ServiceKey(_activeService);
-                var ranked = NodeFailover.Rank(snapshot, serviceKey, now, settings.ConnectOnlyMine);
+                var ranked = NodeFailover.Rank(
+                    snapshot, serviceKey, now, settings.ConnectOnlyMine,
+                    recheckMinutes: ProbeProfile.SelectionFreshMinutes);
                 // В шапке могут показываться рабочие серверы с проверкой старше окна
                 // свежести (особенно если фон не успел их перепроверить). Кнопка
                 // «Сменить сервер» не должна отвечать «нет проверенных серверов»,
@@ -2243,7 +2507,8 @@ public sealed partial class MainActivity : BaseActivity
                     name,
                     cts.Token,
                     automatic ? 2 : FindForServiceBatches,
-                    automatic ? 25 : 90);
+                    automatic ? 25 : 90,
+                    automatic);
             }
 
             if (node is null)
@@ -2309,7 +2574,7 @@ public sealed partial class MainActivity : BaseActivity
 
             _speedMeasured = false;
             _activeService = service;
-            ReportConnect($"{name}: живой сервер · {node.DisplayDelay}");
+            ReportConnect($"{name}: сервер проверен · {node.DisplayDelay}");
             await StartWithConfigAsync(config);
         }
         catch (System.OperationCanceledException)
@@ -2347,7 +2612,8 @@ public sealed partial class MainActivity : BaseActivity
         string name,
         CancellationToken cancellationToken,
         int maxBatches = FindForServiceBatches,
-        int deadlineSeconds = 90)
+        int deadlineSeconds = 90,
+        bool automatic = false)
     {
         var batches = 0;
         maxBatches = Math.Max(1, maxBatches);
@@ -2371,17 +2637,25 @@ public sealed partial class MainActivity : BaseActivity
                     return ready;
                 }
 
-                ReportConnect($"Жду фоновую проверку серверов — «{name}»…");
+                ReportConnect($"Жду окончания проверки серверов для «{name}»…");
                 await Task.Delay(1500, cancellationToken);
                 continue;
             }
 
-            ReportConnect($"Нет готового сервера для «{name}»: проверяю серверы, партия {batches + 1} из {maxBatches}…");
+            ReportConnect($"Подбираю сервер для «{name}»: партия {batches + 1} из {maxBatches}…");
             var progress = new Progress<ProbeProgress>(state =>
-                ReportConnect($"Ищу сервер для «{name}» — {state.Describe()}"));
+                ReportConnect($"Ищу сервер для «{name}»: {state.Describe()}"));
             var batchStarted = DateTime.UtcNow;
+            // Автоподключение при открытии не держит экран минутами: партия меньше
+            // (40 серверов, ~5 волн по 8), без подсчёта 18 доменов. Ручной выбор
+            // сервиса может проверить больше за раз — пользователь видит прогресс.
+            var batchSize = automatic ? Math.Min(NodeTester.MaxBatch, 40) : NodeTester.MaxBatch;
             var batch = await ProbeClient.RunBatchAsync(
-                NodeTester.MaxBatch, cancellationToken, progress, recheckWorking: false);
+                batchSize,
+                cancellationToken,
+                progress,
+                recheckWorking: false,
+                fullDomains: !automatic);
 
             if (batch.Error == ProbeClient.BusyError)
             {
@@ -2411,7 +2685,7 @@ public sealed partial class MainActivity : BaseActivity
                 return found;
             }
 
-            ReportConnect($"{name}: в партии {batches} подходящих серверов нет, проверяю дальше…");
+            ReportConnect($"Партия {batches} не дала сервер для «{name}», проверяю дальше…");
         }
 
         return null;
@@ -2639,7 +2913,7 @@ public sealed partial class MainActivity : BaseActivity
             var now = DateTime.UtcNow;
             var best = candidates
                 .Where(node => NodeAvailability.IsUsable(
-                    node, NetworkProfile.WorkingRecheckMinutes, NodeStore.Settings.ConnectOnlyMine, now))
+                    node, ProbeProfile.SelectionFreshMinutes, NodeStore.Settings.ConnectOnlyMine, now))
                 .OrderByDescending(node => NodeRanking.QualityStars(node))
                 .ThenBy(node => node.DelayMs ?? int.MaxValue)
                 .ThenByDescending(node => node.OpenDomains)
@@ -2901,7 +3175,7 @@ public sealed partial class MainActivity : BaseActivity
             var usable = NodeStore.Snapshot()
                 .Where(node => ids.Contains(node.Id) &&
                                NodeAvailability.IsUsable(
-                                   node, NetworkProfile.WorkingRecheckMinutes,
+                                   node, ProbeProfile.SelectionFreshMinutes,
                                    NodeStore.Settings.ConnectOnlyMine, now))
                 .OrderByDescending(node => NodeRanking.QualityStars(node))
                 .ThenBy(node => node.DelayMs ?? int.MaxValue)

@@ -18,6 +18,14 @@ internal sealed class ProbeRequest
     /// «Подключение»: локальный UDP/53 и 1.1.1.1 на мобильных сетях часто режутся.
     /// </summary>
     public bool DnsThroughProxy { get; set; }
+
+    /// <summary>
+    /// Проверять только один сервис (ключ universal/youtube/telegram/discord).
+    /// Нужно быстрой проверке перед подключением: достаточно убедиться, что сервер
+    /// открывает именно выбранный сервис, и не тратить секунды на остальные адреса.
+    /// null — обычная проверка всех адресов.
+    /// </summary>
+    public string? OnlyService { get; set; }
 }
 
 internal sealed class ProbeRequestNode
@@ -110,12 +118,23 @@ internal sealed class ProbeProgressFile
 /// <summary>Ход проверки для интерфейса: стадия, пройдено, всего, рабочих и новых рабочих.</summary>
 internal sealed record ProbeProgress(string Stage, int Tested, int Total, int Working, int NewWorking = 0)
 {
-    public string Describe() =>
-        Stage.Contains("Подтверждаю", StringComparison.Ordinal)
-            ? Stage
-            : Total > 0
-                ? $"{Stage}: {Tested} из {Total} · рабочих {Working}"
-                : Stage;
+    public string Describe()
+    {
+        if (Stage.Contains("Подтверждаю", StringComparison.Ordinal))
+        {
+            // Внутренняя стадия «Подтверждаю провал» не должна попадать в интерфейс:
+            // человеку это ни о чём не говорит. Пишем понятно.
+            return "Уточняю результаты проверки…";
+        }
+
+        if (Total <= 0)
+        {
+            return Stage;
+        }
+
+        return $"{Stage}: {Tested} из {Total}" +
+               (Working > 0 ? $", работают {Working}" : string.Empty);
+    }
 }
 
 internal static class ProbeProtocol

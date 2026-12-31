@@ -237,7 +237,9 @@ internal static class ProbeClient
         bool workingOnly = false,
         bool manual = false,
         bool allWorking = false,
-        bool newOnly = false)
+        bool newOnly = false,
+        bool fullDomains = true,
+        string? onlyService = null)
     {
         if (ProbeScheduler.IsProbeProcess())
         {
@@ -370,7 +372,11 @@ internal static class ProbeClient
                 : NothingToCheckError);
         }
 
-        return await RunAsync(candidates, cancellationToken, progress, fullDomains: !workingOnly)
+        return await RunAsync(candidates, cancellationToken, progress,
+                // Перепроверка рабочих не считает 18 доменов; фоновый поиск при
+                // выключенном экране тоже обходится базовыми адресами сервисов.
+                fullDomains: fullDomains && !workingOnly,
+                onlyService: onlyService)
             .ConfigureAwait(false);
     }
 
@@ -695,7 +701,8 @@ internal static class ProbeClient
     public static async Task<int> EnsureWorkingQuotaAsync(
         int maxBatches,
         int batchSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool fullDomains = true)
     {
         if (ProbeScheduler.IsProbeProcess())
         {
@@ -713,7 +720,8 @@ internal static class ProbeClient
                 break;
             }
 
-            var summary = await RunBatchAsync(batchSize, cancellationToken).ConfigureAwait(false);
+            var summary = await RunBatchAsync(
+                batchSize, cancellationToken, fullDomains: fullDomains).ConfigureAwait(false);
             if (summary.Tested == 0)
             {
                 break;
@@ -721,7 +729,8 @@ internal static class ProbeClient
 
             working = NodeStore.Summary().Working;
             AppLog.Write("probe",
-                $"Партия {batch}: проверено {summary.Tested}, рабочих {working} из {ProbeProfile.MinWorking}");
+                $"Партия {batch}: проверено {summary.Tested}, рабочих {working} " +
+                $"(минимум {ProbeProfile.MinWorking})");
         }
 
         return working;
@@ -736,7 +745,8 @@ internal static class ProbeClient
     public static async Task<ProxyNode?> EnsureServiceNodeAsync(
         NodeStore.QuickService service,
         int maxBatches,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool fullDomains = true)
     {
         if (ProbeScheduler.IsProbeProcess())
         {
@@ -781,7 +791,8 @@ internal static class ProbeClient
                 cancellationToken,
                 progress: null,
                 recheckWorking: false,
-                sourceScore: node => SourceScoreOf(scores, node.SourceName)).ConfigureAwait(false);
+                sourceScore: node => SourceScoreOf(scores, node.SourceName),
+                fullDomains: fullDomains).ConfigureAwait(false);
 
             if (summary.Tested == 0)
             {
@@ -960,7 +971,8 @@ internal static class ProbeClient
         CancellationToken cancellationToken,
         IProgress<ProbeProgress>? progress = null,
         bool fullDomains = true,
-        bool dnsThroughProxy = false)
+        bool dnsThroughProxy = false,
+        string? onlyService = null)
     {
         if (nodes.Count == 0)
         {
@@ -1056,6 +1068,7 @@ internal static class ProbeClient
                 // На ТВ полный список доменов не проверяем: 18 запросов на узел — это минуты.
                 FullDomains = fullDomains && !DeviceProfile.IsTelevision,
                 DnsThroughProxy = dnsThroughProxy,
+                OnlyService = onlyService,
                 Nodes = toTest
                     .Select(node => new ProbeRequestNode
                     {
@@ -1194,9 +1207,10 @@ internal static class ProbeClient
                         lastProgressAt = DateTime.UtcNow;
                         lastProgress = state;
                         var line = state.Stage.StartsWith("Подтверждаю", StringComparison.Ordinal)
-                            ? state.Stage
+                            ? "Уточняю результаты проверки…"
                             : state.Total > 0
-                                ? $"Проверяю серверы: {state.Tested} из {state.Total} · рабочих {state.Working}"
+                                ? $"Проверяю серверы: {state.Tested} из {state.Total}" +
+                                  (state.Working > 0 ? $" · ответили {state.Working}" : string.Empty)
                                 : "Проверяю серверы…";
                         progress?.Report(new ProbeProgress(
                             state.Stage, state.Tested, state.Total, state.Working, state.NewWorking));
@@ -1745,7 +1759,7 @@ internal static class ProbeClient
         AppLog.Write("probe",
             $"Результаты :probe: рабочих {working} из {result.Nodes.Count}, удалено {removed}, " +
             $"рабочих с провалом (остаются до {NodeLimits.RemoveAfterFailures}-го): {failedWorking}" +
-            (best is null ? ", живых нет" : ", выбран " + best.Name));
+            (best is null ? ", рабочих нет" : ", выбран " + best.Name));
 
         return new NodeTestSummary(result.Nodes.Count, working, removed, result.Error,
             universal, youtube, telegram, discord, bestDomains, newWorking);

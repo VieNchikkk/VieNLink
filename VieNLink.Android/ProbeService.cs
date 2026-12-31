@@ -563,7 +563,8 @@ public sealed class ProbeService : Service
                 timeoutMs: 4000,
                 // На ТВ полный список заблокированных доменов не гоняем: 18 запросов
                 // через сервер на каждый узел — это минуты на партию при слабом CPU.
-                fullDomains: (request?.FullDomains ?? true) && !DeviceProfile.IsTelevision);
+                fullDomains: (request?.FullDomains ?? true) && !DeviceProfile.IsTelevision,
+                onlyService: request?.OnlyService);
 
             foreach (var (id, node) in accepted)
             {

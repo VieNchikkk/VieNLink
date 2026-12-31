@@ -11,6 +11,12 @@ namespace VieNLink.Mobile;
 internal static class Maintenance
 {
     private const int RequestCode = 4101;
+    private const int WorkingRequestCode = 4102;
+
+    /// <summary>Действие будильника «проверить рабочие серверы» (каждые 10 минут).</summary>
+    public const string WorkingRecheckAction = "com.vienlink.app.WORKING_RECHECK";
+
+    private const string MaintenanceAction = "com.vienlink.app.MAINTENANCE";
 
     /// <summary>Сколько партий по 80 серверов проверять за проход, пока нет сервера для YouTube.
     /// Одна (было 3): обслуживание не должно гонять сотни серверов за один будильник.</summary>
@@ -37,7 +43,7 @@ internal static class Maintenance
             }
 
             var intent = new Intent(context, typeof(MaintenanceReceiver))
-                .SetAction("com.vienlink.app.MAINTENANCE");
+                .SetAction(MaintenanceAction);
             var pending = PendingIntent.GetBroadcast(
                 context, RequestCode, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
             if (pending is null)
@@ -53,10 +59,56 @@ internal static class Maintenance
             var trigger = Java.Lang.JavaSystem.CurrentTimeMillis() + minutes * 60_000L;
             alarm.SetAndAllowWhileIdle(AlarmType.Rtc, trigger, pending);
             AppLog.Write("maintenance", $"Следующее фоновое обслуживание через {minutes} минут");
+
+            // Отдельная лёгкая цепочка: перепроверка рабочих серверов каждые
+            // 10 минут, даже если процесс выгружен (31.12.2026, по просьбе владельца).
+            EnsureWorkingRecheckScheduled(context);
         }
         catch (Exception exception)
         {
             AppLog.Write("maintenance", "Не удалось запланировать обслуживание", exception);
+        }
+    }
+
+    /// <summary>
+    /// Будильник фоновой перепроверки рабочих серверов каждые 10 минут. Ставится
+    /// цепочкой: следующий — в начале обработки текущего, чтобы цепочка не рвалась,
+    /// даже если процесс убьют во время проверки. На ТВ фоновой проверки нет.
+    /// </summary>
+    public static void EnsureWorkingRecheckScheduled(Context context)
+    {
+        try
+        {
+            if (DeviceProfile.IsTelevision)
+            {
+                return;
+            }
+
+            var alarm = (AlarmManager?)context.GetSystemService(Context.AlarmService);
+            if (alarm is null)
+            {
+                return;
+            }
+
+            var intent = new Intent(context, typeof(MaintenanceReceiver))
+                .SetAction(WorkingRecheckAction);
+            var pending = PendingIntent.GetBroadcast(
+                context, WorkingRequestCode, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+            if (pending is null)
+            {
+                return;
+            }
+
+            var minutes = ProbeProfile.WorkingRecheckAlarmMinutes;
+            var trigger = Java.Lang.JavaSystem.CurrentTimeMillis() + minutes * 60_000L;
+            // RtcWakeup + AllowWhileIdle: в Doze будильник срабатывает не чаще раза
+            // в ~9 минут; для 10-минутной перепроверки рабочих это подходит и не
+            // требует разрешения на точные будильники.
+            alarm.SetAndAllowWhileIdle(AlarmType.RtcWakeup, trigger, pending);
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("maintenance", "Не удалось запланировать проверку рабочих серверов", exception);
         }
     }
 
@@ -65,13 +117,28 @@ internal static class Maintenance
         try
         {
             var alarm = (AlarmManager?)context.GetSystemService(Context.AlarmService);
+            if (alarm is null)
+            {
+                return;
+            }
+
             var intent = new Intent(context, typeof(MaintenanceReceiver))
-                .SetAction("com.vienlink.app.MAINTENANCE");
+                .SetAction(MaintenanceAction);
             var pending = PendingIntent.GetBroadcast(
                 context, RequestCode, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
-            if (alarm is not null && pending is not null)
+            if (pending is not null)
             {
                 alarm.Cancel(pending);
+            }
+
+            var workingIntent = new Intent(context, typeof(MaintenanceReceiver))
+                .SetAction(WorkingRecheckAction);
+            var workingPending = PendingIntent.GetBroadcast(
+                context, WorkingRequestCode, workingIntent,
+                PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+            if (workingPending is not null)
+            {
+                alarm.Cancel(workingPending);
             }
         }
         catch (Exception)
@@ -147,39 +214,14 @@ internal static class Maintenance
             var powerSave = power?.IsPowerSaveMode == true;
             if (power is not null && !power.IsInteractive)
             {
-                var androidSettings = AndroidSettingsStore.Current;
-                var settingsForRecheck = NodeStore.Settings;
-                if (!powerSave && androidSettings.AutoProbe && settingsForRecheck.IdleTestEnabled &&
-                    !TunnelService.IsBypassMode && !ProbeClient.IsPaused && !ProbeClient.IsManualRun &&
-                    NodeStore.Nodes.Count > 0)
+                if (!powerSave)
                 {
-                    try
-                    {
-                        // Экран погашен, но перепроверка рабочих идёт: продлеваем
-                        // стартовое окно, чтобы после включения экрана (OnResume
-                        // снова включает окно) и во время проверки ранее рабочие
-                        // не выпадали из счётчиков до своей очереди.
-                        NodeStore.ExtendStartupGrace();
-                        var recheck = await ProbeClient
-                            .RunBatchAsync(ProbeProfile.RecheckBatch, cancellationToken, workingOnly: true)
-                            .ConfigureAwait(false);
-                        if (recheck.Tested > 0)
-                        {
-                            // Пока остались устаревшие рабочие, окно показа кэша
-                            // продлеваем, иначе после партии оно истечёт до следующей.
-                            NodeStore.ExtendStartupGrace();
-                            NodeStore.EndStartupGraceIfNoStale();
-                        }
-
-                        AppLog.Write("maintenance",
-                            recheck.Tested > 0
-                                ? $"Экран погашен — перепроверка рабочих: {recheck.Tested}, живых {recheck.Working}"
-                                : $"Экран погашен — фоновое обслуживание ограничено ({recheck.Error ?? "проверять нечего"})");
-                    }
-                    catch (Exception exception) when (exception is not OperationCanceledException)
-                    {
-                        AppLog.Write("maintenance", "Фоновая перепроверка рабочих не удалась", exception);
-                    }
+                    // Экран погашен, но перепроверка рабочих идёт: продлеваем
+                    // стартовое окно, чтобы после включения экрана (OnResume
+                    // снова включает окно) и во время проверки ранее рабочие
+                    // не выпадали из счётчиков до своей очереди.
+                    await RecheckWorkingCoreAsync(cancellationToken, "Экран погашен — перепроверка рабочих")
+                        .ConfigureAwait(false);
                 }
                 else
                 {
@@ -280,7 +322,7 @@ internal static class Maintenance
                         .EnsureWorkingQuotaAsync(3, StartupProbeBatch, cancellationToken)
                         .ConfigureAwait(false);
                     AppLog.Write("maintenance",
-                        $"Стартовая проверка: рабочих {working} из {ProbeProfile.MinWorking}");
+                        $"Стартовая проверка: рабочих {working} (минимум {ProbeProfile.MinWorking})");
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
@@ -369,7 +411,7 @@ internal static class Maintenance
                         .EnsureWorkingQuotaAsync(1, NodeTester.MaxBatch, cancellationToken)
                         .ConfigureAwait(false);
                     AppLog.Write("maintenance",
-                        $"Фоновая проверка: рабочих {working} из {ProbeProfile.MinWorking}");
+                        $"Фоновая проверка: рабочих {working} (минимум {ProbeProfile.MinWorking})");
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
@@ -402,6 +444,95 @@ internal static class Maintenance
             Gate.Release();
         }
     }
+
+    /// <summary>
+    /// Лёгкая фоновая перепроверка рабочих серверов по будильнику (каждые 10 минут)
+    /// или из обслуживания при погашенном экране. Полное обслуживание (источники,
+    /// MTProto, автопоиск) не запускает — только обновляет рабочие серверы.
+    /// </summary>
+    public static async Task RunWorkingRecheckAsync(
+        Context context, CancellationToken cancellationToken = default)
+    {
+        if (DeviceProfile.IsTelevision || SettingsStore.Current.AutomationPaused)
+        {
+            return;
+        }
+
+        if (!await Gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        try
+        {
+            NetworkPresets.SyncProfile(context);
+            await Task.Run(NodeStore.EnsureLoaded, cancellationToken).ConfigureAwait(false);
+            await Task.Run(ProbeClient.ApplyPendingResults, cancellationToken).ConfigureAwait(false);
+            var power = (Android.OS.PowerManager?)context.GetSystemService(Context.PowerService);
+            if (power?.IsPowerSaveMode == true)
+            {
+                return;
+            }
+
+            await RecheckWorkingCoreAsync(cancellationToken, "Фоновая проверка рабочих")
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Отмена при сворачивании/паузе автоматики — не ошибка.
+        }
+        catch (Exception exception)
+        {
+            AppLog.Write("maintenance", "Фоновая проверка рабочих не удалась", exception);
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    /// <summary>Общая часть перепроверки рабочих (вызывается под <see cref="Gate"/>).</summary>
+    private static async Task RecheckWorkingCoreAsync(CancellationToken cancellationToken, string logPrefix)
+    {
+        var android = AndroidSettingsStore.Current;
+        var settings = NodeStore.Settings;
+        if (!android.AutoProbe || !settings.IdleTestEnabled || TunnelService.IsBypassMode ||
+            ProbeClient.IsPaused || ProbeClient.IsManualRun || NodeStore.Nodes.Count == 0)
+        {
+            AppLog.Write("maintenance", $"{logPrefix}: фоновое обслуживание ограничено");
+            return;
+        }
+
+        try
+        {
+            NodeStore.ExtendStartupGrace();
+            // allWorking: фоновая перепроверка по расписанию касается всех рабочих
+            // серверов (от старых к новым), а не только тех, у кого истекло окно:
+            // при 10-минутном такте все должны подтверждаться за один проход.
+            var recheck = await ProbeClient.RunBatchAsync(
+                    ProbeProfile.RecheckBatch,
+                    cancellationToken,
+                    workingOnly: true,
+                    allWorking: true)
+                .ConfigureAwait(false);
+            if (recheck.Tested > 0)
+            {
+                // Пока остались устаревшие рабочие, окно показа кэша
+                // продлеваем, иначе после партии оно истечёт до следующей.
+                NodeStore.ExtendStartupGrace();
+                NodeStore.EndStartupGraceIfNoStale();
+            }
+
+            AppLog.Write("maintenance",
+                recheck.Tested > 0
+                    ? $"{logPrefix}: проверено {recheck.Tested}, подтверждено {recheck.Working}"
+                    : $"{logPrefix} ограничено ({recheck.Error ?? "проверять нечего"})");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            AppLog.Write("maintenance", "Фоновая перепроверка рабочих не удалась", exception);
+        }
+    }
 }
 
 [BroadcastReceiver(Enabled = true, Exported = false)]
@@ -420,6 +551,8 @@ public sealed class MaintenanceReceiver : BroadcastReceiver
         // показывала ANR «Broadcast of Intent … MAINTENANCE», и приложение зависало
         // после возврата из фона. Приёмник сразу уходит, работа — в фоне.
         var appContext = context.ApplicationContext;
+        var workingOnly = string.Equals(
+            intent?.Action, Maintenance.WorkingRecheckAction, StringComparison.Ordinal);
         _ = Task.Run(async () =>
         {
             try
@@ -428,6 +561,20 @@ public sealed class MaintenanceReceiver : BroadcastReceiver
                 {
                     // Автоматика выключена пользователем: не будим процесс
                     // и не ставим следующий будильник.
+                    return;
+                }
+
+                if (workingOnly)
+                {
+                    // Следующий будильник рабочих ставим сразу: если процесс убьют
+                    // во время проверки, цепочка каждые 10 минут не оборвётся.
+                    Maintenance.EnsureWorkingRecheckScheduled(appContext);
+                    // Планировщик в этом же процессе продолжит такты; при выгруженном
+                    // процессе его запускает Application.OnCreate, а текущая партия
+                    // выполняется сразу, не дожидаясь управляемого таймера.
+                    ProbeScheduler.Start(appContext);
+                    await Maintenance.RunWorkingRecheckAsync(appContext).ConfigureAwait(false);
+                    LanSyncHost.SyncState(appContext);
                     return;
                 }
 

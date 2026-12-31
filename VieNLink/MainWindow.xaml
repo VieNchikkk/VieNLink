@@ -72,11 +72,14 @@
                             <!-- Компактные счётчики сервисов: значок и число, как на Android.
                                  WrapPanel: на узком окне счётчики переносятся, а не обрезаются. -->
                             <WrapPanel Margin="0,2,0,0" VerticalAlignment="Center">
-                                <!-- Рабочие серверы: значок и число, как на Android -->
-                                <Border Background="{DynamicResource AccentSurfaceBrush}"
+                                <!-- Рабочие серверы: значок и число, как на Android.
+                                     Нажатие запускает ручную проверку рабочих серверов. -->
+                                <Border x:Name="HeaderWorkingChip"
+                                        Background="{DynamicResource AccentSurfaceBrush}"
                                         BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1"
                                         CornerRadius="7" Padding="5,2" Margin="0,0,5,0"
-                                        ToolTip="Все рабочие серверы в списке (статус «рабочий»): число стабильно и не скачет от фоновой перепроверки. Сколько из них подтверждено последней проверкой, с провалом и старых — в окне «Серверы»">
+                                        Cursor="Hand" MouseLeftButtonUp="OnHeaderWorkingChipClick"
+                                        ToolTip="Рабочие серверы в списке. Нажмите, чтобы вручную проверить рабочие серверы; сколько из них подтверждено последней проверкой, с провалом и старых — в окне «Серверы»">
                                     <StackPanel Orientation="Horizontal">
                                         <Viewbox Width="12" Height="12" Margin="0,0,3,0" VerticalAlignment="Center">
                                             <Path Width="24" Height="24" Stretch="Uniform"

@@ -40,16 +40,16 @@ internal static class NodeStore
     /// <summary>
     /// Страховочное окно стартового показа ранее рабочих серверов. Обычно снимается
     /// после фоновой перепроверки рабочих (<see cref="EndStartupGraceIfNoStale"/> / <see cref="EndStartupGrace"/>),
-    /// ограничено пятью минутами: партия 60 серверов в :probe с подтверждением провалов
-    /// может занять 2–3 минуты, и окно не должно истечь посреди неё. Перед каждой
-    /// партией и после неё окно продлевается (<see cref="ExtendStartupGrace"/>), пока
-    /// остаются устаревшие рабочие, поэтому это максимальный разрыв между партиями,
-    /// а не общая длительность перепроверки.
+    /// ограничено десятью минутами (31.12.2026; было 5): партия 120 рабочих в :probe
+    /// с подтверждением провалов может занимать дольше пяти минут, и окно не должно
+    /// истечь посреди неё. Перед каждой партией и после неё окно продлевается
+    /// (<see cref="ExtendStartupGrace"/>), пока остаются устаревшие рабочие, поэтому это
+    /// максимальный разрыв между партиями, а не общая длительность перепроверки.
     /// Нужно, чтобы после включения телефона/простоя на входе в приложение сразу были
     /// видны результаты последней проверки из кэша, а не 0 до конца перепроверки.
     /// Подтверждённый провал и фильтр «только мои» действуют и в окне.
     /// </summary>
-    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan StartupGraceLimit = TimeSpan.FromMinutes(10);
     private static long _startupGraceUntilTicks;
     private static int _startupGraceActive;
 
@@ -557,7 +557,10 @@ internal static class NodeStore
         // подключением (IsUsable), а не в квоте.
 
         var now = DateTime.UtcNow;
-        var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
+        // Для выбора/подключения окно шире фактического такта перепроверки:
+        // фон проверяет рабочих каждые 10 минут, и к следующему такту часть
+        // результатов ещё живёт (см. ProbeProfile.SelectionFreshMinutes).
+        var recheckMinutes = ProbeProfile.SelectionFreshMinutes;
         var onlyMine = Settings.ConnectOnlyMine;
         var eligible = new List<ProxyNode>();
         foreach (var node in snapshot)
@@ -1761,7 +1764,7 @@ internal static class NodeStore
 
         var usable = ranked
             .Where(node => NodeAvailability.IsUsable(
-                node, NetworkProfile.WorkingRecheckMinutes, settings.ConnectOnlyMine, now))
+                node, ProbeProfile.SelectionFreshMinutes, settings.ConnectOnlyMine, now))
             .ToList();
         var quick = usable.FirstOrDefault(
             node => node.DelayMs is not null && node.DelayMs <= settings.MaxDelayMs);
@@ -1790,7 +1793,8 @@ internal static class NodeStore
                     serviceKey,
                     now,
                     Settings.ConnectOnlyMine,
-                    filter: filter)
+                    filter: filter,
+                    recheckMinutes: ProbeProfile.SelectionFreshMinutes)
                 .FirstOrDefault(node => OpenedFor(node, wanted));
             if (preferred is null)
             {
@@ -1869,7 +1873,7 @@ internal static class NodeStore
     public static ProxyNode? PickForService(QuickService service, string? avoidId = null)
     {
         var now = DateTime.UtcNow;
-        var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
+        var recheckMinutes = ProbeProfile.SelectionFreshMinutes;
         var onlyMine = Settings.ConnectOnlyMine;
         var candidates = _snapshot
             .Where(node => (avoidId is null || !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)) &&
@@ -1950,20 +1954,23 @@ internal static class NodeStore
         string? avoidId = null)
     {
         await Task.Run(() => EnsureLoaded(), cancellationToken);
+        var onlyMine = Settings.ConnectOnlyMine;
+        var selectionMinutes = ProbeProfile.SelectionFreshMinutes;
 
-        // Лучший сервер для сервиса по правилу счётчиков (свежий, а если свежих нет —
-        // ранее рабочий из стартового окна/за 30 минут) не гоняем через :probe перед
-        // подключением: проверка добавляла 5–10 секунд к каждому нажатию кнопки сервиса
-        // и к автоподключению при открытии. Живость всё равно подтверждается через
-        // туннель сразу после запуска (TunnelService.HealthTickAsync), и мёртвый сервер
-        // переключается за секунды, а не через три провала по 90 секунд.
+        // Свежий сервер (проверен в пределах окна 15 минут при 10-минутном фоне)
+        // подключаем сразу — без ожидания :probe: это и есть быстрое подключение
+        // при открытии. Живость всё равно подтверждает health-check через туннель.
+        // Старый кэш (старше окна, в том числе из стартового окна показа) вслепую
+        // НЕ подключаем: раньше именно так приложение подключалось к давно
+        // умершему «рабочему» серверу и он не работал.
         if (service is { } wantedFast)
         {
             var fresh = PickForService(wantedFast, avoidId);
-            if (fresh is not null)
+            if (fresh is not null &&
+                NodeAvailability.IsUsable(fresh, selectionMinutes, onlyMine, DateTime.UtcNow))
             {
                 Select(fresh);
-                progress?.Report($"Сервер для сервиса · {fresh.DisplayDelay}");
+                progress?.Report($"Сервер выбран · {fresh.DisplayDelay}");
                 return fresh;
             }
         }
@@ -1975,7 +1982,8 @@ internal static class NodeStore
             var candidates = new List<ProxyNode>();
             if (preferred is not null &&
                 !preferred.Id.Equals(avoidId ?? string.Empty, StringComparison.OrdinalIgnoreCase) &&
-                (!Settings.ConnectOnlyMine || preferred.IsMine))
+                (!onlyMine || preferred.IsMine) &&
+                (service is null || OpenedFor(preferred, service.Value)))
             {
                 candidates.Add(preferred);
             }
@@ -1988,15 +1996,26 @@ internal static class NodeStore
                     candidates.Add(picked);
                 }
 
+                var any = PickAnyForService(wanted, avoidId);
+                if (any is not null)
+                {
+                    candidates.Add(any);
+                }
+
                 // Для конкретного сервиса не подставляем серверы без его доступа:
                 // иначе кнопка Telegram подключила бы сервер, где Telegram не открывается.
                 var wantedKey = ServiceKey(wanted);
-                candidates.AddRange(RankedVerified()
-                    .Where(node => OpenedFor(node, wanted) &&
-                                   (avoidId is null ||
-                                    !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)))
-                    .OrderByDescending(node => NodeRanking.ServiceQualityStars(node, wantedKey))
+                var now = DateTime.UtcNow;
+                candidates.AddRange(_snapshot
+                    .Where(node => (avoidId is null ||
+                                    !node.Id.Equals(avoidId, StringComparison.OrdinalIgnoreCase)) &&
+                                   NodeAvailability.IsWorkingResult(node, onlyMine) &&
+                                   OpenedFor(node, wanted))
+                    .OrderByDescending(node => NodeAvailability.IsUsable(
+                        node, selectionMinutes, onlyMine, now) ? 1 : 0)
+                    .ThenByDescending(node => NodeRanking.ServiceQualityStars(node, wantedKey))
                     .ThenBy(node => node.DelayMs ?? int.MaxValue)
+                    .ThenByDescending(node => node.OpenDomains)
                     .Take(8));
             }
             else
@@ -2016,7 +2035,7 @@ internal static class NodeStore
 
         if (unique.Count == 0)
         {
-            // Счётчик сервиса мог показывать серверы, но среди «свежих» кандидатов
+            // Счётчик сервиса мог показывать серверы, но среди «рабочих» кандидатов
             // никого не оказалось: берём любой рабочий с доступом к сервису.
             var any = service is { } wantedAny ? PickAnyForService(wantedAny, avoidId) : null;
             if (any is not null)
@@ -2034,28 +2053,36 @@ internal static class NodeStore
             return unique[0];
         }
 
-        progress?.Report($"Проверяю серверы перед подключением: {unique.Count}…");
-        // Проверка перед подключением не должна держать кнопку минутами: :probe может
-        // быть занят подтверждением провалов (наблюдалось ~75 с). Ждём не дольше
-        // 12 секунд, затем подключаемся по счётчику — живость подтвердит health-check
-        // через туннель (1.3.90), а проверка доработает в фоне.
-        var runTask = ProbeClient.RunAsync(unique, cancellationToken);
-        var finished = await Task.WhenAny(runTask, Task.Delay(TimeSpan.FromSeconds(12), cancellationToken))
+        ProxyNode? PickFallback()
+        {
+            var fallback = service is { } wantedFallback
+                ? PickForService(wantedFallback, avoidId) ?? PickAnyForService(wantedFallback, avoidId)
+                : Selected;
+            if (fallback is not null)
+            {
+                Select(fallback);
+            }
+
+            return fallback;
+        }
+
+        progress?.Report("Проверяю сервер перед подключением…");
+        var verifyStartedUtc = DateTime.UtcNow;
+        // Быстрая проверка перед подключением — только выбранный сервис, без 18 доменов
+        // и с небольшим числом кандидатов. Не ждём минутами: :probe мог быть занят
+        // фоновой партией, поэтому через 9 секунд подключаемся к лучшему готовому,
+        // а живость подтвердит health-check через туннель. Проверка доработает в фоне.
+        var onlyService = service is { } wantedService ? ServiceKey(wantedService) : null;
+        var runTask = ProbeClient.RunAsync(
+            unique, cancellationToken, fullDomains: false, onlyService: onlyService);
+        var finished = await Task.WhenAny(runTask, Task.Delay(TimeSpan.FromSeconds(9), cancellationToken))
             .ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (finished != runTask)
         {
             _ = runTask.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
-            var fallbackTimeout = service is { } wantedTimeout
-                ? PickForService(wantedTimeout, avoidId) ?? PickAnyForService(wantedTimeout, avoidId)
-                : Selected;
-            if (fallbackTimeout is not null)
-            {
-                Select(fallbackTimeout);
-                return fallbackTimeout;
-            }
-
-            return null;
+            progress?.Report("Подключаюсь к лучшему доступному серверу…");
+            return PickFallback();
         }
 
         var summary = await runTask.ConfigureAwait(false);
@@ -2067,29 +2094,42 @@ internal static class NodeStore
                 // Поиск остановлен пользователем: не подставляем сервер в обход решения.
                 return null;
             }
-            // Проверка занята фоновой партией или процесс не поднялся: кнопка не должна
-            // отвечать «сервера нет», если счётчик сервиса показывает рабочие серверы.
-            // Берём свежий/доступный, иначе — любой рабочий с доступом к сервису как есть
-            // (фоновая проверка и health-check всё равно обновят статус).
-            var fallback = service is { } wantedFallback
-                ? PickForService(wantedFallback, avoidId) ?? PickAnyForService(wantedFallback, avoidId)
-                : Selected;
-            if (fallback is not null)
+
+            // Проверка занята фоновой партией: она могла уже перепроверять эти же
+            // серверы — подождём до 3 секунд, не появится ли свежий доступный сервер
+            // сервиса, и только потом берём готовый по счётчику.
+            if (string.Equals(summary.Error, ProbeClient.BusyError, StringComparison.Ordinal) &&
+                service is { } wantedBusy)
             {
-                Select(fallback);
-                return fallback;
+                for (var attempt = 0; attempt < 6 && ProbeClient.IsRunning; attempt++)
+                {
+                    await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+                    var ready = PickForService(wantedBusy, avoidId);
+                    if (ready is not null &&
+                        NodeAvailability.IsUsable(ready, selectionMinutes, onlyMine, DateTime.UtcNow))
+                    {
+                        Select(ready);
+                        progress?.Report($"Сервер выбран · {ready.DisplayDelay}");
+                        return ready;
+                    }
+                }
             }
 
-            return null;
+            return PickFallback();
         }
 
         var now = DateTime.UtcNow;
-        var recheckMinutes = NetworkProfile.WorkingRecheckMinutes;
-        var onlyMine = Settings.ConnectOnlyMine;
         foreach (var node in unique)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!NodeAvailability.IsUsable(node, recheckMinutes, onlyMine, now))
+            if (!NodeAvailability.IsUsable(node, selectionMinutes, onlyMine, now))
+            {
+                continue;
+            }
+
+            // Берём только реально проверенный сейчас сервер: пропущенный :probe
+            // (несовместимый outbound) не должен выбираться по старой отметке.
+            if (node.CheckedAtUtc is not { } checkedAt || checkedAt < verifyStartedUtc)
             {
                 continue;
             }
@@ -2103,6 +2143,9 @@ internal static class NodeStore
             return node;
         }
 
+        // Проверенные кандидаты не открыли сервис: новый поиск запустит вызывающий
+        // (FindNodeForServiceAsync), а не подставим заведомо мёртвый старый кэш.
+        progress?.Report("Подбираю другой сервер…");
         return null;
     }
 

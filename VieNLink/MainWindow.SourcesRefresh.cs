@@ -256,6 +256,93 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// Нажатие на щит «рабочие серверы» в шапке: ручная проверка только рабочих
+    /// серверов (включая устаревшие и с провалом, но ещё не удалённые) — без поиска
+    /// новых. Показывает ход в строке состояния, можно отменить кнопкой «Отменить».
+    /// </summary>
+    private async void OnHeaderWorkingChipClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        await RecheckWorkingServersAsync();
+    }
+
+    private async Task RecheckWorkingServersAsync()
+    {
+        if (!await TryTakeOverAutoAsync())
+        {
+            return;
+        }
+
+        if (!BeginOperation("проверку рабочих серверов"))
+        {
+            return;
+        }
+
+        try
+        {
+            // Ровно те серверы, что сейчас в счётчике «рабочих серверов» (как в
+            // HeaderWorkingCount): старые и с провалом в ручную проверку рабочих
+            // не попадают, иначе число в строке прогресса не совпадало со щитом.
+            var now = DateTime.UtcNow;
+            var nodes = AllRows
+                .Select(row => row.Node)
+                .Where(node => IsCountableForDisplay(node, onlyMine: false, now) &&
+                               !string.IsNullOrWhiteSpace(node.OutboundJson))
+                .Distinct()
+                .OrderBy(node => node.CheckedAtUtc ?? DateTime.MinValue)
+                .ToList();
+            if (nodes.Count == 0)
+            {
+                SetStatus("Нет рабочих серверов", "Сначала проверьте серверы или обновите списки");
+                return;
+            }
+
+            var batchSize = Math.Max(50, _settings.MaxNodesInConfig);
+            var tested = 0;
+            var before = HeaderWorkingCount();
+            ExtendStartupGrace();
+            for (var index = 0; index < nodes.Count; index += batchSize)
+            {
+                _operation!.Token.ThrowIfCancellationRequested();
+                var batch = nodes.Skip(index).Take(batchSize).ToList();
+                _lastTestSummary = null;
+                await RunTestAsync(batch,
+                    $"Проверка рабочих серверов ({tested + batch.Count} из {nodes.Count})");
+                tested += batch.Count;
+                SetStatus("Проверка рабочих серверов",
+                    $"Проверено {tested} из {nodes.Count} · рабочих сейчас {HeaderWorkingCount()}");
+            }
+
+            var after = HeaderWorkingCount();
+            var change = after - before;
+            var changeText = change == 0
+                ? string.Empty
+                : change > 0 ? $" (+{change})" : $" (−{-change})";
+            SetStatus("Проверка рабочих завершена",
+                $"Проверено {tested} рабочих серверов · рабочих {after}{changeText}");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("Проверка рабочих остановлена", "Результаты уже проверенных серверов сохранены");
+        }
+        catch (Exception exception)
+        {
+            ReportError("Не удалось проверить рабочие серверы", exception);
+        }
+        finally
+        {
+            EndOperation();
+            if (_startupGraceActive && !HasStaleWorkingNodes())
+            {
+                EndStartupGrace();
+            }
+
+            UpdateSummary();
+            UpdateConnectionUi();
+        }
+    }
+
     private async void OnTestAllClick(object sender, RoutedEventArgs e)
     {
         if (!await TryTakeOverAutoAsync())

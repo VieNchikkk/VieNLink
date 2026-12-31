@@ -1,9 +1,10 @@
 ﻿namespace VieNLink.Mobile;
 
 /// <summary>
-/// Фоновая проверка серверов: такт раз в минуту. Пока живы прошлые результаты, каждый
-/// такт перепроверяет только рабочие серверы, у которых истекает окно свежести (5 минут);
-/// поиск новых серверов идёт отдельно, реже (2–5 минут). Основной туннель не трогается.
+/// Фоновая проверка серверов: такт раз в минуту на экране (в покое — раз в 10 минут).
+/// Рабочие серверы перепроверяются каждые 10 минут (allWorking, лёгкие адреса сервисов),
+/// поиск новых идёт отдельно и при нехватке рабочих работает и в фоне. Основной туннель
+/// не трогается: проверка идёт в отдельном процессе :probe.
 /// </summary>
 internal static class ProbeScheduler
 {
@@ -48,16 +49,16 @@ internal static class ProbeScheduler
 
         if (_timer is not null)
         {
-            // Планировщик уже работает (например, после возврата в приложение):
-            // не ждём 15 минут следующего такта, а будим его через 2 секунды.
-            // Заодно сбрасываем время последней перепроверки: на входе в приложение
-            // рабочие серверы должны провериться сразу, а не через 5–15 минут, иначе
-            // счётчики показывают одно, а кнопка сервиса/«Сменить сервер» видит
-            // только старые результаты (жалоба 25.12.2026).
-            if (_active)
+            // Планировщик уже работает (например, после возврата в приложение или
+            // по будильнику рабочих). Не перепланируем его каждый раз — иначе
+            // частые возвраты в приложение сдвигали бы 10-минутный такт и
+            // перепроверка рабочих не наступала бы вовсе. Будим через 2 секунды
+            // только когда перепроверка действительно просрочена (срок истёк или
+            // в кэше есть устаревшие старше 30 минут).
+            if (_active &&
+                (DateTime.UtcNow - _lastRecheckUtc >= ProbeProfile.RecheckInterval ||
+                 NodeStore.HasStaleWorking()))
             {
-                _lastRecheckUtc = DateTime.MinValue;
-                _lastHiddenCheckUtc = DateTime.MinValue;
                 Schedule(context, TimeSpan.FromSeconds(2));
             }
 
@@ -78,7 +79,7 @@ internal static class ProbeScheduler
         AppLog.Write("probe",
             $"Фоновая проверка серверов запущена (такт {TickInterval.TotalMinutes:0} мин, " +
             $"в покое {ProbeProfile.TickIntervalIdle.TotalMinutes:0} мин, " +
-            $"рабочие — каждые {NetworkProfile.WorkingRecheckMinutes} мин)");
+            $"рабочие — каждые {ProbeProfile.RecheckInterval.TotalMinutes:0} мин)");
 
         // Результаты, записанные :probe перед тем, как основной процесс убили,
         // применяем при старте: фоновая работа не должна пропадать.
@@ -123,6 +124,8 @@ internal static class ProbeScheduler
             return;
         }
 
+        var tickStartedUtc = DateTime.UtcNow;
+        var followUpRecheck = false;
         var power = (Android.OS.PowerManager?)context.GetSystemService(Android.Content.Context.PowerService);
         var interactive = power?.IsInteractive ?? true;
         var powerSave = power?.IsPowerSaveMode ?? true;
@@ -189,31 +192,38 @@ internal static class ProbeScheduler
             interval += _searchBackoff;
             var firstSearch = _lastSearchUtc == DateTime.MinValue;
             // Пока в кэше есть устаревшие (старше 30 минут) ранее рабочие серверы,
-            // первым делом перепроверяем их, а не ищем новые. Раньше здесь стояло
-            // ещё условие «!vpnActive»: при подключённом VPN (обычное состояние
-            // приложения) стартовая перепроверка не запускалась, такт уходил на
-            // поиск новых, стартовое окно истекало — и 50+ рабочих серверов разом
-            // пропадали из счётчиков (жалоба 30.12.2026: «рабочих серверов −56»).
-            // Проверка идёт в отдельном процессе :probe и VPN не трогает, поэтому
-            // приоритет устаревших рабочих действует и при активном VPN.
-            var staleRecheck = interactive && NodeStore.HasStaleWorking();
+            // первым делом перепроверяем их, а не ищем новые. Приоритет устаревших
+            // действует и при активном VPN, и при погашенном экране: :probe — отдельный
+            // процесс и туннель не трогает.
+            var staleRecheck = NodeStore.HasStaleWorking();
+            // При погашенном экране тяжёлый поиск запускаем только при нехватке
+            // рабочих серверов — чтобы всегда был живой запас, а не только проверка
+            // старых (31.12.2026). Тестовый VPN отсева остаётся только для включённого
+            // экрана; добор квот сервисов работает и в фоне.
+            var searchAllowed = interactive || quotaMissing;
             // Атомарно забираем запрос: RequestSearchNow из Maintenance между чтением
-            // и сбросом не должен теряться. При погашенном экране и на перепроверке
-            // устаревших рабочих поиск новых не запускаем и запрос не забираем — он
-            // выполнится следующим тактом.
-            var requested = interactive && !staleRecheck &&
+            // и сбросом не должен теряться. Если сейчас поиск не разрешён (экран
+            // погашен и квота набрана) или идёт перепроверка устаревших — запрос не
+            // забираем, он выполнится следующим подходящим тактом.
+            var requested = searchAllowed && !staleRecheck &&
                             Interlocked.Exchange(ref _searchNow, 0) == 1;
             if (requested)
             {
                 _searchBackoff = TimeSpan.Zero;
             }
 
-            var searchDue = interactive && !staleRecheck &&
+            var searchDue = searchAllowed && !staleRecheck &&
                             (requested ||
                              (firstSearch ? quotaMissing : now - _lastSearchUtc >= interval));
+            // Лёгкая перепроверка рабочих: только ранее открытые сервисы (1–3 адреса
+            // вместо полного списка доменов), поэтому идёт и при погашенном экране,
+            // и при активном VPN. По просьбе владельца (31.12.2026) — каждые 10 минут;
+            // проход берёт всех рабочих (allWorking), от самых старых по проверке.
+            var recheckDueAtStart = staleRecheck ||
+                                    now - _lastRecheckUtc >= ProbeProfile.RecheckInterval;
             if (!searchDue)
             {
-                if (firstSearch && interactive && !staleRecheck)
+                if (firstSearch && searchAllowed && !staleRecheck)
                 {
                     // Квота набрана: обычный интервал отсчитываем от первого такта.
                     // После отложенного из-за устаревших рабочих поиска первый такт
@@ -222,14 +232,7 @@ internal static class ProbeScheduler
                     _lastSearchUtc = now;
                 }
 
-                // Лёгкая перепроверка рабочих: только ранее открытые сервисы (1–3 адреса
-                // вместо полного списка доменов), поэтому идёт и при погашенном экране,
-                // и при активном VPN. На экране без VPN — раз в 5 минут, в фоне/с VPN —
-                // раз в 15 минут (RecheckIntervalIdle).
-                var recheckInterval = interactive && !vpnActive
-                    ? ProbeProfile.RecheckInterval
-                    : ProbeProfile.RecheckIntervalIdle;
-                if (staleRecheck || now - _lastRecheckUtc >= recheckInterval)
+                if (recheckDueAtStart)
                 {
                     _lastRecheckUtc = now;
                     // Пока идут партии перепроверки рабочих, стартовое окно показа
@@ -238,20 +241,32 @@ internal static class ProbeScheduler
                     // счётчиков, хотя их ещё не успели проверить.
                     NodeStore.ExtendStartupGrace();
                     var recheck = await ProbeClient
-                        .RunBatchAsync(RecheckBatch, CancellationToken.None, workingOnly: true)
+                        .RunBatchAsync(
+                            RecheckBatch,
+                            CancellationToken.None,
+                            workingOnly: true,
+                            allWorking: true)
                         .ConfigureAwait(false);
                     if (recheck.Tested > 0)
                     {
-                        // Продлеваем окно после партии (она может занять 2–3 минуты),
+                        // Продлеваем окно после партии (она может занять минуты),
                         // пока остались устаревшие рабочие, и снимаем его, только когда
                         // все они перепроверены или получили провал: счётчики не должны
                         // обрываться до проверенной части.
                         NodeStore.ExtendStartupGrace();
                         NodeStore.EndStartupGraceIfNoStale();
+                        followUpRecheck = NodeStore.HasStaleWorking();
+                        if (followUpRecheck)
+                        {
+                            // Остались устаревшие (рабочих больше партии) — следующую
+                            // партию не ждём 10 минут: иначе они выпадут из счётчиков.
+                            NodeStore.ExtendStartupGrace();
+                        }
+
                         AppLog.Write("probe",
                             $"Перепроверка рабочих ({(interactive ? "экран включён" : "фон")}" +
-                            $"{(vpnActive ? ", VPN" : string.Empty)}): " +
-                            $"{recheck.Tested}, живых {recheck.Working}");
+                            $"{(vpnActive ? ", VPN" : string.Empty)}): проверено {recheck.Tested}, " +
+                            $"подтверждено {recheck.Working}");
                     }
                     else if (recheck.Error == ProbeClient.NothingToCheckError)
                     {
@@ -273,7 +288,7 @@ internal static class ProbeScheduler
                     }
 
                     // Скрытые серверы (не прошли первую проверку): в рабочий список не
-                    // входят, перепроверяются отдельно в :probe — не чаще раза в 15 минут,
+                    // входят, перепроверяются отдельно в :probe — не чаще раза в 10 минут,
                     // лёгкой партией. Открывшиеся возвращаются в рабочие.
                     if (DateTime.UtcNow - _lastHiddenCheckUtc >= ProbeProfile.RecheckIntervalIdle)
                     {
@@ -293,6 +308,15 @@ internal static class ProbeScheduler
                 return;
             }
 
+            if (recheckDueAtStart)
+            {
+                // Поиск новых серверов занял этот такт, но перепроверку рабочих
+                // нельзя откладывать до следующего 10-минутного окна: после поиска
+                // будим её через минуту (и продлеваем окно показа кэша).
+                followUpRecheck = true;
+                NodeStore.ExtendStartupGrace();
+            }
+
             // Приоритет источникам, которые уже давали рабочих: для них до 10 слотов
             // на партию, для «пустых» — 3. Раньше счёт источников сюда не передавался.
             var sourceScores = NodeStore.WorkingBySource();
@@ -300,7 +324,10 @@ internal static class ProbeScheduler
                     max: ProbeProfile.SearchBatch,
                     cancellationToken: CancellationToken.None,
                     newOnly: true,
-                    sourceScore: node => NodeFailover.BestSourceScore(sourceScores, node.SourceName))
+                    sourceScore: node => NodeFailover.BestSourceScore(sourceScores, node.SourceName),
+                    // В фоне не считаем 18 доменов у каждого нового сервера — это
+                    // главная тяжесть партии, а для работы кнопок нужны флаги сервисов.
+                    fullDomains: interactive)
                 .ConfigureAwait(false);
             if (summary.Error is not null)
             {
@@ -346,19 +373,24 @@ internal static class ProbeScheduler
             }
 
             // Рабочих серверов должно быть не меньше квоты: пока их мало, проверяем
-            // одну партию, только когда экран включён и VPN не занимает сеть.
-            if (interactive && !vpnActive && NodeStore.Summary().Working < ProbeProfile.MinWorking)
+            // одну партию. :probe идёт в отдельном процессе и активному VPN не мешает,
+            // поэтому добор работает и при подключённом VPN, и в фоне.
+            if (NodeStore.Summary().Working < ProbeProfile.MinWorking)
             {
+                var quotaBatch = interactive
+                    ? NodeTester.MaxBatch
+                    : Math.Min(NodeTester.MaxBatch, 100);
                 var working = await ProbeClient
-                    .EnsureWorkingQuotaAsync(1, NodeTester.MaxBatch, CancellationToken.None)
+                    .EnsureWorkingQuotaAsync(1, quotaBatch, CancellationToken.None,
+                        fullDomains: interactive)
                     .ConfigureAwait(false);
                 AppLog.Write("probe",
-                    $"Минимум рабочих серверов: {working} из {ProbeProfile.MinWorking}");
+                    $"Минимум рабочих серверов: {working} (минимум {ProbeProfile.MinWorking})");
             }
 
             // Кнопки сервисов должны иметь живые серверы: если для YouTube, Telegram,
             // Discord или универсального доступа меньше квоты, ищем под этот сервис,
-            // но не чаще раза в 10 минут и не при погашенном экране/активном VPN.
+            // но не чаще раза в 10 минут — в том числе при VPN и в фоне.
             var serviceCounts = NodeStore.Summary();
             var missing = new List<NodeStore.QuickService>();
             if (serviceCounts.Youtube < ProbeProfile.MinWorkingPerService)
@@ -381,14 +413,20 @@ internal static class ProbeScheduler
                 missing.Add(NodeStore.QuickService.Universal);
             }
 
-            if (missing.Count > 0 && interactive && !vpnActive &&
+            if (missing.Count > 0 &&
                 now - _lastServiceSearchUtc >= TimeSpan.FromMinutes(10) &&
                 !ProbeClient.IsRunning && !TunnelService.IsBypassMode)
             {
                 _lastServiceSearchUtc = now;
-                var focus = missing[(int)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute) % missing.Count];
+                // Сервис, выбранный пользователем последним (кнопка/автоподключение),
+                // приоритетнее остальных: именно к нему он хочет быстро подключиться.
+                var preferredService = TunnelService.PreferredService;
+                var focus = missing.Contains(preferredService)
+                    ? preferredService
+                    : missing[(int)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute) % missing.Count];
                 var found = await ProbeClient
-                    .EnsureServiceNodeAsync(focus, 1, CancellationToken.None)
+                    .EnsureServiceNodeAsync(focus, 1, CancellationToken.None,
+                        fullDomains: interactive)
                     .ConfigureAwait(false);
                 AppLog.Write("probe", found is null
                     ? $"{focus}: рабочих серверов меньше {ProbeProfile.MinWorkingPerService}, поиск продолжится"
@@ -403,11 +441,27 @@ internal static class ProbeScheduler
         {
             Volatile.Write(ref _busy, 0);
             MemoryDiagnostics.Log("такт фоновой проверки");
-            // Следующий такт: раз в минуту при включённом экране и раз в 15 минут
-            // в покое. При выключенной автоматике/остановке таймер не возобновляем.
+            // Следующий такт: раз в минуту при включённом экране и раз в 10 минут
+            // в покое. Период считается от начала такта, а не от конца: длинная
+            // партия не сдвигает 10-минутный ритм перепроверки рабочих. Если после
+            // партии остались устаревшие рабочие — будим следующую партию через
+            // минуту, чтобы они не выпали из счётчиков. При выключенной автоматике/
+            // остановке таймер не возобновляем.
             if (_active)
             {
-                Schedule(context, interactive ? TickInterval : ProbeProfile.TickIntervalIdle);
+                var period = interactive ? TickInterval : ProbeProfile.TickIntervalIdle;
+                var next = period - (DateTime.UtcNow - tickStartedUtc);
+                if (next < TimeSpan.FromSeconds(5))
+                {
+                    next = TimeSpan.FromSeconds(5);
+                }
+
+                if (followUpRecheck && next > TimeSpan.FromMinutes(1))
+                {
+                    next = TimeSpan.FromMinutes(1);
+                }
+
+                Schedule(context, next);
             }
         }
     }

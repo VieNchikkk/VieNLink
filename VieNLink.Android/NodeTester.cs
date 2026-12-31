@@ -102,6 +102,27 @@ internal static class NodeTester
                     : "https://" + domain + "/"))
             .ToArray();
 
+    /// <summary>Результат одного раунда подтверждения: задержки всех проверенных адресов.
+    /// Раньше возвращался только первый открывшийся сервис, и подтверждение другим
+    /// сервисом оставляло прежний флажок неработающего сервиса (например, YouTube
+    /// считался открытым после подтверждения через Telegram) — кнопка сервиса
+    /// подключала сервер, где сервис не работает.</summary>
+    private readonly record struct ConfirmResult(
+        int? UniversalDelay, int? YoutubeDelay, int? TelegramDelay, int? DiscordDelay)
+    {
+        public bool Any => UniversalDelay is not null || YoutubeDelay is not null ||
+                           TelegramDelay is not null || DiscordDelay is not null;
+
+        public int? PrimaryDelay =>
+            YoutubeDelay ?? UniversalDelay ?? TelegramDelay ?? DiscordDelay;
+
+        public string ServiceName =>
+            UniversalDelay is not null ? "Cloudflare" :
+            YoutubeDelay is not null ? "YouTube" :
+            TelegramDelay is not null ? "Telegram" :
+            DiscordDelay is not null ? "Discord" : "—";
+    }
+
     private static int _running;
 
     public static bool IsRunning => Volatile.Read(ref _running) == 1;
@@ -310,17 +331,7 @@ internal static class NodeTester
                     // Рабочему серверу незачем заново перебирать службы, которых у него
                     // и не было: подтверждаем универсальный доступ и уже отмеченные
                     // службы. Это в разы ускоряет стартовую перепроверку.
-                    var probes = wasWorking
-                        ? ProbeUrls.Where(probe =>
-                            probe.Service == "Cloudflare" ||
-                            (probe.Service == "YouTube" && node.YoutubeOk != false) ||
-                            (probe.Service == "Telegram" && node.TelegramOk != false) ||
-                            (probe.Service == "Discord" && node.DiscordOk != false)).ToArray()
-                        : ProbeUrls;
-                    if (probes.Length == 0)
-                    {
-                        probes = ProbeUrls;
-                    }
+                    var probes = SelectProbes(wasWorking, node, onlyService: null);
 
                     async Task<(string Service, int? delay)[]> ProbeOnceAsync(int timeout) =>
                         await Task.WhenAll(probes.Select(async probe =>
@@ -385,8 +396,13 @@ internal static class NodeTester
                         // только Telegram, оставался с DelayMs=null.
                         node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay ??
                                        BestDelay(results, "Telegram") ?? BestDelay(results, "Discord");
-                        node.UniversalOk = universalDelay is not null;
                         // Обновляем только проверенные службы: непроверенную не сбрасываем.
+                        var hasUniversalProbe = probes.Any(probe => probe.Service == "Cloudflare");
+                        if (hasUniversalProbe)
+                        {
+                            node.UniversalOk = universalDelay is not null;
+                        }
+
                         var hasYoutubeProbe = probes.Any(probe => probe.Service == "YouTube");
                         var hasTelegramProbe = probes.Any(probe => probe.Service == "Telegram");
                         var hasDiscordProbe = probes.Any(probe => probe.Service == "Discord");
@@ -628,7 +644,7 @@ internal static class NodeTester
             AppLog.Write("test",
                 $"Проверка серверов: рабочих {working} из {candidates.Count} ({services}), " +
                 $"лучший открывает доменов {bestDomains}, удалено {removed}" +
-                (best is null ? ", живых серверов нет" : ", выбран " + best.Name));
+                (best is null ? ", рабочих серверов нет" : ", выбран " + best.Name));
             progress?.Report($"Готово: рабочих {working} из {candidates.Count} ({services}), " +
                              $"лучший открывает доменов {bestDomains}, удалено {removed}" +
                              (best is null ? "" : "; выбран " + best.Name + " · " + best.DisplayDelay));
@@ -696,7 +712,8 @@ internal static class NodeTester
         CancellationToken cancellationToken,
         int concurrency = 12,
         int timeoutMs = TimeoutMs,
-        bool fullDomains = true)
+        bool fullDomains = true,
+        string? onlyService = null)
     {
         if (candidates.Count == 0)
         {
@@ -752,17 +769,9 @@ internal static class NodeTester
                 // Рабочему серверу незачем заново перебирать службы, которых у него и не было:
                 // подтверждаем универсальный доступ и те службы, что у него уже отмечены.
                 // Это в разы ускоряет стартовую перепроверку и не выдумывает новых флагов.
-                var probes = wasWorking
-                    ? ProbeUrls.Where(probe =>
-                        probe.Service == "Cloudflare" ||
-                        (probe.Service == "YouTube" && node.YoutubeOk != false) ||
-                        (probe.Service == "Telegram" && node.TelegramOk != false) ||
-                        (probe.Service == "Discord" && node.DiscordOk != false)).ToArray()
-                    : ProbeUrls;
-                if (probes.Length == 0)
-                {
-                    probes = ProbeUrls;
-                }
+                // Для быстрой проверки перед подключением (onlyService) проверяем
+                // только нужный сервис — это в разы быстрее и точнее для кнопки.
+                var probes = SelectProbes(wasWorking, node, onlyService);
 
                 async Task<(string Service, int? delay)[]> ProbeOnceAsync(int timeout) =>
                     await Task.WhenAll(probes.Select(async probe =>
@@ -807,8 +816,14 @@ internal static class NodeTester
                     // затем Telegram/Discord (как на ПК).
                     node.DelayMs = BestDelay(results, "YouTube") ?? universalDelay ??
                                    BestDelay(results, "Telegram") ?? BestDelay(results, "Discord");
-                    node.UniversalOk = universalDelay is not null;
                     // Обновляем только проверенные службы: непроверенную не сбрасываем.
+                    // Для быстрой проверки одного сервиса остальные флаги остаются как есть.
+                    var hasUniversalProbe = probes.Any(probe => probe.Service == "Cloudflare");
+                    if (hasUniversalProbe)
+                    {
+                        node.UniversalOk = universalDelay is not null;
+                    }
+
                     var hasYoutubeProbe = probes.Any(probe => probe.Service == "YouTube");
                     var hasTelegramProbe = probes.Any(probe => probe.Service == "Telegram");
                     var hasDiscordProbe = probes.Any(probe => probe.Service == "Discord");
@@ -957,7 +972,7 @@ internal static class NodeTester
         if (failed.Count > 0)
         {
             var (recovered, stillFailed) = await ConfirmFailedWorkingAsync(
-                api, failed, cancellationToken, progress).ConfigureAwait(false);
+                api, failed, cancellationToken, progress, onlyService).ConfigureAwait(false);
 
             foreach (var node in recovered)
             {
@@ -1180,7 +1195,8 @@ internal static class NodeTester
         ClashApiClient api,
         IReadOnlyList<ProxyNode> nodes,
         CancellationToken cancellationToken,
-        IProgress<string>? progress)
+        IProgress<string>? progress,
+        string? onlyService = null)
     {
         var recovered = new List<ProxyNode>();
         var failed = new List<ProxyNode>();
@@ -1226,9 +1242,10 @@ internal static class NodeTester
                 // сети или занятость не должны засчитываться как провал. Поэтому даём
                 // две попытки, а адреса внутри попытки проверяем параллельно: иначе
                 // последовательный перебор пяти адресов занимал до ~30 с на сервер.
-                var hit = await ConfirmOnceAsync(api, node.Tag, timeoutMs, cancellationToken)
+                var confirmed = await ConfirmOnceAsync(
+                        api, node.Tag, timeoutMs, cancellationToken, onlyService)
                     .ConfigureAwait(false);
-                if (hit is null && !cancellationToken.IsCancellationRequested)
+                if (!confirmed.Any && !cancellationToken.IsCancellationRequested)
                 {
                     try
                     {
@@ -1241,31 +1258,36 @@ internal static class NodeTester
 
                     if (!cancellationToken.IsCancellationRequested)
                     {
-                        hit = await ConfirmOnceAsync(api, node.Tag, timeoutMs, cancellationToken)
+                        confirmed = await ConfirmOnceAsync(
+                                api, node.Tag, timeoutMs, cancellationToken, onlyService)
                             .ConfigureAwait(false);
                     }
                 }
 
-                if (hit is { } confirmed)
+                if (confirmed.Any)
                 {
                     node.CheckedAtUtc = DateTime.UtcNow;
                     node.TriedAtUtc = DateTime.UtcNow;
-                    node.DelayMs = confirmed.Delay;
-                    node.UniversalOk = node.UniversalOk == true || confirmed.Service == "Cloudflare";
-                    node.YoutubeOk = node.YoutubeOk == true || confirmed.Service == "YouTube";
-                    node.TelegramOk = node.TelegramOk == true || confirmed.Service == "Telegram";
-                    node.DiscordOk = node.DiscordOk == true || confirmed.Service == "Discord";
-                    if (confirmed.Service == "YouTube")
+                    if (string.IsNullOrWhiteSpace(onlyService))
                     {
-                        node.YoutubeDelayMs = confirmed.Delay;
+                        // Полное подтверждение: службы, не открывшиеся в этом раунде,
+                        // больше не считаются доступными у этого сервера — иначе флажок
+                        // неработающего сервиса оставался с прошлой проверки.
+                        node.UniversalOk = confirmed.UniversalDelay is not null;
+                        node.YoutubeOk = confirmed.YoutubeDelay is not null;
+                        node.TelegramOk = confirmed.TelegramDelay is not null;
+                        node.DiscordOk = confirmed.DiscordDelay is not null;
+                        node.YoutubeDelayMs = confirmed.YoutubeDelay;
+                        node.TelegramDelayMs = confirmed.TelegramDelay;
+                        node.DiscordDelayMs = confirmed.DiscordDelay;
+                        node.DelayMs = confirmed.PrimaryDelay;
                     }
-                    else if (confirmed.Service == "Telegram")
+                    else
                     {
-                        node.TelegramDelayMs = confirmed.Delay;
-                    }
-                    else if (confirmed.Service == "Discord")
-                    {
-                        node.DiscordDelayMs = confirmed.Delay;
+                        // Быстрая проверка одного сервиса: остальные флаги не трогаем,
+                        // подтверждённый сервис помечаем открытым с его задержкой.
+                        ApplyServiceResult(node, onlyService, ok: true, confirmed.PrimaryDelay);
+                        node.DelayMs = confirmed.PrimaryDelay ?? node.DelayMs;
                     }
 
                     NodeHealth.RegisterSuccess(node);
@@ -1275,13 +1297,39 @@ internal static class NodeTester
                     }
 
                     AppLog.Write("test",
-                        $"«{node.Name}»: подтверждён после провала партии ({confirmed.Service}, {confirmed.Delay} мс)");
+                        $"«{node.Name}»: подтверждён после провала партии ({confirmed.ServiceName}, {confirmed.PrimaryDelay} мс)");
                 }
                 else if (cancellationToken.IsCancellationRequested)
                 {
                     // Партию остановили, пока шло подтверждение: провал не засчитываем.
                     // TestDelayAsync глотает отмену и возвращает null, поэтому без этой
                     // проверки отменённое подтверждение могло записать FailCount+1.
+                }
+                else if (!string.IsNullOrWhiteSpace(onlyService))
+                {
+                    // Быстрая проверка перед подключением: сервис у сервера не открылся.
+                    // Не засчитываем это как смерть всего сервера (другие сервисы могли
+                    // работать) — только снимаем отметку этого сервиса и свежесть, чтобы
+                    // его не выбрали для него и не показывали в счётчике сервиса.
+                    node.CheckedAtUtc = DateTime.UtcNow;
+                    node.TriedAtUtc = DateTime.UtcNow;
+                    ApplyServiceResult(node, onlyService, ok: false, delay: null);
+                    // Если у сервера не осталось ни одной подтверждённой службы,
+                    // не держим старую задержку как «успех»: в счётчиках он не рабочий,
+                    // но фоновая перепроверка (Status == Working) его всё равно проверит.
+                    if (node.UniversalOk != true && node.YoutubeOk != true &&
+                        node.TelegramOk != true && node.DiscordOk != true)
+                    {
+                        node.DelayMs = null;
+                    }
+
+                    lock (failed)
+                    {
+                        failed.Add(node);
+                    }
+
+                    AppLog.Write("test",
+                        $"«{node.Name}»: сервис {onlyService} не открылся при быстрой проверке");
                 }
                 else
                 {
@@ -1337,46 +1385,148 @@ internal static class NodeTester
     /// рабочий сервер, который после партии открыл только Telegram/Discord, не должен
     /// считаться мёртвым из-за того, что Cloudflare/YouTube в этот момент не ответили.
     /// </summary>
-    private static async Task<(string Service, int? Delay)?> ConfirmOnceAsync(
+    private static async Task<ConfirmResult> ConfirmOnceAsync(
         ClashApiClient api,
         string tag,
         int timeoutMs,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? onlyService = null)
     {
-        var cloudflareTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://cp.cloudflare.com/generate_204");
-        var youtubeTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://www.youtube.com/");
-        var telegramSiteTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://t.me/");
-        var telegramWebTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://web.telegram.org/");
-        var discordTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken, "https://discord.com/");
+        var tasks = new List<Task<int?>>();
+        Task<int?>? cloudflareTask = null;
+        Task<int?>? youtubeTask = null;
+        var telegramTasks = new List<Task<int?>>();
+        Task<int?>? discordTask = null;
 
-        await Task.WhenAll(cloudflareTask, youtubeTask, telegramSiteTask, telegramWebTask, discordTask)
-            .ConfigureAwait(false);
+        if (WantsService("Cloudflare", onlyService))
+        {
+            cloudflareTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken,
+                "https://cp.cloudflare.com/generate_204");
+            tasks.Add(cloudflareTask);
+        }
+
+        if (WantsService("YouTube", onlyService))
+        {
+            youtubeTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken,
+                "https://www.youtube.com/");
+            tasks.Add(youtubeTask);
+        }
+
+        if (WantsService("Telegram", onlyService))
+        {
+            telegramTasks.Add(api.TestDelayAsync(tag, timeoutMs, cancellationToken,
+                "https://t.me/"));
+            telegramTasks.Add(api.TestDelayAsync(tag, timeoutMs, cancellationToken,
+                "https://web.telegram.org/"));
+            tasks.AddRange(telegramTasks);
+        }
+
+        if (WantsService("Discord", onlyService))
+        {
+            discordTask = api.TestDelayAsync(tag, timeoutMs, cancellationToken,
+                "https://discord.com/");
+            tasks.Add(discordTask);
+        }
+
+        if (tasks.Count == 0)
+        {
+            return default;
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (await cloudflareTask.ConfigureAwait(false) is { } cloudflare)
+        int? telegramDelay = null;
+        if (telegramTasks.Count > 0)
         {
-            return ("Cloudflare", cloudflare);
+            var delays = telegramTasks.Select(task => task.Result)
+                .Where(delay => delay is not null)
+                .Select(delay => delay!.Value)
+                .ToList();
+            if (delays.Count > 0)
+            {
+                telegramDelay = delays.Min();
+            }
         }
 
-        if (await youtubeTask.ConfigureAwait(false) is { } youtube)
+        return new ConfirmResult(
+            cloudflareTask?.Result,
+            youtubeTask?.Result,
+            telegramDelay,
+            discordTask?.Result);
+    }
+
+    /// <summary>Проверять ли этот вид адресов при быстрой проверке одного сервиса.</summary>
+    private static bool WantsService(string probeService, string? onlyService)
+    {
+        if (string.IsNullOrWhiteSpace(onlyService))
         {
-            return ("YouTube", youtube);
+            return true;
         }
 
-        var telegramDelays = new[] { telegramSiteTask.Result, telegramWebTask.Result }
-            .Where(delay => delay is not null)
-            .ToList();
-        if (telegramDelays.Count > 0)
+        return MatchesService(probeService, onlyService);
+    }
+
+    private static bool MatchesService(string probeService, string onlyService) =>
+        onlyService.Trim().ToLowerInvariant() switch
         {
-            return ("Telegram", telegramDelays.Min());
+            "universal" or "cloudflare" => probeService == "Cloudflare",
+            "youtube" => probeService == "YouTube",
+            "telegram" => probeService == "Telegram",
+            "discord" => probeService == "Discord",
+            _ => true,
+        };
+
+    /// <summary>
+    /// Набор проверочных адресов: для рабочего сервера — универсальный доступ и уже
+    /// отмеченные службы; для быстрой проверки одного сервиса — только его адреса.
+    /// </summary>
+    private static (string Service, string Url)[] SelectProbes(
+        bool wasWorking, ProxyNode node, string? onlyService)
+    {
+        if (!string.IsNullOrWhiteSpace(onlyService))
+        {
+            var focused = ProbeUrls
+                .Where(probe => MatchesService(probe.Service, onlyService))
+                .ToArray();
+            if (focused.Length > 0)
+            {
+                return focused;
+            }
         }
 
-        if (await discordTask.ConfigureAwait(false) is { } discord)
-        {
-            return ("Discord", discord);
-        }
+        var probes = wasWorking
+            ? ProbeUrls.Where(probe =>
+                probe.Service == "Cloudflare" ||
+                (probe.Service == "YouTube" && node.YoutubeOk != false) ||
+                (probe.Service == "Telegram" && node.TelegramOk != false) ||
+                (probe.Service == "Discord" && node.DiscordOk != false)).ToArray()
+            : ProbeUrls;
+        return probes.Length == 0 ? ProbeUrls : probes;
+    }
 
-        return null;
+    /// <summary>Записывает результат проверки одного сервиса, не трогая остальные.</summary>
+    private static void ApplyServiceResult(ProxyNode node, string serviceKey, bool ok, int? delay)
+    {
+        switch (serviceKey.Trim().ToLowerInvariant())
+        {
+            case "universal":
+            case "cloudflare":
+                node.UniversalOk = ok;
+                break;
+            case "youtube":
+                node.YoutubeOk = ok;
+                node.YoutubeDelayMs = ok ? delay : null;
+                break;
+            case "telegram":
+                node.TelegramOk = ok;
+                node.TelegramDelayMs = ok ? delay : null;
+                break;
+            case "discord":
+                node.DiscordOk = ok;
+                node.DiscordDelayMs = ok ? delay : null;
+                break;
+        }
     }
 
     /// <summary>Сколько доменов из списка заблокированных открывает сервер.</summary>

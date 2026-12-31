@@ -703,6 +703,14 @@ public sealed class TunnelService : VpnService
         return name.Length > 42 ? name[..41] + "…" : name;
     }
 
+    private static string ServiceLabel(NodeStore.QuickService service) => service switch
+    {
+        NodeStore.QuickService.YouTube => "YouTube",
+        NodeStore.QuickService.Telegram => "Telegram",
+        NodeStore.QuickService.Discord => "Discord",
+        _ => DeviceProfile.IsTelevision ? "Zona" : "универсальный",
+    };
+
     /// <summary>
     /// Проверка живости выбранного сервера раз в 90 секунд. После двух провалов подряд
     /// при включённом автопереключении выбирается другой сервер, уже загруженный в ядро.
@@ -1066,14 +1074,16 @@ public sealed class TunnelService : VpnService
                 return;
             }
 
-            int? delay;
+            int? delay = null;
             // Пока подключение не подтверждено, проверяем быстрее и переключаемся после
             // первого же провала: «Подключено» не должно гореть на мёртвом сервере минутами.
             var timeoutMs = _confirmed ? 5000 : 3000;
+            var preferredService = PreferredService;
             var route = SettingsStore.Current;
-            var probeUrl = "https://cp.cloudflare.com/generate_204";
+            string? probeUrl = null;
             if (route.SiteRouteMode == SiteRouteMode.OnlyListed)
             {
+                probeUrl = "https://cp.cloudflare.com/generate_204";
                 var site = route.SiteList
                     .Split(new[] { '\r', '\n', ';', ',' }, StringSplitOptions.RemoveEmptyEntries |
                                                               StringSplitOptions.TrimEntries)
@@ -1086,31 +1096,56 @@ public sealed class TunnelService : VpnService
                 }
             }
 
+            // Задержка и реальный трафик проверяются для выбранного сервиса (YouTube,
+            // Telegram, Discord) или универсального доступа. Раньше Telegram/Discord
+            // проверялись по Cloudflare: сервер без нужного сервиса выглядел «Подключено».
+            var delayUrls = probeUrl is not null
+                ? new[] { probeUrl }
+                : preferredService switch
+                {
+                    NodeStore.QuickService.YouTube => new[]
+                    {
+                        "https://www.youtube.com/",
+                        "https://redirector.googlevideo.com/generate_204",
+                    },
+                    NodeStore.QuickService.Telegram => new[]
+                    {
+                        "https://t.me/",
+                        "https://web.telegram.org/",
+                    },
+                    NodeStore.QuickService.Discord => new[]
+                    {
+                        "https://discord.com/",
+                    },
+                    _ => new[]
+                    {
+                        "https://cp.cloudflare.com/generate_204",
+                        "https://www.youtube.com/generate_204",
+                    },
+                };
+
             using (var api = new ClashApiClient(CoreRuntime.ApiPort, CoreRuntime.ApiSecret))
             {
-                delay = await api.TestDelayAsync(selected.Tag, timeoutMs, CancellationToken.None,
-                    probeUrl).ConfigureAwait(false);
-                if (delay is null && route.SiteRouteMode != SiteRouteMode.OnlyListed)
+                foreach (var delayUrl in delayUrls)
                 {
-                    // Второй проверочный адрес: один неответивший домен (SSL/блокировка)
-                    // не должен считаться смертью сервера. Жив, если открылся хоть один.
                     delay = await api.TestDelayAsync(selected.Tag, timeoutMs, CancellationToken.None,
-                        "https://www.youtube.com/generate_204").ConfigureAwait(false);
+                        delayUrl).ConfigureAwait(false);
+                    if (delay is not null)
+                    {
+                        break;
+                    }
                 }
             }
 
             // Лёгкий /generate_204 проходит даже у перегруженного узла, который отдаёт
             // заголовки и зависает на теле ответа (YouTube тогда показывает ленту без
             // картинок и вечное буферизуется, хотя горит «Подключено»). Требуем реальные
-            // байты через mixed-порт: для кнопки YouTube — со страницы YouTube, иначе
-            // Cloudflare trace/YouTube. До подтверждения одного провала достаточно.
+            // байты через mixed-порт именно для выбранного сервиса. До подтверждения
+            // одного провала достаточно.
             if (delay is not null && State == TunnelState.Running && !_testTunnel && CoreRuntime.IsRunning)
             {
-                var preferYouTube = string.Equals(
-                    NodeStore.ServiceKey(PreferredService), "youtube", StringComparison.Ordinal);
-                var preferred = route.SiteRouteMode == SiteRouteMode.OnlyListed ? probeUrl : null;
-                if (!await NetworkProbe.HasRealTrafficAsync(
-                        CancellationToken.None, preferYouTube, preferred).ConfigureAwait(false))
+                if (!await NetworkProbe.HasServiceTrafficAsync(
+                        preferredService, CancellationToken.None, probeUrl).ConfigureAwait(false))
                 {
                     if (NodeStore.Selected?.Id != selected.Id)
                     {
@@ -1119,7 +1154,8 @@ public sealed class TunnelService : VpnService
 
                     delay = null;
                     AppLog.Write("health",
-                        $"«{NodeDisplay.Name(selected)}»: заголовки приходят, но данные не идут");
+                        $"«{NodeDisplay.Name(selected)}»: заголовки приходят, но данные " +
+                        $"для «{ServiceLabel(preferredService)}» не идут");
                 }
             }
 
@@ -1188,17 +1224,33 @@ public sealed class TunnelService : VpnService
             // от маршрута (например, «только сайты из списка») и не доказывает смерть.
 
             var family = NodeRanking.Family(selected);
+            var serviceKey = NodeStore.ServiceKey(preferredService);
+            var nowFailover = DateTime.UtcNow;
+            var failoverPool = NodeStore.Snapshot()
+                .Where(node => node.Id != selected.Id && loaded.Contains(node.Tag))
+                .ToList();
+            var notTried = (ProxyNode node) => !tried.Contains(node.Tag);
             // Выбранный сервис важнее скорости: сначала живой сервер, открывающий его,
-            // затем следующий лучший из других. Свежесть проверки обязательна.
+            // затем следующий лучший из других. Сначала свежие (окно выбора шире
+            // 10-минутного такта фона), затем — ранее рабочие по счётчикам: это всё
+            // равно быстрее, чем перезапуск ядра с новым конфигом.
             // Уже провалившиеся в этой попытке не берём.
             var replacement = NodeFailover.Rank(
-                    NodeStore.Snapshot().Where(node =>
-                        node.Id != selected.Id && loaded.Contains(node.Tag)),
-                    NodeStore.ServiceKey(PreferredService),
-                    DateTime.UtcNow,
+                    failoverPool,
+                    serviceKey,
+                    nowFailover,
                     NodeStore.Settings.ConnectOnlyMine,
                     family,
-                    filter: node => !tried.Contains(node.Tag))
+                    filter: notTried,
+                    recheckMinutes: ProbeProfile.SelectionFreshMinutes)
+                .FirstOrDefault()
+                ?? NodeFailover.RankCountable(
+                    failoverPool,
+                    serviceKey,
+                    nowFailover,
+                    NodeStore.Settings.ConnectOnlyMine,
+                    family,
+                    filter: notTried)
                 .FirstOrDefault();
             if (replacement is null)
             {
@@ -1269,12 +1321,25 @@ public sealed class TunnelService : VpnService
     private static async Task<ProxyNode?> SwitchToLoadedNodeAsync(ProxyNode? avoid)
     {
         var loaded = CoreRuntime.LoadedTags;
+        var nowSwitch = DateTime.UtcNow;
+        var switchPool = NodeStore.Snapshot().Where(node => loaded.Contains(node.Tag)).ToList();
+        var serviceKey = NodeStore.ServiceKey(PreferredService);
+        var notTried = (ProxyNode node) =>
+            (avoid is null || node.Id != avoid.Id) && !IsTried(node.Tag);
         var candidate = NodeFailover.Rank(
-                NodeStore.Snapshot().Where(node => loaded.Contains(node.Tag)),
-                NodeStore.ServiceKey(PreferredService),
-                DateTime.UtcNow,
+                switchPool,
+                serviceKey,
+                nowSwitch,
                 NodeStore.Settings.ConnectOnlyMine,
-                filter: node => (avoid is null || node.Id != avoid.Id) && !IsTried(node.Tag))
+                filter: notTried,
+                recheckMinutes: ProbeProfile.SelectionFreshMinutes)
+            .FirstOrDefault()
+            ?? NodeFailover.RankCountable(
+                switchPool,
+                serviceKey,
+                nowSwitch,
+                NodeStore.Settings.ConnectOnlyMine,
+                filter: notTried)
             .FirstOrDefault();
         if (candidate is null)
         {

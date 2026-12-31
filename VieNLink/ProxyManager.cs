@@ -638,6 +638,25 @@ internal sealed class ProxyManager : IAsyncDisposable
     /// Проверяем YouTube, затем Telegram по доменам: если сервер открыл хотя бы один,
     /// провал не засчитывается. Только после этой проверки растёт FailCount.
     /// </summary>
+    /// <summary>Результат подтверждения: задержки всех проверенных адресов. Нужен,
+    /// чтобы обновить флаги служб по факту, а не оставлять прежний флажок
+    /// неработающего сервиса (например, YouTube после подтверждения через Telegram).</summary>
+    private readonly record struct ConfirmProbeResult(
+        int? UniversalDelay, int? YoutubeDelay, int? TelegramDelay, int? DiscordDelay)
+    {
+        public bool Any => UniversalDelay is not null || YoutubeDelay is not null ||
+                           TelegramDelay is not null || DiscordDelay is not null;
+
+        public int? PrimaryDelay =>
+            YoutubeDelay ?? UniversalDelay ?? TelegramDelay ?? DiscordDelay;
+
+        public string ServiceName =>
+            UniversalDelay is not null ? "Cloudflare" :
+            YoutubeDelay is not null ? "YouTube" :
+            TelegramDelay is not null ? "Telegram" :
+            DiscordDelay is not null ? "Discord" : "—";
+    }
+
     private static async Task<(List<ProxyNode> Recovered, List<ProxyNode> Failed)> ConfirmFailedWorkingAsync(
         ClashApiClient api,
         IReadOnlyList<ProxyNode> nodes,
@@ -659,8 +678,8 @@ internal sealed class ProxyManager : IAsyncDisposable
             {
                 // Две попытки подтверждения: разовая заминка сети или занятость сервера
                 // не должны засчитываться как провал (как на Android).
-                var hit = await ConfirmOnceAsync(api, node.Tag, cancellationToken);
-                if (hit is null && !cancellationToken.IsCancellationRequested)
+                var confirmed = await ConfirmOnceAsync(api, node.Tag, cancellationToken);
+                if (!confirmed.Any && !cancellationToken.IsCancellationRequested)
                 {
                     try
                     {
@@ -673,34 +692,25 @@ internal sealed class ProxyManager : IAsyncDisposable
 
                     if (!cancellationToken.IsCancellationRequested)
                     {
-                        hit = await ConfirmOnceAsync(api, node.Tag, cancellationToken);
+                        confirmed = await ConfirmOnceAsync(api, node.Tag, cancellationToken);
                     }
                 }
 
-                if (hit is { } confirmed)
+                if (confirmed.Any)
                 {
                     node.CheckedAtUtc = DateTime.UtcNow;
                     node.TriedAtUtc = DateTime.UtcNow;
-                    node.DelayMs = confirmed.Delay;
-                    if (confirmed.Service == "Cloudflare")
-                    {
-                        node.UniversalOk = true;
-                    }
-                    else if (confirmed.Service == "YouTube")
-                    {
-                        node.YoutubeOk = true;
-                        node.YoutubeDelayMs = confirmed.Delay;
-                    }
-                    else if (confirmed.Service == "Telegram")
-                    {
-                        node.TelegramOk = true;
-                        node.TelegramDelayMs = confirmed.Delay;
-                    }
-                    else if (confirmed.Service == "Discord")
-                    {
-                        node.DiscordOk = true;
-                        node.DiscordDelayMs = confirmed.Delay;
-                    }
+                    // Обновляем все службы по результатам подтверждения: служба,
+                    // не открывшаяся сейчас, больше не остаётся «доступной» с прошлой
+                    // проверки (иначе кнопка сервиса вела на сервер, где он не работает).
+                    node.UniversalOk = confirmed.UniversalDelay is not null;
+                    node.YoutubeOk = confirmed.YoutubeDelay is not null;
+                    node.TelegramOk = confirmed.TelegramDelay is not null;
+                    node.DiscordOk = confirmed.DiscordDelay is not null;
+                    node.YoutubeDelayMs = confirmed.YoutubeDelay;
+                    node.TelegramDelayMs = confirmed.TelegramDelay;
+                    node.DiscordDelayMs = confirmed.DiscordDelay;
+                    node.DelayMs = confirmed.PrimaryDelay;
 
                     NodeHealth.RegisterSuccess(node);
                     lock (recovered)
@@ -709,7 +719,7 @@ internal sealed class ProxyManager : IAsyncDisposable
                     }
 
                     AppLog.Write("test",
-                        $"«{node.Name}»: подтверждён после провала партии ({confirmed.Service}, {confirmed.Delay} мс)");
+                        $"«{node.Name}»: подтверждён после провала партии ({confirmed.ServiceName}, {confirmed.PrimaryDelay} мс)");
                 }
                 else if (cancellationToken.IsCancellationRequested)
                 {
@@ -750,7 +760,7 @@ internal sealed class ProxyManager : IAsyncDisposable
     /// мёртвый сервер на последовательном переборе занимал до ~40 с.
     /// Порядок приоритета результата: Cloudflare, YouTube, Telegram, Discord.
     /// </summary>
-    private static async Task<(string Service, int? Delay)?> ConfirmOnceAsync(
+    private static async Task<ConfirmProbeResult> ConfirmOnceAsync(
         ClashApiClient api,
         string tag,
         CancellationToken cancellationToken)
@@ -765,28 +775,21 @@ internal sealed class ProxyManager : IAsyncDisposable
         await Task.WhenAll(telegramTasks.Append(universalTask).Append(youtubeTask).Append(discordTask));
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (await universalTask is { } universal)
-        {
-            return ("Cloudflare", universal);
-        }
-
-        if (await youtubeTask is { } youtube)
-        {
-            return ("YouTube", youtube);
-        }
-
-        var telegramDelays = telegramTasks.Select(task => task.Result).Where(delay => delay is not null).ToList();
+        int? telegramDelay = null;
+        var telegramDelays = telegramTasks.Select(task => task.Result)
+            .Where(delay => delay is not null)
+            .Select(delay => delay!.Value)
+            .ToList();
         if (telegramDelays.Count > 0)
         {
-            return ("Telegram", telegramDelays.Min());
+            telegramDelay = telegramDelays.Min();
         }
 
-        if (await discordTask is { } discord)
-        {
-            return ("Discord", discord);
-        }
-
-        return null;
+        return new ConfirmProbeResult(
+            await universalTask,
+            await youtubeTask,
+            telegramDelay,
+            await discordTask);
     }
 
     /// <summary>
