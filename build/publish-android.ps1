@@ -276,7 +276,7 @@ if (-not $OutputPath) {
 
 $aligned = Join-Path $env:TEMP "vienlink-android-$Version-aligned.apk"
 Write-Host 'Выравнивание и подпись APK...' -ForegroundColor Cyan
-& $zipalign -p -f 4 $builtApk.FullName $aligned
+& $zipalign -P 16 -f 4 $builtApk.FullName $aligned
 if ($LASTEXITCODE -ne 0) { throw "zipalign завершился с кодом $LASTEXITCODE." }
 
 & $apksigner sign --ks $Keystore --ks-key-alias $Alias `

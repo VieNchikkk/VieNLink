@@ -251,15 +251,20 @@ internal static class UpdateCenter
         }
 
         var sizeMb = new FileInfo(path).Length / (1024d * 1024d);
-        var dialog = new AlertDialog.Builder(activity)
-            .SetTitle("Обновление VieNLink")
-            .SetMessage(
-                $"Скачана версия {release.Tag} ({sizeMb:0.0} МБ).\n\n" +
-                "Установить поверх текущей? Настройки, источники и кэш серверов сохранятся.")
-            .SetPositiveButton("Установить", (_, _) => TryInstall(activity, path))
-            .SetNeutralButton("Открыть релиз", (_, _) => OpenUrl(activity, release.PageUrl))
-            .SetNegativeButton("Позже", (_, _) => MarkSkipped(activity, release.Tag))
-            .Create();
+        var builder = new AlertDialog.Builder(activity);
+        builder.SetTitle("Обновление VieNLink");
+        builder.SetMessage(
+            $"Скачана версия {release.Tag} ({sizeMb:0.0} МБ).\n\n" +
+            "Установить поверх текущей? Настройки, источники и кэш серверов сохранятся.");
+        builder.SetPositiveButton("Установить", (_, _) => TryInstall(activity, path));
+        builder.SetNeutralButton("Открыть релиз", (_, _) => OpenUrl(activity, release.PageUrl));
+        builder.SetNegativeButton("Позже", (_, _) => MarkSkipped(activity, release.Tag));
+        var dialog = builder.Create();
+        if (dialog is null)
+        {
+            return;
+        }
+
         dialog.Show();
     }
 

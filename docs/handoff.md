@@ -3,6 +3,51 @@
 Обновлено: 31.12.2026. Читать в порядке: `AGENTS.md` → этот файл → `docs/plan-2026.md`
 (журнал и архив решений). Перед передачей сессии — обновить этот файл.
 
+- **1.4.90 (31.12.2026): структурный рефакторинг Android + чистая сборка + ядро
+  libbox под 16-КБ страницы.** Четыре самых крупных класса разбиты на partial-файлы по
+  ответственности: `MainActivity` (4011 строк) → `MainActivity.cs` + `.Navigation`,
+  `.Header`, `.HeaderRefresh`, `.Status`, `.Probe`, `.Connect`, `.Import`, `.Intents`
+  (+ прежний `.Pages`); `NodeStore` (2397) → `.Counts`, `.Sources`, `.Merge`, `.Selection`,
+  `.Config`; `TunnelService` (2447) → `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`;
+  `ProbeClient` (1959) → `.Batches`, `.Run`, `.Quota`, `.Results`. Перенос членов проверен
+  Roslyn-сверкой (94, 96, 52, 151 членов до и после — расхождений нет), поправлен
+  XML-комментарий `NodeStore.Summary` (CS1734).
+  Android доведён до **0 предупреждений / 0 ошибок** в Debug, Release и при
+  `-p:AndroidJavaPlatform=false`; `NoWarn` из csproj убран. Единственное подавление —
+  `NetworkCompat.AllNetworks` (`#pragma CA1422` вокруг `GetAllNetworks()`): синхронной
+  замены перечисления всех сетей в Android нет. Устранены nullable- и платформенные
+  предупреждения: `OperatingSystem.IsAndroidVersionAtLeast`, `NotificationActions`
+  (`Notification.Action.Builder`), `GetParcelableExtra(name, class)` на API 33+, SSID через
+  `NetworkCapabilities.TransportInfo` на API 31+, `WindowInsetsController` (создание
+  `DecorView` до обращения и повтор в `OnResume` — иначе в `OnCreate` падало «тема окна:
+  ...DecorView.getWindowInsetsController() on a null object reference», найдено в живом
+  тесте), `Ui.GetInsets(SystemBars() | Ime())` на API 30+, общий `NodeStore.ReadAssetText`,
+  nullable-прогресс `StrategyAutotune`, `CoreRuntime`/`TunnelService._tunDenied` под
+  `#if !JAVA_PLATFORM`, Javadoc моста (CS1572). `TypeSpecialUse` — только с API 34+,
+  `VpnStarter.IsOtherVpnActive` на API <30 сразу возвращает false (`OwnerUid` с API 30).
+  `libbox.aar` пересобран 31.12.2026 из `SagerNet/sing-box` v1.14.4 (gomobile + NDK r27c)
+  с `-extldflags=-Wl,-z,max-page-size=16384`: все PT_LOAD `p_align=0x4000`, `classes.jar`
+  и `AndroidManifest.xml` побайтно совпали со старыми (`classes.jar` SHA-256
+  `AB73B491…`), размер AAR 37 107 809 б, SHA-256 `B17DBD50…`. `XA0141` исчезло;
+  `publish-android.ps1` теперь вызывает `zipalign -P 16 -f 4`. AAR подхватывается SDK
+  автоматически (явные `<AndroidAarLibrary>`/`AndroidAarLibrariesDirectory` удалены —
+  было двойное включение и `XA4301`), тип привязки переименован `Transforms\Metadata.xml`
+  в `Libbox.LibboxCore` (`BG8403`). Живая проверка: тестовая сборка
+  (`publish-android.ps1 -TestBuild -NoAot`) ставилась на RMX5120 (Android 17, arm64):
+  `libgojni.so` загрузилась, `CommandServer создан`, `TUN поднят`, «Ядро запущено,
+  состояние: Running», скорость замерилась; тестовый пакет и APK удалены. Проверки:
+  Windows Release/Browser/Core/SelfTest — 0/0; Android Debug/Release — 0/0; Android
+  Debug `-p:AndroidJavaPlatform=false` — 0/0; SelfTest `statuslogic`, `parsers`,
+  `autoconnect` — «ИТОГ: всё в порядке». Версия `1.4.90` / `versionCode 10535`.
+  Стабильная версия **1.4.89** защищена от удаления: релизы на GitHub помечены как полные
+  (Windows — Latest), теги защищены ruleset `stable-1.4.89-protection` (id 30954091,
+  удаление/изменение запрещены), локальные артефакты сохраняются `clean.ps1` через
+  `build/StableVersion.props`. Замечание по окружению: локальный SDK
+  (`%LOCALAPPDATA%\dotnet`) не содержит runtime 10 — SelfTest запускается с
+  `DOTNET_ROLL_FORWARD=LatestMajor` или системным `dotnet` 10.0.15. `statuslogic` делает
+  реальные HTTP-запросы к gstatic/google: при сбое внешней сети проверки
+  «обе отметки YouTube/Telegram» и «сводка считает оба сервиса» могут ложную упасть —
+  повторный прогон проходит.
 - **1.4.89 (31.12.2026): продолжение аудита конфликтов ядер и проверок — TUN-обход,
   ручной поиск и обновление источников.** `ProbeClient.RunAsync` сам проверяет
   `TunnelService.IsBypassMode` и возвращает «В TUN-обходе проверка серверов недоступна…»

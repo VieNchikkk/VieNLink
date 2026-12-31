@@ -50,7 +50,7 @@ internal static class UpdateNotifier
             if (installPending is not null)
             {
                 builder.SetContentIntent(installPending);
-                builder.AddAction(Resource.Drawable.ic_download, "Установить", installPending);
+                NotificationActions.Add(builder, context, Resource.Drawable.ic_download, "Установить", installPending);
             }
 
             Notify(context, builder);

@@ -232,7 +232,7 @@ internal static class RejectedBootCheckService
                         tunnel,
                         dnsThroughProxy: false,
                         explicitDns: true);
-                    Libbox.Libbox.CheckConfig(config);
+                    Libbox.LibboxCore.CheckConfig(config);
                 }
                 catch (Exception invalid)
                 {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<metadata>
+  <!-- libbox.Libbox: переименовываем в C#, чтобы имя типа не совпадало с именем
+       пространства имён Libbox (предупреждение генератора привязок BG8403). -->
+  <attr path="/api/package[@name='libbox']/class[@name='Libbox']" name="managedName">LibboxCore</attr>
+</metadata>

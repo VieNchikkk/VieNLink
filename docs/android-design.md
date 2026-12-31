@@ -420,10 +420,16 @@ powershell -File build\publish-android.ps1   # release\VieNLink-<версия>-a
 
 Политика конфиденциальности — `docs/privacy.md`.
 
-### Ядро libbox.aar — собрано 21.11.2026
+### Ядро libbox.aar — собрано 21.11.2026, пересобрано 31.12.2026 под 16-КБ страницы
 
-`VieNLink.Android\Libs\libbox.aar` — **35,4 МБ**, arm64-v8a, из исходников `SagerNet/sing-box`
-тега `v1.14.4`. Команда (без прав администратора):
+`VieNLink.Android\Libs\libbox.aar` — **35,4 МБ** (37 107 809 б, SHA-256
+`B17DBD50B4D3B10CF9E6D93B395EE5CF985F5E73DEBAF4D6A7319B906B9E4A5B`), arm64-v8a, из
+исходников `SagerNet/sing-box` тега `v1.14.4`. 31.12.2026 пересобран тем же
+`gomobile`/`gobind` (`x/mobile v0.0.0-20261117202452-47699113848a`) с
+`-extldflags=-Wl,-z,max-page-size=16384` — Android 16 требует страниц 16 КБ. Все сегменты
+PT_LOAD имеют `p_align=0x4000`, `classes.jar` и `AndroidManifest.xml` побайтно совпали со
+старой сборкой. `publish-android.ps1` выравнивает APK через `zipalign -P 16 -f 4`.
+Команда (без прав администратора):
 
 ```powershell
 $go = "$env:LOCALAPPDATA\go-sdk\bin\go.exe"
@@ -436,8 +442,11 @@ $env:PATH = "$($go | Split-Path);$gobin;$env:JAVA_HOME\bin;" + $env:PATH
 Push-Location "$env:TEMP\opencode\sing-box-v1.14.4"
 & "$gobin\gomobile.exe" bind "-target=android/arm64" -androidapi 26 `
   "-tags=with_gvisor,with_quic,with_utls,with_clash_api,with_wireguard" `
-  "-ldflags=-checklinkname=0" -o libbox.aar ./experimental/libbox
+  "-ldflags=-checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o libbox.aar ./experimental/libbox
 ```
+
+Проверка выравнивания: `llvm-readelf -l libgojni.so` (или `readelf`) — у всех `LOAD`
+`Align 0x4000`, и `(VirtAddr - Offset) % 0x4000 == 0`.
 
 **Грабли сборки (все проверены на практике):**
 
@@ -449,7 +458,7 @@ Push-Location "$env:TEMP\opencode\sing-box-v1.14.4"
 | `javac: executable file not found in %PATH%` | добавить `%LOCALAPPDATA%\jdk17\bin` в `PATH` (одного `JAVA_HOME` мало) |
 | 109 ошибок javac `method does not override or implement a method from a supertype` в `VieNLinkJavaPlatform.java` | нет `Libs\libbox.aar`: Java-платформа реализует `libbox.PlatformInterface`. Собрать AAR (см. выше); `-p:AndroidJavaPlatform=false` не помогает — SDK подхватывает `**/*.java` глобом |
 | сборка падает на `armeabi-v7a` | собирать только нужные ABI: `-target=android/arm64` |
-| `XA0141: 16 КБ страницы` | предупреждение Android 16 о выравнивании `libgojni.so`; на realme 16 Pro загружается, но при проблемах пересобрать NDK с `-Wl,-z,max-page-size=16384` |
+| `XA0141: 16 КБ страницы` | закрыто 31.12.2026: пересобрать с `-extldflags=-Wl,-z,max-page-size=16384` (NDK r27c), проверить `p_align=0x4000` у всех PT_LOAD |
 
 ### 32-битный ARM (телевизор Xiaomi, 23.11.2026)
 
@@ -488,7 +497,7 @@ Push-Location "$env:TEMP\sb-src\sing-box-1.14.4"   # исходники тега
 В версии 1.14 **нет** класса `libbox.BoxInstance`. Точки входа, которые реально
 сгенерированы в биндингах:
 
-- `Libbox.Libbox` — статические методы (`CheckConfig`, `AvailablePort`, …);
+- `Libbox.LibboxCore` (в Java `libbox.Libbox`, переименован в C# через `Transforms\Metadata.xml`) — статические методы (`CheckConfig`, `AvailablePort`, …);
 - `Libbox.CommandServer` — `StartOrReloadService(configJson, overrideOptions)`;
 - `Libbox.IPlatformInterface` — реализует приложение: `OpenTun(ITunOptions)` возвращает
   `ParcelFileDescriptor` для TUN, плюс `AutoDetectInterfaceControl`/`StartDefaultInterfaceMonitor`;

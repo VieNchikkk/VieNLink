@@ -44,7 +44,7 @@ internal static class DefaultNetworkPicker
         var bestScore = int.MinValue;
         try
         {
-            foreach (var network in manager.GetAllNetworks())
+            foreach (var network in NetworkCompat.AllNetworks(manager))
             {
                 NetworkCapabilities? caps;
                 try

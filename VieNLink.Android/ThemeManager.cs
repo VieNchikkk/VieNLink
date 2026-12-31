@@ -118,24 +118,43 @@ internal static class ThemeManager
                 return;
             }
 
-            window.SetStatusBarColor(palette.Background);
-            window.SetNavigationBarColor(palette.Background);
-
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            // PhoneWindow.getInsetsController() обращается к DecorView: до первого
+            // getDecorView() он null (OnCreate до установки содержимого). Создаём заранее.
+            var decorView = window.DecorView;
+            if (decorView is null)
             {
-                var flags = window.DecorView.SystemUiVisibility;
+                return;
+            }
+
+            // На Android 15+ (API 35) цвета системных панелей не задаются принудительно:
+            // окно рисуется от края до края, фон даёт разметка, а значки настраиваются ниже.
+            if (!OperatingSystem.IsAndroidVersionAtLeast(35))
+            {
+                window.SetStatusBarColor(palette.Background);
+                window.SetNavigationBarColor(palette.Background);
+            }
+
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                // APPEARANCE_LIGHT_STATUS_BARS (1 << 3) и APPEARANCE_LIGHT_NAVIGATION_BARS (1 << 4).
+                const int lightStatusBars = 1 << 3;
+                const int lightNavigationBars = 1 << 4;
+                const int lightMask = lightStatusBars | lightNavigationBars;
+                window.InsetsController?.SetSystemBarsAppearance(IsLight ? lightMask : 0, lightMask);
+            }
+            else
+            {
+                var flags = decorView.SystemUiFlags;
                 if (IsLight)
                 {
-                    flags |= (StatusBarVisibility)SystemUiFlags.LightStatusBar;
-                    flags |= (StatusBarVisibility)SystemUiFlags.LightNavigationBar;
+                    flags |= SystemUiFlags.LightStatusBar | SystemUiFlags.LightNavigationBar;
                 }
                 else
                 {
-                    flags &= ~(StatusBarVisibility)SystemUiFlags.LightStatusBar;
-                    flags &= ~(StatusBarVisibility)SystemUiFlags.LightNavigationBar;
+                    flags &= ~(SystemUiFlags.LightStatusBar | SystemUiFlags.LightNavigationBar);
                 }
 
-                window.DecorView.SystemUiVisibility = flags;
+                decorView.SystemUiFlags = flags;
             }
         }
         catch (Exception exception)
@@ -177,6 +196,9 @@ public abstract class BaseActivity : Activity
         // и экран начинает крутиться вместе с телефоном, хотя выбран портрет.
         DeviceProfile.Initialize(this);
         ApplyOrientation();
+        // На API 30+ WindowInsetsController доступен только после прикрепления окна:
+        // в OnCreate окно ещё не прикреплено, поэтому повторяем настройку панелей здесь.
+        ThemeManager.ApplyWindow(this, P);
     }
 
     /// <summary>

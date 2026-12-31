@@ -157,19 +157,44 @@ internal static class Ui
         public WindowInsets OnApplyWindowInsets(View view, WindowInsets insets)
         {
             // DisplayCutout появился в Android 9 (API 28); на 8.0 его нет.
-            var cutout = Build.VERSION.SdkInt >= BuildVersionCodes.P ? insets.DisplayCutout : null;
-            var insetLeft = _insetSides
-                ? Math.Max(insets.SystemWindowInsetLeft, cutout?.SafeInsetLeft ?? 0)
-                : 0;
-            var insetRight = _insetSides
-                ? Math.Max(insets.SystemWindowInsetRight, cutout?.SafeInsetRight ?? 0)
-                : 0;
-            var insetTop = _insetTop
-                ? Math.Max(insets.SystemWindowInsetTop, cutout?.SafeInsetTop ?? 0)
-                : 0;
-            var insetBottom = _insetBottom
-                ? Math.Max(insets.SystemWindowInsetBottom, cutout?.SafeInsetBottom ?? 0)
-                : 0;
+            var cutoutLeft = 0;
+            var cutoutRight = 0;
+            var cutoutTop = 0;
+            var cutoutBottom = 0;
+            if (OperatingSystem.IsAndroidVersionAtLeast(28) && insets.DisplayCutout is { } cutout)
+            {
+                cutoutLeft = cutout.SafeInsetLeft;
+                cutoutRight = cutout.SafeInsetRight;
+                cutoutTop = cutout.SafeInsetTop;
+                cutoutBottom = cutout.SafeInsetBottom;
+            }
+
+            int barsLeft;
+            int barsRight;
+            int barsTop;
+            int barsBottom;
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                // Старые SystemWindowInset* включали и системные панели, и IME — сохраняем это.
+                var types = WindowInsets.Type.SystemBars() | WindowInsets.Type.Ime();
+                var bars = insets.GetInsets(types);
+                barsLeft = bars.Left;
+                barsRight = bars.Right;
+                barsTop = bars.Top;
+                barsBottom = bars.Bottom;
+            }
+            else
+            {
+                barsLeft = insets.SystemWindowInsetLeft;
+                barsRight = insets.SystemWindowInsetRight;
+                barsTop = insets.SystemWindowInsetTop;
+                barsBottom = insets.SystemWindowInsetBottom;
+            }
+
+            var insetLeft = _insetSides ? Math.Max(barsLeft, cutoutLeft) : 0;
+            var insetRight = _insetSides ? Math.Max(barsRight, cutoutRight) : 0;
+            var insetTop = _insetTop ? Math.Max(barsTop, cutoutTop) : 0;
+            var insetBottom = _insetBottom ? Math.Max(barsBottom, cutoutBottom) : 0;
 
             // Инсеты не пришли — оставляем запасной отступ из ресурсов.
             if (insetTop <= 0)
@@ -526,9 +551,14 @@ internal static class Ui
 
     public static void Add(LinearLayout parent, View child, double topDp = 0)
     {
+        if (parent.Context is not { } context)
+        {
+            return;
+        }
+
         var layout = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        layout.TopMargin = Dp(parent.Context, topDp);
+        layout.TopMargin = Dp(context, topDp);
         parent.AddView(child, layout);
     }
 
@@ -550,11 +580,16 @@ internal static class Ui
 
     public static void Divider(LinearLayout parent, Palette palette)
     {
-        var divider = new View(parent.Context);
+        if (parent.Context is not { } context)
+        {
+            return;
+        }
+
+        var divider = new View(context);
         divider.SetBackgroundColor(palette.Border);
-        var layout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, Dp(parent.Context, 0.7)));
-        layout.TopMargin = Dp(parent.Context, 10);
-        layout.BottomMargin = Dp(parent.Context, 10);
+        var layout = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, Dp(context, 0.7)));
+        layout.TopMargin = Dp(context, 10);
+        layout.BottomMargin = Dp(context, 10);
         parent.AddView(divider, layout);
     }
 

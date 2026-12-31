@@ -57,9 +57,11 @@ internal static class CoreRuntime
     private static string? _basePath;
 
     private static readonly object Gate = new();
+#if !JAVA_PLATFORM
     private static Libbox.CommandServer? _server;
     private static LibBoxPlatform? _platform;
     private static LibBoxServerHandler? _handler;
+#endif
     private static bool _setupDone;
 
 #if JAVA_PLATFORM
@@ -163,7 +165,7 @@ internal static class CoreRuntime
 #endif
             };
 
-            Libbox.Libbox.Setup(options);
+            Libbox.LibboxCore.Setup(options);
             _setupDone = true;
             Android.Util.Log.Info("VieNLink", "libbox setup: " + basePath);
         }
@@ -198,7 +200,7 @@ internal static class CoreRuntime
             {
                 _platform ??= new LibBoxPlatform();
                 _handler ??= new LibBoxServerHandler();
-                _server = Libbox.Libbox.NewCommandServer(_handler, _platform);
+                _server = Libbox.LibboxCore.NewCommandServer(_handler, _platform);
                 Android.Util.Log.Info("VieNLink", "сервер создан=" + (_server is not null));
                 if (_server is null)
                 {

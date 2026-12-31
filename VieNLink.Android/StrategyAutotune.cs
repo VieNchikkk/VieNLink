@@ -194,7 +194,7 @@ internal static class StrategyAutotune
 
     public static async Task<AutotuneResult> RunAsync(
         AutotuneScope scope,
-        IProgress<AutotuneStep> progress,
+        IProgress<AutotuneStep>? progress,
         CancellationToken cancellationToken,
         StreamFragmentMode? preferred = null,
         AutotuneMode mode = AutotuneMode.Quick)
@@ -244,7 +244,7 @@ internal static class StrategyAutotune
 
     private static async Task<AutotuneResult> RunCoreAsync(
         AutotuneScope scope,
-        IProgress<AutotuneStep> progress,
+        IProgress<AutotuneStep>? progress,
         CancellationToken cancellationToken,
         StreamFragmentMode? preferred,
         AutotuneMode mode)
@@ -282,7 +282,7 @@ internal static class StrategyAutotune
         {
             index++;
             cancellationToken.ThrowIfCancellationRequested();
-            progress.Report(new AutotuneStep(scope, index, total,
+            progress?.Report(new AutotuneStep(scope, index, total,
                 $"{phase} · {index}/{total}: «{strategy.Name}» — проверяю…"));
 
             var forwarder = new TlsFragmentForwarder();
@@ -295,7 +295,7 @@ internal static class StrategyAutotune
             }
             catch (Exception exception)
             {
-                progress.Report(new AutotuneStep(scope, index, total,
+                progress?.Report(new AutotuneStep(scope, index, total,
                     $"{phase} · «{strategy.Name}»: не запустился ({exception.Message})"));
                 await forwarder.StopAsync().ConfigureAwait(false);
                 continue;
@@ -309,7 +309,7 @@ internal static class StrategyAutotune
                     var probe = scope == AutotuneScope.Preview
                         ? await ProbePreviewScopeAsync(port, cancellationToken).ConfigureAwait(false)
                         : await ProbePageScopeAsync(port, cancellationToken).ConfigureAwait(false);
-                    progress.Report(new AutotuneStep(scope, index, total,
+                    progress?.Report(new AutotuneStep(scope, index, total,
                         $"{phase} · «{strategy.Name}»: {probe.Score}/{probe.Total} — {probe.Details}" +
                         (probe.SpeedKbps > 0 ? $" · {probe.SpeedKbps} КБ/с" : string.Empty)));
                     if (probe.Score > 0)
@@ -371,7 +371,7 @@ internal static class StrategyAutotune
                             : sniOk
                                 ? "SNI проходит, потока нет"
                                 : "нет ответа";
-                    progress.Report(new AutotuneStep(scope, index, total,
+                    progress?.Report(new AutotuneStep(scope, index, total,
                         $"{phase} · «{strategy.Name}»: {score}/{totalProbes} — {details}" +
                         (speed > 0 ? $" · {speed} КБ/с" : string.Empty)));
 
@@ -426,7 +426,7 @@ internal static class StrategyAutotune
                     else
                     {
                         aborted = true;
-                        progress.Report(new AutotuneStep(scope, index, total,
+                        progress?.Report(new AutotuneStep(scope, index, total,
                             $"{phase}: сеть перестала отвечать — подбор остановлен"));
                         break;
                     }
@@ -438,7 +438,7 @@ internal static class StrategyAutotune
             }
             catch (Exception exception)
             {
-                progress.Report(new AutotuneStep(scope, index, total,
+                progress?.Report(new AutotuneStep(scope, index, total,
                     $"{phase} · «{strategy.Name}»: проба не удалась ({exception.Message})"));
             }
             finally
@@ -459,7 +459,7 @@ internal static class StrategyAutotune
                   ? $", {(scope == AutotuneScope.Video ? $"SNI проходит у {sniPassed} из {total}" : $"прошли {passed} из {total}")}"
                   : string.Empty) +
               (aborted ? " (подбор прерван: сеть пропала)" : string.Empty);
-        progress.Report(new AutotuneStep(scope, total, total, final));
+        progress?.Report(new AutotuneStep(scope, total, total, final));
         return new AutotuneResult(scope, result, Math.Max(bestScore, 0), totalProbes, bestStrong,
             bestSpeed, bestAudioOnly, aborted, bestSni);
     }

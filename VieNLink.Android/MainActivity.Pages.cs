@@ -684,20 +684,25 @@ public sealed partial class MainActivity
         }
 
         var options = new[] { "Ссылка сервера", "Список ссылок", "Конфиг sing-box (JSON)" };
-        using var dialog = new AlertDialog.Builder(this)
-            .SetTitle("Экспорт профиля")
-            .SetItems(options, (_, args) =>
+        var builder = new AlertDialog.Builder(this);
+        builder.SetTitle("Экспорт профиля");
+        builder.SetItems(options, (_, args) =>
+        {
+            var text = args.Which switch
             {
-                var text = args.Which switch
-                {
-                    0 => ProfileExport.BuildShareLink(node),
-                    1 => ProfileExport.BuildLinkList(NodeStore.OrderForConfig(NodeStore.Snapshot()).Take(20)),
-                    _ => ProfileExport.BuildConfig(node, tunnel: true),
-                };
-                ShareText(text, "Профиль VieNLink");
-            })
-            .SetNegativeButton("Отмена", (_, _) => { })
-            .Create();
+                0 => ProfileExport.BuildShareLink(node),
+                1 => ProfileExport.BuildLinkList(NodeStore.OrderForConfig(NodeStore.Snapshot()).Take(20)),
+                _ => ProfileExport.BuildConfig(node, tunnel: true),
+            };
+            ShareText(text, "Профиль VieNLink");
+        });
+        builder.SetNegativeButton("Отмена", (_, _) => { });
+        using var dialog = builder.Create();
+        if (dialog is null)
+        {
+            return;
+        }
+
         dialog.Show();
     }
 

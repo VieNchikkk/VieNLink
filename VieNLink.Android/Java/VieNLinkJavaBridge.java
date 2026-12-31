@@ -70,9 +70,7 @@ public final class VieNLinkJavaBridge {
     /**
      * Настройки маршрутизации приложений. Вызывается из C# перед запуском ядра:
      * openTun() применяет их к VpnService.Builder при создании TUN.
-     *
-     * @param mode "All", "OnlyListed" или "AllExceptListed"
-     * @param packages пакеты через перевод строки
+     * mode: "All", "OnlyListed" или "AllExceptListed"; packages: пакеты через перевод строки.
      */
     public static void setAppRouting(String mode, String packages) {
         int parsedMode = 0;

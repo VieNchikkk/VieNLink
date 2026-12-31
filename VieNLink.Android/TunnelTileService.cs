@@ -41,7 +41,7 @@ public sealed class TunnelTileService : TileService
 
         try
         {
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.UpsideDownCake)
+            if (OperatingSystem.IsAndroidVersionAtLeast(34))
             {
                 var pending = PendingIntent.GetActivity(
                     this, 0, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);

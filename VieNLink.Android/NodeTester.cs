@@ -1,4 +1,4 @@
-﻿namespace VieNLink.Mobile;
+namespace VieNLink.Mobile;
 
 /// <summary>Итог проверки серверов для интерфейса.</summary>
 internal sealed record NodeTestSummary(
@@ -240,7 +240,7 @@ internal static class NodeTester
             try
             {
                 config = BuildConfig(candidates);
-                Libbox.Libbox.CheckConfig(config);
+                Libbox.LibboxCore.CheckConfig(config);
             }
             catch (Exception checkError)
             {
@@ -258,7 +258,7 @@ internal static class NodeTester
                 try
                 {
                     config = BuildConfig(candidates);
-                    Libbox.Libbox.CheckConfig(config);
+                    Libbox.LibboxCore.CheckConfig(config);
                 }
                 catch (Exception secondError)
                 {

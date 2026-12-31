@@ -549,7 +549,7 @@ public sealed class MaintenanceReceiver : BroadcastReceiver
         // MTProto, пробная партия) идёт дольше лимита broadcast. Из-за этого система
         // показывала ANR «Broadcast of Intent … MAINTENANCE», и приложение зависало
         // после возврата из фона. Приёмник сразу уходит, работа — в фоне.
-        var appContext = context.ApplicationContext;
+        var appContext = context.ApplicationContext ?? context;
         var workingOnly = string.Equals(
             intent?.Action, Maintenance.WorkingRecheckAction, StringComparison.Ordinal);
         _ = Task.Run(async () =>

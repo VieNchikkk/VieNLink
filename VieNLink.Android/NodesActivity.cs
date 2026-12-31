@@ -72,7 +72,10 @@ public sealed class NodesActivity : BaseActivity
             }
 
             UpdateTestButtonText();
-            _handler?.PostDelayed(_tick, 2000);
+            if (_handler is not null && _tick is not null)
+            {
+                _handler.PostDelayed(_tick, 2000);
+            }
         };
         _handler.PostDelayed(_tick, 2000);
     }

@@ -1,5 +1,68 @@
 ﻿# История изменений
 
+## 1.4.90 — Windows и Android, 31.12.2026
+
+- **Структурный рефакторинг Android-версии без изменения поведения: крупные классы
+  разделены на partial-файлы по ответственности.**
+  - `MainActivity.cs` (4011 строк) → `MainActivity.cs` (жизненный цикл, состояние и поля),
+    `MainActivity.Navigation.cs`, `MainActivity.Header.cs`, `MainActivity.HeaderRefresh.cs`,
+    `MainActivity.Status.cs`, `MainActivity.Probe.cs`, `MainActivity.Connect.cs`,
+    `MainActivity.Import.cs`, `MainActivity.Intents.cs` (плюс существующий
+    `MainActivity.Pages.cs`).
+  - `NodeStore.cs` (2397 строк) → `NodeStore.cs`, `NodeStore.Counts.cs`,
+    `NodeStore.Sources.cs`, `NodeStore.Merge.cs`, `NodeStore.Selection.cs`,
+    `NodeStore.Config.cs`.
+  - `TunnelService.cs` (2447 строк) → `TunnelService.cs`, `TunnelService.Health.cs`,
+    `TunnelService.PrivateDns.cs`, `TunnelService.Bypass.cs`, `TunnelService.LibBox.cs`.
+  - `ProbeClient.cs` (1959 строк) → `ProbeClient.cs`, `ProbeClient.Batches.cs`,
+    `ProbeClient.Run.cs`, `ProbeClient.Quota.cs`, `ProbeClient.Results.cs`.
+  - Код перенесён без изменений (сверка синтаксических деревьев Roslyn: 94, 96, 52 и 151
+    членов классов до и после, расхождений нет); поправлен XML-комментарий к
+    `NodeStore.Summary` (предупреждение CS1734). Атрибуты `[Activity]`/`[Service]` и
+    отладочный блок `#if DEBUG` сохранены как были.
+  - Проверки: Windows Release — 0 ошибок; Android Debug/Release — 0 ошибок;
+    SelfTest `statuslogic`, `parsers`, `autoconnect` — «ИТОГ: всё в порядке».
+- **Чистая сборка Android: 0 предупреждений / 0 ошибок, `NoWarn` убран, ядро `libbox.aar`
+  пересобрано под 16-КБ страницы Android 16.**
+  - Nullable (CS8602/CS8604): проверки на null для `ApplicationContext`, анимаций,
+    `Handler.PostDelayed`, цепочек `AlertDialog.Builder`, `WifiManager.MulticastLock`,
+    `Assets`; общий `NodeStore.ReadAssetText` вместо дублированного чтения assets;
+    `StrategyAutotune` принимает nullable-прогресс (`progress?.Report`).
+  - Платформенные API: `OperatingSystem.IsAndroidVersionAtLeast` в проверках версий;
+    `Notification.Builder(context, channelId)` + `NotificationActions`
+    (`Notification.Action.Builder`); `GetParcelableExtra(name, class)` на API 33+;
+    SSID Wi-Fi через `NetworkCapabilities.TransportInfo` на API 31+ (старый путь — только
+    для 26–30); `TunnelService` передаёт `ForegroundService.TypeSpecialUse` только на
+    API 34+; `ThemeManager` на API 30+ использует `WindowInsetsController` (создание
+    `DecorView` до обращения и повторное применение в `OnResume` — в `OnCreate` окно
+    ещё не прикреплено; найдено и исправлено при живой проверке), цвета панелей — только
+    до API 35; `Ui` берёт `GetInsets(SystemBars() | Ime())` на API 30+ (как старые
+    `SystemWindowInset*`); `VpnStarter.IsOtherVpnActive` на API <30 возвращает false
+    (`OwnerUid` недоступен — нет ложного обнаружения своей VPN).
+  - Единственное подавление — `NetworkCompat.AllNetworks` (`#pragma CA1422` вокруг
+    `GetAllNetworks()`): у Android нет синхронной замены перечисления всех сетей;
+    вызов собран в одном месте. `NoWarn` из csproj убран.
+  - `libbox.aar` пересобран 31.12.2026 из `SagerNet/sing-box` v1.14.4 с
+    `-extldflags=-Wl,-z,max-page-size=16384`: ELF `p_align=0x4000`, Java-классы и манифест
+    побайтно совпали со старыми (`classes.jar` SHA-256 одинаков). `XA0141` устранено;
+    `publish-android.ps1` выравнивает APK через `zipalign -P 16 -f 4`. Двойное включение
+    AAR убрано (`XA4301`), тип привязки переименован `Transforms\Metadata.xml` в
+    `Libbox.LibboxCore` (`BG8403`). `CoreRuntime` — не-Java-поля под `#if !JAVA_PLATFORM`,
+    `TunnelService._tunDenied` — тоже; Javadoc `VieNLinkJavaBridge` исправлен (CS1572).
+  - Проверки: Windows Release, Browser, SelfTest — 0 предупреждений / 0 ошибок; Android
+    Debug/Release — 0/0; Android Debug с `-p:AndroidJavaPlatform=false` — 0/0; чистая
+    сборка Debug — 0/0; SelfTest `statuslogic`, `parsers`, `autoconnect` — «ИТОГ: всё в
+    порядке». Живая проверка на RMX5120 (Android 17): тестовая сборка с новым
+    `libbox.aar` — `libgojni.so` загружается, `CommandServer` создан, TUN поднят,
+    «Ядро запущено, состояние: Running»; предупреждения «тема окна» после исправления
+    в logcat нет.
+- **Версия 1.4.90** (`versionCode` 10535).
+- **Стабильная версия 1.4.89 защищена от удаления.** Релизы `v1.4.89-beta`,
+  `v1.4.89-android`, `v1.4.89-android-tv` помечены на GitHub как полные (не pre-release),
+  `v1.4.89-beta` — Latest; теги защищены правилами репозитория
+  `stable-1.4.89-protection` (удаление и изменение запрещены). Локальные артефакты 1.4.89
+  хранятся в `release\`: `build\StableVersion.props` и `clean.ps1` не дают их удалить.
+
 ## 1.4.89 — Windows и Android, 31.12.2026
 
 - **Продолжение аудита конфликтов ядер и проверок: TUN-обход, ручной поиск и

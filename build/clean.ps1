@@ -4,9 +4,10 @@
     Убирает мусор от сборок: старые артефакты в release\, промежуточные bin/obj и временные файлы.
 
 .DESCRIPTION
-    Оставляет в release\ только файлы указанной версии (по умолчанию — версия из
-    build\Version.props) и SHA256SUMS.txt. Всё остальное (старые установщики, ZIP, APK,
-    распакованные папки win-x64) удаляется.
+    Оставляет в release\ файлы указанной версии (по умолчанию — версия из
+    build\Version.props), стабильной версии из build\StableVersion.props (всегда) и
+    SHA256SUMS.txt. Всё остальное (старые установщики, ZIP, APK, распакованные папки
+    win-x64) удаляется.
 
     Промежуточные каталоги bin/obj удаляются, если приложение не запущено: занятые файлы
     Windows-сборки пропускаются, чтобы не мешать работающему VieNLink.
@@ -24,7 +25,7 @@
 param(
     # Версия, артефакты которой остаются в release\ (по умолчанию — из build\Version.props).
     [string]$Keep,
-    # Удалить всё в release\, включая текущую версию.
+    # Удалить всё в release\, кроме артефактов стабильной версии.
     [switch]$All,
     # Только показать, что будет удалено.
     [switch]$DryRun
@@ -48,7 +49,17 @@ if ($browserShared) {
     $browserVersion = $browserShared.Version
 }
 
+# Стабильная версия (build\StableVersion.props) защищена от удаления всегда — даже при -All.
+$stableVersion = $null
+$stablePropsPath = Join-Path $root 'build\StableVersion.props'
+if (Test-Path -LiteralPath $stablePropsPath) {
+    [xml]$stableProps = Get-Content -LiteralPath $stablePropsPath -Encoding UTF8
+    $stableVersion = @($stableProps.Project.PropertyGroup |
+        ForEach-Object { $_.VieNLinkStableVersion } | Where-Object { $_ })[0]
+}
+
 $keepPrefixes = @()
+if ($stableVersion) { $keepPrefixes += ('VieNLink-' + $stableVersion + '-') }
 if (-not $All) {
     if ($Keep) { $keepPrefixes += ('VieNLink-' + $Keep + '-') }
     if ($browserVersion) { $keepPrefixes += ('VieNLink-Browser-' + $browserVersion + '-') }
@@ -79,7 +90,7 @@ function Remove-ItemSafe([string]$path) {
 $release = Join-Path $root 'release'
 if (Test-Path -LiteralPath $release) {
     $before = Get-SizeMb $release
-    Write-Output ("release: до чистки " + $before + " МБ" + $(if ($Keep) { ", оставляю версию " + $Keep } else { ", оставляю всё" }))
+    Write-Output ("release: до чистки " + $before + " МБ" + $(if ($Keep) { ", оставляю версию " + $Keep } else { ", оставляю всё" }) + $(if ($stableVersion) { ", стабильная " + $stableVersion + " защищена" } else { "" }))
 
     foreach ($item in (Get-ChildItem -LiteralPath $release -Force)) {
         $keepByName = $false

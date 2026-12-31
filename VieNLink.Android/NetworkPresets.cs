@@ -455,7 +455,7 @@ internal static class NetworkPresets
             var unvalidatedWifi = false;
             var unvalidatedCellular = false;
             bool? validated = null;
-            foreach (var network in manager.GetAllNetworks())
+            foreach (var network in NetworkCompat.AllNetworks(manager))
             {
                 var capabilities = manager.GetNetworkCapabilities(network);
                 if (capabilities is null)
@@ -554,8 +554,9 @@ internal static class NetworkPresets
     {
         try
         {
-            var manager = (WifiManager?)context.GetSystemService(Context.WifiService);
-            var ssid = manager?.ConnectionInfo?.SSID;
+            var ssid = OperatingSystem.IsAndroidVersionAtLeast(31)
+                ? CurrentWifiSsid(context)
+                : LegacyWifiSsid(context);
             if (string.IsNullOrWhiteSpace(ssid) ||
                 ssid.Contains("unknown", StringComparison.OrdinalIgnoreCase))
             {
@@ -569,6 +570,43 @@ internal static class NetworkPresets
             // Android 10+ отдаёт SSID только с разрешением на геолокацию: без него — общий ключ.
             return string.Empty;
         }
+    }
+
+    private static string? CurrentWifiSsid(Context context)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(29))
+        {
+            return null;
+        }
+
+        var manager = (ConnectivityManager?)context.GetSystemService(Context.ConnectivityService);
+        if (manager is null)
+        {
+            return null;
+        }
+
+        foreach (var network in NetworkCompat.AllNetworks(manager))
+        {
+            var capabilities = manager.GetNetworkCapabilities(network);
+            if (capabilities?.HasTransport(TransportType.Wifi) == true &&
+                capabilities.TransportInfo is WifiInfo info)
+            {
+                return info.SSID;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? LegacyWifiSsid(Context context)
+    {
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            return null;
+        }
+
+        var manager = (WifiManager?)context.GetSystemService(Context.WifiService);
+        return manager?.ConnectionInfo?.SSID;
     }
 
     private static (string Code, string Name) MobileProvider(Context context)

@@ -1,0 +1,11 @@
+<Project>
+  <!--
+    Стабильная версия, которую запрещено удалять: релизы и теги на GitHub, а также
+    локальные артефакты в release\ (clean.ps1 всегда оставляет файлы с этим префиксом).
+    Не менять без отдельного решения владельца.
+  -->
+  <PropertyGroup>
+    <VieNLinkStableVersion>1.4.89</VieNLinkStableVersion>
+    <VieNLinkStableVersionCode>10534</VieNLinkStableVersionCode>
+  </PropertyGroup>
+</Project>

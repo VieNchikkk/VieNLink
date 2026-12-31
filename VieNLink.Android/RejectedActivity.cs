@@ -926,7 +926,7 @@ public sealed class RejectedActivity : BaseActivity
                 explicitDns: true);
             // Сервер из отсева мог прийти из старого кэша: проверяем конфиг до запуска,
             // чтобы не передавать службе заведомо отклонённый ядром конфиг.
-            Libbox.Libbox.CheckConfig(config);
+            Libbox.LibboxCore.CheckConfig(config);
         }
         catch (Exception exception)
         {

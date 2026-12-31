@@ -268,18 +268,23 @@ public sealed class SettingsActivity : BaseActivity
 
     private void ConfirmClearNodes()
     {
-        using var dialog = new AlertDialog.Builder(this)
-            .SetTitle("Очистить кэш серверов?")
-            .SetMessage("Источники останутся, но все серверы и результаты проверок будут удалены. " +
-                        "После этого нужно обновить источники и проверить серверы.")
-            .SetPositiveButton("Очистить", (_, _) =>
-            {
-                var removed = NodeStore.ClearCache();
-                SetStatus($"Удалено серверов: {removed}");
-                Ui.Toast(this, $"Удалено серверов: {removed}");
-            })
-            .SetNegativeButton("Отмена", (_, _) => { })
-            .Create();
+        var builder = new AlertDialog.Builder(this);
+        builder.SetTitle("Очистить кэш серверов?");
+        builder.SetMessage("Источники останутся, но все серверы и результаты проверок будут удалены. " +
+                           "После этого нужно обновить источники и проверить серверы.");
+        builder.SetPositiveButton("Очистить", (_, _) =>
+        {
+            var removed = NodeStore.ClearCache();
+            SetStatus($"Удалено серверов: {removed}");
+            Ui.Toast(this, $"Удалено серверов: {removed}");
+        });
+        builder.SetNegativeButton("Отмена", (_, _) => { });
+        using var dialog = builder.Create();
+        if (dialog is null)
+        {
+            return;
+        }
+
         dialog.Show();
     }
 
@@ -290,7 +295,8 @@ public sealed class SettingsActivity : BaseActivity
             var intent = new Intent(Android.Provider.Settings.ActionVpnSettings);
             // На Android TV системного экрана настроек VPN нет (resolve-activity пуст),
             // StartActivity при этом молча ничего не делает — говорим об этом пользователю.
-            if (intent.ResolveActivity(PackageManager) is null)
+            if (PackageManager is not { } packageManager ||
+                intent.ResolveActivity(packageManager) is null)
             {
                 AppLog.Write("android", "Нет системного экрана настроек VPN (ТВ/прошивка)");
                 Ui.Toast(this, "На этом устройстве нет системного экрана настроек VPN");

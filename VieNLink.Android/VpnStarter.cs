@@ -222,6 +222,13 @@ internal static class VpnStarter
             return false;
         }
 
+        // NetworkCapabilities.OwnerUid доступен только с API 30; на более старых версиях
+        // нельзя отличить свою ещё не исчезнувшую VPN-сеть от чужой — не выдаём ложное «занято».
+        if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            return false;
+        }
+
         try
         {
             var manager = (ConnectivityManager?)(context ?? Android.App.Application.Context)
@@ -231,7 +238,7 @@ internal static class VpnStarter
                 return false;
             }
 
-            foreach (var network in manager.GetAllNetworks())
+            foreach (var network in NetworkCompat.AllNetworks(manager))
             {
                 var capabilities = manager.GetNetworkCapabilities(network);
                 if (capabilities is null)
@@ -245,8 +252,7 @@ internal static class VpnStarter
                 }
 
                 // Своя VPN-сеть может ещё не исчезнуть из списка при остановке — не путаем.
-                if (Build.VERSION.SdkInt >= BuildVersionCodes.Q &&
-                    capabilities.OwnerUid == Android.OS.Process.MyUid())
+                if (capabilities.OwnerUid == Android.OS.Process.MyUid())
                 {
                     continue;
                 }

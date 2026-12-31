@@ -87,13 +87,21 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
 `TunBypassService`, `TrayIconService`, `ZapretWidget`, `AppDialog`/`MessageBox`, `UpdateCenter`
 через `AppUpdateService`, `AutostartService`, `TaskbarIdentity`, `SecretStore` (DPAPI).
 
-**Android (`VieNLink.Android/`):** `MainActivity` (+ `.Pages` — шапка и вкладки), `Ui`+`ThemeManager`,
+**Android (`VieNLink.Android/`):** `MainActivity` (+ `.Pages` — шапка и вкладки, `.Header`/
+`.HeaderRefresh` — построение и обновление шапки, `.Status`, `.Probe`, `.Connect`, `.Import`,
+`.Intents`, `.Navigation`), `Ui`+`ThemeManager`,
 `TelegramActivity`, `TunnelActivity`, `NodesActivity`, `SourcesActivity`, `SettingsActivity`,
-`AppPickerActivity`, `LogActivity`, `AboutActivity`, `LicenseActivity`, `TunnelService` (VpnService),
+`AppPickerActivity`, `LogActivity`, `AboutActivity`, `LicenseActivity`, `TunnelService` (VpnService;
+partial: `.Health`, `.PrivateDns`, `.Bypass`, `.LibBox`),
 `ForwarderHost`, `TunnelWidget`, `Maintenance`(+`Receiver`), `MtProtoScheduler`, `ProbeService`
-(процесс `:probe`), `ProbeClient`, `ProbeScheduler`, `ProbeModels`, `NodeStore`, `NodeTester`,
+(процесс `:probe`), `ProbeClient` (partial: `.Batches`, `.Run`, `.Quota`, `.Results`),
+`ProbeScheduler`, `ProbeModels`, `NodeStore` (partial: `.Counts`, `.Sources`, `.Merge`,
+`.Selection`, `.Config`), `NodeTester`,
 `AndroidSettings`, `SettingsStore`, `Automation`, `UpdateCenter`/`AndroidUpdate`/`ApkInstaller`,
-`CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`, `LanSyncHost` (LAN-обмен).
+`CoreRuntime`, `LibBoxPlatform`, `KeystoreSecretStore`, `NetworkProbe`, `NetworkCompat`
+(обход устаревшего `GetAllNetworks`), `NotificationActions`, `LanSyncHost` (LAN-обмен).
+Новый код этих классов добавлять в соответствующий partial-файл, а не в основной (основной —
+состояние и точка входа).
 
 **Сборка:** `build/Version.props`, `version.ps1`, `publish-release.ps1`, `publish-installer.ps1`,
 `publish-android.ps1` (APK), `signing-backup.ps1` + `windows-signing.ps1` (ключи подписи из
@@ -419,6 +427,11 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
   (RuStore/Google Play) в проекте нет — они удалены 16.12.2026, приложение ставится вручную.
 - Теги: `v<версия>-beta` (Windows) и `v<версия>-android` (+ `v<версия>-android-tv`); релизы —
   pre-release с assets (`setup.exe`, ZIP, `SHA256SUMS.txt`; APK + `.apk.sha256`).
+- **1.4.89 — стабильная версия, защищена от удаления (31.12.2026).** Релизы 1.4.89 на GitHub
+  помечены как полные (Windows — Latest), теги защищены ruleset `stable-1.4.89-protection`
+  (id 30954091); локальные артефакты 1.4.89 сохраняются всегда через
+  `build/StableVersion.props` (`clean.ps1` не удаляет их даже с `-All`). **Никогда не
+  удалять релизы, теги и файлы 1.4.89**, даже при чистке старых версий ниже.
 - **На GitHub хранить только последние 5 версий; для ПК (Windows) — не больше 3.** После
   публикации новой версии старые релизы и их теги (Windows, Android, Android TV — всё, что
   относится к версиям старше пятой от текущей) удалять: `gh release delete <tag> --yes --cleanup-tag`
@@ -473,6 +486,16 @@ CoreLog, TrayState, ProductFeatures, BypassProfiles, Layout, LanSync); серв�
   Пробному ядру Android задаётся явный `udp 1.1.1.1` + `ipv4_only`
   (`SingBoxConfigBuilder.Build(..., explicitDns: true)`); ПК оставлен на системном DNS.
 - `flow=xtls-rprx-vision-udp443` нормализуется до `xtls-rprx-vision`.
+- `Libs\libbox.aar` SDK .NET Android подхватывает автоматически; не добавлять его в csproj
+  через `<AndroidAarLibrary Include>` или `AndroidAarLibrariesDirectory` — двойное включение
+  кладёт `libgojni.so` в APK дважды (XA4301). Класс привязки переименован
+  `Transforms\Metadata.xml` в `Libbox.LibboxCore` (в Java остаётся `libbox.Libbox`) — иначе
+  генератор привязок выдаёт BG8403. AAR пересобран под 16-КБ страницы Android 16
+  (`-extldflags=-Wl,-z,max-page-size=16384`); `publish-android.ps1` выравнивает APK
+  через `zipalign -P 16 -f 4`.
+- `ConnectivityManager.GetAllNetworks()` вызывать только через `NetworkCompat.AllNetworks`
+  (устарел в API 31, синхронной замены в Android нет; это единственное подавление CA1422 —
+  не дублировать его `#pragma` по коду).
 - Если `sing-box check` падает, `ProxyManager.FilterBrokenNodesAsync` делит список пополам и
   выбрасывает несовместимые серверы.
 - `LinkParser.ApplyTransport` без `default`: неизвестный транспорт молча даёт «VLESS поверх TCP».

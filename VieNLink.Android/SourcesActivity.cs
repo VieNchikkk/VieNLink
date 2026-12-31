@@ -315,15 +315,20 @@ public sealed class SourcesActivity : BaseActivity
             return $"{target}\n{BlacklistReason(entry.Reason)} · {until}";
         }).ToArray();
 
-        using var dialog = new AlertDialog.Builder(this)
-            .SetTitle("Чёрный список источников")
-            .SetItems(labels, (_, args) =>
-            {
-                var entry = entries[args.Which];
-                ConfirmUnblock(entry);
-            })
-            .SetNegativeButton("Закрыть", (_, _) => { })
-            .Create();
+        var builder = new AlertDialog.Builder(this);
+        builder.SetTitle("Чёрный список источников");
+        builder.SetItems(labels, (_, args) =>
+        {
+            var entry = entries[args.Which];
+            ConfirmUnblock(entry);
+        });
+        builder.SetNegativeButton("Закрыть", (_, _) => { });
+        using var dialog = builder.Create();
+        if (dialog is null)
+        {
+            return;
+        }
+
         dialog.Show();
     }
 
@@ -339,16 +344,21 @@ public sealed class SourcesActivity : BaseActivity
     private void ConfirmUnblock(SourceBlacklistEntry entry)
     {
         var target = entry.Repository ?? entry.Url ?? entry.Family ?? entry.Key;
-        using var dialog = new AlertDialog.Builder(this)
-            .SetMessage("Разблокировать «" + target + "»? Автопоиск снова сможет его добавить.")
-            .SetPositiveButton("Разблокировать", (_, _) =>
-            {
-                SourceBlacklist.UnblockKey(entry.Key);
-                SetProgress("Источник разблокирован: " + target);
-                Reload();
-            })
-            .SetNegativeButton("Отмена", (_, _) => { })
-            .Create();
+        var builder = new AlertDialog.Builder(this);
+        builder.SetMessage("Разблокировать «" + target + "»? Автопоиск снова сможет его добавить.");
+        builder.SetPositiveButton("Разблокировать", (_, _) =>
+        {
+            SourceBlacklist.UnblockKey(entry.Key);
+            SetProgress("Источник разблокирован: " + target);
+            Reload();
+        });
+        builder.SetNegativeButton("Отмена", (_, _) => { });
+        using var dialog = builder.Create();
+        if (dialog is null)
+        {
+            return;
+        }
+
         dialog.Show();
     }
 
@@ -387,12 +397,16 @@ public sealed class SourcesActivity : BaseActivity
         layout.AddView(mine);
         layout.AddView(paste);
 
-        using var dialog = new AlertDialog.Builder(this)
-            .SetTitle("Добавить источник")
-            .SetView(layout)
-            .SetPositiveButton("Добавить", (_, _) => _ = AddSourceAsync(url.Text, name.Text, mine.Checked))
-            .SetNegativeButton("Отмена", (_, _) => { })
-            .Create();
+        var builder = new AlertDialog.Builder(this);
+        builder.SetTitle("Добавить источник");
+        builder.SetView(layout);
+        builder.SetPositiveButton("Добавить", (_, _) => _ = AddSourceAsync(url.Text, name.Text, mine.Checked));
+        builder.SetNegativeButton("Отмена", (_, _) => { });
+        using var dialog = builder.Create();
+        if (dialog is null)
+        {
+            return;
+        }
 
         dialog.Show();
     }
@@ -440,27 +454,32 @@ public sealed class SourcesActivity : BaseActivity
         var blockNote = !source.IsMine
             ? " Источник больше не будет добавляться автоматически (чёрный список)."
             : string.Empty;
-        using var dialog = new AlertDialog.Builder(this)
-            .SetMessage("Удалить источник «" + source.Name + "»?" + blockNote +
-                        " Серверы из него останутся в кэше до чистки.")
-            .SetPositiveButton("Удалить", (_, _) =>
+        var builder = new AlertDialog.Builder(this);
+        builder.SetMessage("Удалить источник «" + source.Name + "»?" + blockNote +
+                           " Серверы из него останутся в кэше до чистки.");
+        builder.SetPositiveButton("Удалить", (_, _) =>
+        {
+            if (!source.IsMine)
             {
-                if (!source.IsMine)
-                {
-                    // Встроенные источники тоже заносим в чёрный список (по URL — чтобы
-                    // не задеть другие списки того же репозитория), иначе LoadSources
-                    // вернёт их при следующем запуске. Автопоиск блокируем по репозиторию.
-                    SourceBlacklist.BlockManual(source, "удалён на Android",
-                        repositoryScope: source.IsAutoDiscovered);
-                }
+                // Встроенные источники тоже заносим в чёрный список (по URL — чтобы
+                // не задеть другие списки того же репозитория), иначе LoadSources
+                // вернёт их при следующем запуске. Автопоиск блокируем по репозиторию.
+                SourceBlacklist.BlockManual(source, "удалён на Android",
+                    repositoryScope: source.IsAutoDiscovered);
+            }
 
-                NodeStore.RemoveSource(source);
-                Reload();
-                SetProgress("Источник удалён: " + source.Name +
-                            (!source.IsMine ? " (в чёрном списке)" : string.Empty));
-            })
-            .SetNegativeButton("Отмена", (_, _) => { })
-            .Create();
+            NodeStore.RemoveSource(source);
+            Reload();
+            SetProgress("Источник удалён: " + source.Name +
+                        (!source.IsMine ? " (в чёрном списке)" : string.Empty));
+        });
+        builder.SetNegativeButton("Отмена", (_, _) => { });
+        using var dialog = builder.Create();
+        if (dialog is null)
+        {
+            return;
+        }
+
         dialog.Show();
     }
 

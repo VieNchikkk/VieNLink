@@ -166,8 +166,7 @@ public sealed class ProbeService : Service
     {
         try
         {
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.O &&
-                GetSystemService(NotificationService) is NotificationManager manager)
+            if (GetSystemService(NotificationService) is NotificationManager manager)
             {
                 var channel = new NotificationChannel(ChannelId, "Проверка серверов", NotificationImportance.Low)
                 {
@@ -176,9 +175,7 @@ public sealed class ProbeService : Service
                 manager.CreateNotificationChannel(channel);
             }
 
-            var builder = Build.VERSION.SdkInt >= BuildVersionCodes.O
-                ? new Notification.Builder(this, ChannelId)
-                : new Notification.Builder(this);
+            var builder = new Notification.Builder(this, ChannelId);
             builder
                 .SetContentTitle("VieNLink")
                 .SetContentText("Проверка серверов")
@@ -187,7 +184,7 @@ public sealed class ProbeService : Service
                 .SetShowWhen(false);
 
             var notification = builder.Build();
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.Q)
+            if (OperatingSystem.IsAndroidVersionAtLeast(29))
             {
                 StartForeground(NotificationId, notification, Android.Content.PM.ForegroundService.TypeDataSync);
             }
@@ -437,7 +434,7 @@ public sealed class ProbeService : Service
             var config = BuildConfig(nodes);
             try
             {
-                Libbox.Libbox.CheckConfig(config);
+                Libbox.LibboxCore.CheckConfig(config);
             }
             catch (Exception checkError)
             {
@@ -455,7 +452,7 @@ public sealed class ProbeService : Service
                 try
                 {
                     config = BuildConfig(nodes);
-                    Libbox.Libbox.CheckConfig(config);
+                    Libbox.LibboxCore.CheckConfig(config);
                 }
                 catch (Exception secondError)
                 {

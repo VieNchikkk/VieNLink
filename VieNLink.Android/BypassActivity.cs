@@ -501,7 +501,10 @@ public sealed class BypassActivity : BaseActivity
         _tick = () =>
         {
             RefreshStatus();
-            _handler?.PostDelayed(_tick, StatusIntervalMs);
+            if (_handler is not null && _tick is not null)
+            {
+                _handler.PostDelayed(_tick, StatusIntervalMs);
+            }
         };
         _handler.PostDelayed(_tick, StatusIntervalMs);
     }

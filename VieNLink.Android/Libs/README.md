@@ -12,7 +12,13 @@
    это бинарник с доступом ко всему трафику устройства.
 
 Класть файл сюда: `VieNLink.Android/Libs/libbox.aar`.
-Проект подхватывает его через `<AndroidAarLibrary Include="Libs\*.aar" />`.
+SDK .NET Android подхватывает AAR из проекта автоматически; отдельный
+`<AndroidAarLibrary Include>` или `AndroidAarLibrariesDirectory` не нужен и вреден —
+двойное включение кладёт `libgojni.so` в APK дважды (предупреждение XA4301).
+Имя класса привязки переименовывается в `Libbox.LibboxCore` файлом
+`Transforms\Metadata.xml` (иначе генератор привязок выдаёт BG8403).
+AAR собран с выравниванием страниц 16 КБ (Android 16): при пересборке добавлять
+`-ldflags=-checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384` (см. `docs/android-design.md` §15).
 
 ## 32-битный ARM (`libgojni-armeabi-v7a.so`)
 

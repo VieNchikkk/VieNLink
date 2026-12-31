@@ -40,7 +40,7 @@ internal static class LanSyncHost
 
         try
         {
-            var app = context.ApplicationContext;
+            var app = context.ApplicationContext ?? context;
             if (app.GetSystemService(Context.ConnectivityService) is not ConnectivityManager manager)
             {
                 return;
@@ -50,8 +50,14 @@ internal static class LanSyncHost
             void OnAvailable() => handler.Post(() => OnLocalNetworkAvailable(app));
             foreach (var transport in new[] { TransportType.Wifi, TransportType.Ethernet })
             {
+                var builder = new NetworkRequest.Builder();
+                var request = builder.AddTransportType(transport)?.Build();
+                if (request is null)
+                {
+                    continue;
+                }
+
                 var callback = new LocalNetworkCallback(OnAvailable);
-                var request = new NetworkRequest.Builder().AddTransportType(transport).Build();
                 manager.RegisterNetworkCallback(request, callback);
                 NetworkCallbacks.Add(callback);
             }
@@ -75,7 +81,7 @@ internal static class LanSyncHost
         EnsureNetworkCallback(context);
         try
         {
-            var app = context.ApplicationContext;
+            var app = context.ApplicationContext ?? context;
             if (NodeStore.Settings.LanSyncEnabled && !NodeStore.Settings.AutomationPaused)
             {
                 SyncState(app);
@@ -227,12 +233,13 @@ internal static class LanSyncHost
 
         try
         {
-            var app = context.ApplicationContext;
-            if (app.GetSystemService(Context.WifiService) is WifiManager wifi)
+            var app = context.ApplicationContext ?? context;
+            if (app.GetSystemService(Context.WifiService) is WifiManager wifi &&
+                wifi.CreateMulticastLock("vienlink-lan") is { } multicastLock)
             {
-                _multicastLock = wifi.CreateMulticastLock("vienlink-lan");
-                _multicastLock.SetReferenceCounted(false);
-                _multicastLock.Acquire();
+                _multicastLock = multicastLock;
+                multicastLock.SetReferenceCounted(false);
+                multicastLock.Acquire();
             }
         }
         catch (Exception exception)

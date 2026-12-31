@@ -27,7 +27,6 @@
     <Version>$(VieNLinkVersion)</Version>
 
     <!-- Ядро (libbox.aar) кладётся в Libs: см. docs/android-design.md §4 и доку Android. -->
-    <AndroidAarLibrariesDirectory>Libs</AndroidAarLibrariesDirectory>
 
     <!-- Debug-сборка тоже должна быть самодостаточной: APK ставим вручную через adb,
          без Fast Deployment (иначе приложение падает с «No assemblies found»). -->
@@ -65,8 +64,9 @@
     <AndroidManifestOverlay Include="TvManifest.xml" />
   </ItemGroup>
 
+  <!-- Преобразование привязки libbox: тип Libbox.Libbox -> Libbox.LibboxCore. -->
   <ItemGroup>
-    <AndroidAarLibrary Include="Libs\*.aar" />
+    <TransformFile Include="Transforms\Metadata.xml" />
   </ItemGroup>
 
   <!-- Java-платформа libbox: в тестовой сборке ядро вызывает Java, а не C#. -->
