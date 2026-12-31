@@ -14,9 +14,20 @@
   проверяет недостающие службы через Clash API выбранного исходящего (как
   health-check), перечитывает узел из `NodeStore.Selected`, сбрасывает кэш счётчиков
   и сохраняет; `ProxyManager` ПК всегда проверяет Discord в общей партии и обновляет
-  `DiscordOk`/`DiscordDelayMs`. Windows Release/Android Debug — 0 ошибок,
-  `SelfTest statuslogic` — ок. Версия 1.4.81 (versionCode 10526), хэши и установка —
-  в записи о релизе 1.4.81 (будут добавлены после сборки). `versionCode` 10526.
+  `DiscordOk`/`DiscordDelayMs`; если сервер не ответил, повтор через минуту.
+  Windows Release/Android Debug — 0 ошибок, `SelfTest statuslogic` — ок.
+  - Артефакты 1.4.81: `VieNLink-1.4.81-setup.exe` 97 013 280 б (SHA-256
+    `8AA7E42202B235B4CE36FD42B75D549A176C4786F94FF9AB782C9AFCC37836FA`);
+    ZIP 104 952 335 б (`61D40C76ED1328713CDB5F70FBCF8260765BA158AC8F311218B8EAD2E9897CB2`);
+    phone APK 45 475 559 б (`47B39679688F3C0EA4A9B049AAB49E1C5F4F47159432544B353858C5395B7722`);
+    TV APK 40 448 967 б (`DE00418EE4E52DEB07485A8CEFAC10E841673A595EBB28B6528464BA24FEA4FE`).
+  - Установлено: Windows 1.4.81.0 (`%LOCALAPPDATA%\Programs\VieNLink`, запущено с
+    `--minimized`); телефон RMX5120 — `adb install -r` 1.4.81, versionCode 10526
+    (данные сохранены). Опубликованы pre-release `v1.4.81-beta`,
+    `v1.4.81-android`, `v1.4.81-android-tv`; удалены старые `v1.4.74/75` (Android/ТВ)
+    и `v1.4.76/77-beta` (Windows). На GitHub остались 1.4.76–78, 1.4.80, 1.4.81 для
+    Android/ТВ и 1.4.78, 1.4.80, 1.4.81 для Windows.
+  - `versionCode` 10526.
 - **1.4.80 (31.12.2026): исправлены конфликты ручной/фоновой проверок, потеря
   рабочих серверов, неполные значки служб; удобная шапка ПК.** Жалобы владельца:
   «35 рабочих то 32», «серверы исчезли и в отсеве нету», «конфликты», «сервер
